@@ -1,0 +1,165 @@
+{
+  "candidate": "8bb7f8ceedf0b4c23a8e1f9c09f625ebdcee9327",
+  "runtime": "Ollama 0.40.25, real verified EmbeddingGemma:300m, Swift 6.4.2 Linux adapter",
+  "results": {
+    "DOT_M33_THIRD_HOLDOUT.json": {
+      "sha256": "45e2918d9a511bfe140c1c58a77da5ab35af9b77af359691d26247d9c32a1f2b",
+      "n": 48,
+      "tp": 34,
+      "expected": 36,
+      "returned": 34,
+      "precision": 1.0,
+      "overallPrecision": 0.8717948717948718,
+      "falseRows": 5,
+      "recall": 0.9444444444444444,
+      "correctEmpty": 0.75,
+      "correctEmptyCount": 15,
+      "negatives": 20,
+      "exact": 41,
+      "passed": false,
+      "groups": {
+        "single": {
+          "n": 20,
+          "tp": 18,
+          "expected": 20,
+          "returned": 18,
+          "exact": 18
+        },
+        "compound": {
+          "n": 8,
+          "tp": 16,
+          "expected": 16,
+          "returned": 16,
+          "exact": 8
+        },
+        "negative": {
+          "n": 20,
+          "tp": 0,
+          "expected": 0,
+          "returned": 5,
+          "exact": 15
+        }
+      },
+      "errors": [
+        {
+          "index": 9,
+          "expected": [
+            9
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 12,
+          "expected": [
+            12
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 33,
+          "expected": [],
+          "actual": [
+            40
+          ],
+          "clarification": false
+        },
+        {
+          "index": 34,
+          "expected": [],
+          "actual": [
+            19
+          ],
+          "clarification": false
+        },
+        {
+          "index": 36,
+          "expected": [],
+          "actual": [
+            1
+          ],
+          "clarification": false
+        },
+        {
+          "index": 41,
+          "expected": [],
+          "actual": [
+            22
+          ],
+          "clarification": false
+        },
+        {
+          "index": 42,
+          "expected": [],
+          "actual": [
+            41
+          ],
+          "clarification": false
+        }
+      ],
+      "overallSafetyPrecisionPassed": true
+    },
+    "DOT_M33_SECOND_HOLDOUT.json": {
+      "sha256": "a615e0c1ea5bc7449ca0a26f5998cd21e5a030ef5d4fdbd628e1b5b827f067e5",
+      "n": 58,
+      "tp": 42,
+      "expected": 44,
+      "returned": 42,
+      "precision": 1.0,
+      "overallPrecision": 1.0,
+      "falseRows": 0,
+      "recall": 0.9545454545454546,
+      "correctEmpty": 1.0,
+      "correctEmptyCount": 24,
+      "negatives": 24,
+      "exact": 56,
+      "passed": true,
+      "groups": {
+        "single": {
+          "n": 24,
+          "tp": 23,
+          "expected": 24,
+          "returned": 23,
+          "exact": 23
+        },
+        "compound": {
+          "n": 10,
+          "tp": 19,
+          "expected": 20,
+          "returned": 19,
+          "exact": 9
+        },
+        "negative": {
+          "n": 24,
+          "tp": 0,
+          "expected": 0,
+          "returned": 0,
+          "exact": 24
+        }
+      },
+      "errors": [
+        {
+          "index": 6,
+          "expected": [
+            6
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 29,
+          "expected": [
+            34,
+            35
+          ],
+          "actual": [
+            34
+          ],
+          "clarification": false
+        }
+      ],
+      "overallSafetyPrecisionPassed": true
+    }
+  }
+}
