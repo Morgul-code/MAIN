@@ -78,7 +78,7 @@ enum MemoryRanker {
             let proof = EvidenceSufficiency(clause, inherited: priorSubject)
             let query = SearchTerms.tokens(part).union(proof.refersBack ? proof.subject : [])
             let numbers = query.filter { $0.count >= 3 && $0.allSatisfy(\.isNumber) }
-            let checks = SearchTerms.Requirements(clause)
+            let checks = SearchTerms.Requirements(clause, typedRelation: proof.relation)
             priorSubject = proof.subject
             let day = Intent.capture(#"\b(сегодня|завтра)\b"#, clause)?.first
             let target = day.map { Schedule.day(now, plus: $0 == "завтра" ? 1 : 0) }

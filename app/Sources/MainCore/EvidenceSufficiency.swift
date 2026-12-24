@@ -7,6 +7,7 @@ import Foundation
 struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, location, capability, storage
+        case mass, duration, distance, volume, price, onset, restrictedCategory
     }
     let relation: Relation?
     let subject: Set<String>
@@ -17,10 +18,19 @@ struct EvidenceSufficiency {
 
     private static let possessive = #"\b(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших)\s+([^?!,;]+)"#
     private static let reference = #"\b(?:его|ее|их|она|он|они|этот|эта|это|эти|туда|там)\b"#
-    private static let stop = SearchTerms.tokens("который который мне нужен какой размер марка бренд цвет температура возраст год вес объем цена срок модель имя любимый находиться сегодня завтра именно где когда купить покупать хранить подарок дарить храниться название называться уметь операция способность")
+    private static let stop = SearchTerms.tokens("который который мне нужен какой размер марка бренд цвет температура возраст год вес объем цена срок модель имя любимый находиться сегодня завтра именно где когда купить покупать хранить подарок дарить храниться название называться уметь операция способность весить масса длиться продолжаться занимать стоимость стоить заплатить за цена объем вместимость емкость")
+    // Distinguish units from arbitrary numerals and clock readings. Number
+    // words include inflections used in ordinary Russian measurements.
+    private static let number = #"(?:[-+−]?\d+(?:[.,]\d+)?|(?:минус |плюс )?(?:ноль|нул\w*|один|одна|одно|одну|два|две|двух|три|трех|четыре|четырех|пять|шесть|семь|восемь|девять|десять|(?:один|две|три|четыр|пят|шест|сем|восем|девят)надцать|двадцать|тридцать|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто|сто|двести|триста|четыреста|полтора|полторы|тысяч\w*))"#
+    private static func quantity(_ unit: String) -> String {
+        #"(?<![\p{L}\d:])"# + number + #"(?:\s+"# + number + #")*\s*(?:"# + unit + #")(?![\p{L}\d])"#
+    }
+    private static let temporalHead = #"^(?:когда|во сколько|в котором часу|на какой день|на какую дату|на какой месяц|в каком (?:году|месяце)|какого числа|с какого года)\b"#
     private static let event = #"\b(?:собеседован\w*|интервью|экзамен\w*|зачет\w*|встреч\w*|созвон\w*|консультац\w*|тренировк\w*|заняти\w*|семинар\w*)\b"#
     private static let unknown = #"\b(?:неизвест\w*|не указан\w*|не указыва\w*|не записан\w*|не помню|не знаю|нет данных|без данных|без указания|не уточнен\w*|не сообщен\w*)\b"#
     private static let whereValue = #"\b(?:в|во|на|у|около|рядом с|возле|под|между|через|из)\s+(?!\d|рубл|минут|час|день|сумм|подарок|прошл|будущ|этом)[а-яa-z][а-яa-z-]+"#
+    private static let onset = #"\b(?:начал[аи]?|начина\w*|приступил[аи]?|стал[аи]? заниматься|впервые|с тех пор)\b"#
+    private static let explicitlyOther = #"^(?:мой|моя|мои|наш|наша|наши)\s+(?:друг|подруг|знаком|сосед|коллег|отец|мать|брат|сестр|дед|бабуш|тет|дяд)\w*\b"#
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
@@ -35,7 +45,40 @@ struct EvidenceSufficiency {
         refersBack = Self.matches(Self.reference, q)
         // Extract syntactic objects, not arbitrary top-ranked tokens. Only
         // explicit subjects are hard anchors; unparsed subjects stay unknown.
+        let temporal = Self.matches(Self.temporalHead, q)
+        let eventValues: [String]
+        if Self.matches(#"^(?:в каком году|с какого года)"#, q) {
+            eventValues = [#"\b(?:19|20)\d{2}\b"#]
+        } else if Self.matches(#"^(?:на какой месяц|в каком месяце)"#, q) {
+            eventValues = [#"\b(?:январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#,
+                           #"\b(?:19|20)\d{2}-\d{2}-\d{2}\b"#]
+        } else if Self.matches(#"^(?:во сколько|в котором часу)"#, q) {
+            eventValues = [#"[012]?\d:[0-5]\d"#,
+                           #"\b(?:в|к)\s+"# + Self.number + #"\s*(?:час\w*|утра|вечера|дня|ночи)\b"#]
+        } else {
+            eventValues = [Self.timeValue, #"\b(?:19|20)\d{2}\b"#, #"\b\d{1,2}[./-]\d{1,2}\b"#]
+        }
+        let measured: [(Relation, String, String)] = [
+            (.age, #"^(?:сколько лет|какого возраста|какой возраст|в каком возрасте)\b"#, #"лет|год(?:а|ов)?"#),
+            (.temperature, #"^(?:(?:какая|каков[а]?) температур\w*|сколько градусов)\b"#, #"°\s*[сcf]?|градус\w*"#),
+            (.mass, #"^(?:сколько вес\w*|какой вес|какова масса|сколько килограмм\w*)\b"#, #"кг|килограмм\w*|г|грамм\w*|тонн\w*"#),
+            (.duration, #"^(?:сколько (?:минут|часов|секунд|времени)|как долго|какая (?:длительность|продолжительность))\b"#, #"минут\w*|час(?:а|ов)?|секунд\w*|дне[йм]|день|дня|недел\w*|месяц\w*"#),
+            (.distance, #"^(?:сколько (?:метров|километров)|какое расстояние)\b"#, #"км|километр\w*|метр\w*|м"#),
+            (.volume, #"^(?:како\w* (?:объем|вместимость|емкость)|сколько литров)\b"#, #"мл|литр\w*|л|гб|gb|тб|tb"#),
+            (.price, #"^(?:сколько (?:я )?(?:стои\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
+        ]
+        let measure = measured.first { Self.matches($0.1, q) }
+        let categoryQuery = Intent.capture(#"^что (?:я )?(выращива\w*|готовл\w*|ем|покупа\w*|собира\w*) из ([а-я-]+)"#, q)
         var phrase = Self.first(Self.possessive, q)
+        if phrase == nil, let measure, [.mass, .volume, .price, .temperature].contains(measure.0) {
+            phrase = Self.first(measure.1 + #"\s*(?:у |в |за |моего |моей )?([^?!,;]+)"#, q)
+        }
+        if phrase == nil, measure?.0 == .duration {
+            phrase = Self.first(#"\b(?:длится|продолжается|занимает)\s+([^?!,;]+)"#, q)
+        }
+        if phrase == nil, temporal && Self.matches(Self.onset,q) {
+            phrase = Self.first(Self.onset + #"\s+(?:заниматься |изучать |посещать |ходить на |учить )?([^?!,;]+)"#, q)
+        }
         let actionObject = #"\b(?:храню|хранится|хранятся|купил[аи]?|покупаю|подарил[аи]?|подарили|вручил[аи]?|вручили)\s+(?:мне |нам |я )?([^?!,;]+)"#
         if phrase == nil { phrase = Self.first(actionObject, q) }
         if phrase == nil {
@@ -52,13 +95,40 @@ struct EvidenceSufficiency {
         subject = words.isEmpty && refersBack ? inherited : words
 
         var r: Relation? = nil, patterns: [String] = [], predicate: String? = nil
-        if Self.matches(#"\b(?:возраст\w*|сколько лет)\b"#, q) {
-            r = .age; patterns = [#"\b\d{1,3}\s*(?:лет\b|года?\b)"#, #"\bвозраст\w*\s*(?:—|:|составляет)?\s*\d{1,3}\b"#]
-        } else if Self.matches(#"\bтемператур\w*\b|сколько градусов"#, q) {
-            r = .temperature; patterns = [#"[-+−]?\d+(?:[.,]\d+)?\s*(?:°\s*[сcf]?|градус\w*)"#]
-        } else if Self.matches(#"\b(?:марк\w*|бренд\w*|фирм\w*|производител\w*)\b"#, q) {
+        if temporal && Self.matches(Self.onset, q) {
+            r = .onset; predicate = Self.onset
+            patterns = eventValues
+        } else if temporal, let e = Self.first("(" + Self.event + ")", q) {
+            r = .eventTime; predicate = "\\b" + NSRegularExpression.escapedPattern(for: String(e.prefix(min(e.count, 6)))) + #"\w*\b"#
+            if Self.matches(#"собеседован|интервью"#, e) { predicate = #"собеседован|интервью"# }
+            else if Self.matches(#"встреч|созвон|консультац"#, e) { predicate = #"встреч|созвон|консультац|планерк|совещан"# }
+            patterns = eventValues
+        } else if let measure {
+            r = measure.0; patterns = [Self.quantity(measure.2)]
+            if r == .age {
+                patterns.append(#"\bвозраст\w*\s*(?:—|:|составляет)?\s*"# + Self.number + #"\b"#)
+            }
+            if r == .price { patterns.append(#"\bбесплат\w*\b"#) }
+        } else if let categoryQuery, categoryQuery.count == 2 {
+            let category = categoryQuery[1]
+            r = .restrictedCategory
+            let action = categoryQuery[0]
+            if action.hasPrefix("выращива") { predicate = #"выращива|вырастил"# }
+            else if action.hasPrefix("готовл") { predicate = #"готов|приготавл"# }
+            else if action == "ем" { predicate = #"\bем\b|едим|куша|съеда"# }
+            else if action.hasPrefix("покупа") { predicate = #"покуп|купил|приобр"# }
+            else if action.hasPrefix("собира") { predicate = #"собира|собрал"# }
+            // A restricted class needs explicit category evidence or an
+            // unambiguous common member; do not infer from generic similarity.
+            let classes = [
+                "фрукт": #"\b(?:фрукт\w*|яблок\w*|груш\w*|персик\w*|абрикос\w*|слив[ауы]|апельсин\w*|мандарин\w*|банан\w*|гранат\w*)\b"#,
+                "овощ": #"\b(?:овощ\w*|морков\w*|огур\w*|помидор\w*|капуст\w*|картоф\w*|редис\w*)\b"#,
+                "ягод": #"\b(?:ягод\w*|клубник\w*|малин\w*|черник\w*|смородин\w*|крыжовник\w*)\b"#
+            ]
+            patterns = [classes.first(where: { category.hasPrefix($0.key) })?.value ?? ("\\b" + NSRegularExpression.escapedPattern(for: RussianInflection.key(category)) + #"\w*\b"#)]
+        } else if !temporal && Self.matches(#"^(?:как\w* (?:у |мо\w+ )?(?:марк\w*|бренд\w*|фирм\w*|производител\w*)|кто производител\w*)\b"#, q) {
             r = .brand; patterns = [#"\b(?:марк\w*|бренд\w*|фирм\w*|производител\w*)\s*(?:—|:|это)?\s+[а-яa-z0-9][а-яa-z0-9-]+"#, #"\b[a-z]{2,}(?:\s*\d+)\b"#]
-        } else if Self.matches(#"\b(?:цвет\w*|расцветк\w*|окраск\w*)\b"#, q) {
+        } else if !temporal && Self.matches(#"\b(?:цвет\w*|расцветк\w*|окраск\w*)\b"#, q) {
             r = .attribute; patterns = [#"(?:красн|черн|бел[аыо]|зелен|голуб|оранж|желт|фиолет|розов|сер[аыоую]|син[ияеюь]|коричнев|бежев|бордов|бирюз|золотист|серебрист)"#]
         } else if Self.matches(#"\bкто\b.*(?:подарил|вручил)|от кого подарок"#, q) {
             r = .donor; predicate = #"подар|вручил"#
@@ -66,12 +136,6 @@ struct EvidenceSufficiency {
             r = .actor; predicate = #"владел|принадлеж|препода|учит|ведет|руковод|директор|начальник|тренер"#
             // A role word by itself is insufficient; require some stated binding.
             patterns = [#"(?:—|:|зовут|имя|принадлежит)\s*[а-яa-z][а-яa-z-]+"#, #"\b(?:преподает|ведет|руководит|владеет)\s+[а-яa-z][а-яa-z-]+"#]
-        } else if Self.matches(#"\b(?:когда|во сколько|на какой день|на какую дату)\b"#, q), let e = Self.first("(" + Self.event + ")", q) {
-            r = .eventTime; predicate = "\\b" + NSRegularExpression.escapedPattern(for: String(e.prefix(min(e.count, 6)))) + #"\w*\b"#
-            // Meeting synonyms should not be made stricter by surface spelling.
-            if Self.matches(#"собеседован|интервью"#, e) { predicate = #"собеседован|интервью"# }
-            else if Self.matches(#"встреч|созвон|консультац"#, e) { predicate = #"встреч|созвон|консультац|планерк|совещан"# }
-            patterns = [Self.timeValue, #"\b\d{1,2}[./-]\d{1,2}\b"#]
         } else if Self.matches(#"\bгде\b.*(?:хран|леж|держ|убира)"#, q) {
             r = .storage; predicate = #"хран|леж|держ|убира|полож"#; patterns = [Self.whereValue]
         } else if Self.matches(#"\bгде\b.*(?:купил|купила|покупаю|приобрел|приобрела)"#, q) {
@@ -92,9 +156,11 @@ struct EvidenceSufficiency {
             let terms = SearchTerms.tokens(span)
             if !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
+            if (relation == .onset || relation == .restrictedCategory) &&
+                Self.matches(Self.explicitlyOther, span.trimmingCharacters(in: .whitespaces)) { return false }
             if let relationPattern, !Self.matches(relationPattern, span) { return false }
             if valuePatterns.isEmpty { return true }
-            let evidence = relation == .eventTime ? span + " " + entry.evidence.dropFirst(entry.raw.count) : span
+            let evidence = (relation == .eventTime || relation == .duration) ? span + " " + entry.evidence.dropFirst(entry.raw.count) : span
             return valuePatterns.contains { Self.matches($0, evidence) }
         }
     }

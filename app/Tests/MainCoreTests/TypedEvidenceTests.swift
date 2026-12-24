@@ -41,3 +41,51 @@ import Testing
         #expect(slot.permits(SearchTerms(Draft("Интервью в Янтаре во вторник"))))
     }
 }
+
+extension TypedEvidenceTests {
+    @Test func questionOperatorWinsOverIncidentalPropertyWord() {
+        let slot = EvidenceSufficiency("Когда мое интервью в фирме Лотос?")
+        #expect(slot.relation == .eventTime)
+        #expect(!slot.permits(SearchTerms(Draft("Фирма Лотос ищет разработчика Swift"))))
+        #expect(slot.permits(SearchTerms(Draft("Интервью в фирме Лотос назначено на среду"))))
+    }
+
+    @Test func unitsCannotBeReplacedByUnrelatedNumbers() {
+        let mass = EvidenceSufficiency("Сколько весит рюкзак?")
+        #expect(mass.relation == .mass)
+        #expect(!mass.permits(SearchTerms(Draft("Моя сумка весит 2 кг"))))
+        #expect(!mass.permits(SearchTerms(Draft("Рюкзак куплен за 1800 рублей"))))
+        #expect(mass.permits(SearchTerms(Draft("Рюкзак весит два килограмма"))))
+        let duration = EvidenceSufficiency("Сколько минут длится репетиция?")
+        #expect(!duration.permits(SearchTerms(Draft("Репетиция начинается в 19:25"))))
+        #expect(duration.permits(SearchTerms(Draft("Репетиция длится сорок пять минут"))))
+        let temp = EvidenceSufficiency("Какая температура в комнате?")
+        #expect(temp.permits(SearchTerms(Draft("В комнате двадцать три градуса"))))
+    }
+
+    @Test func typedValueReplacesLegacyFacetWithoutRemovingSubject() {
+        let question = "Какого цвета мой платок?"
+        let proof = EvidenceSufficiency(question)
+        let old = SearchTerms.Requirements(question.normalized, typedRelation: proof.relation)
+        let right = SearchTerms(Draft("Мой платок бирюзовый"))
+        #expect(old.permits(right) && proof.permits(right))
+        #expect(!proof.permits(SearchTerms(Draft("Моя куртка бирюзовая"))))
+    }
+
+    @Test func onsetRequiresActualStartAndOwner() {
+        let query = EvidenceSufficiency("Когда я начал заниматься плаванием?")
+        #expect(query.relation == .onset)
+        #expect(!query.permits(SearchTerms(Draft("Я занимаюсь плаванием по четвергам"))))
+        #expect(!query.permits(SearchTerms(Draft("Мой брат начал заниматься плаванием в 2020 году"))))
+        #expect(query.permits(SearchTerms(Draft("Я начал заниматься плаванием в 2021 году"))))
+    }
+
+    @Test func explicitClassRequiresClassMember() {
+        let query = EvidenceSufficiency("Что я выращиваю из овощей?")
+        #expect(query.relation == .restrictedCategory)
+        #expect(!query.permits(SearchTerms(Draft("Я выращиваю розы"))))
+        #expect(!query.permits(SearchTerms(Draft("Я покупаю морковь"))))
+        #expect(!query.permits(SearchTerms(Draft("Моя сестра выращивает капусту"))))
+        #expect(query.permits(SearchTerms(Draft("Я выращиваю морковь"))))
+    }
+}
