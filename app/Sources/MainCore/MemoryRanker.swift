@@ -9,6 +9,46 @@ enum MemoryRanker {
         let matched: Set<String>
     }
 
+    // Every clause needs its own evidence. An alias lookup is atomic: the
+    // name binding and the property must both fit, or neither is selected.
+    // With at most four clauses we can examine every subset, rather than let
+    // the first two aliases exhaust the four-record budget.
+    struct EvidenceGroup {
+        let required: [Hit]
+        let optional: [Hit]
+    }
+
+    static func pack(_ groups: [EvidenceGroup], limit: Int = 4) -> [Hit] {
+        precondition(groups.count <= 4 && limit >= 0)
+        var best: [Hit] = []
+        var chosen: [Int] = []
+        var bestMask = 0
+        for mask in 0..<(1 << groups.count) {
+            let indices = groups.indices.filter {
+                mask & (1 << (groups.count - 1 - $0)) != 0
+            }
+            var seen = Set<UUID>()
+            let required = indices.flatMap { groups[$0].required }
+                .filter { seen.insert($0.record.id).inserted }
+            guard required.count <= limit else { continue }
+            // Maximize answered clauses, then reserve space for other evidence.
+            // If tied, keep the earliest clauses and the original rank order.
+            if indices.count > chosen.count ||
+                (indices.count == chosen.count &&
+                    (required.count < best.count ||
+                        (required.count == best.count && mask > bestMask))) {
+                best = required
+                chosen = indices
+                bestMask = mask
+            }
+        }
+        var seen = Set(best.map { $0.record.id })
+        for hit in chosen.flatMap({ groups[$0].optional }) where best.count < limit {
+            if seen.insert(hit.record.id).inserted { best.append(hit) }
+        }
+        return best
+    }
+
     // Score each independent request. A rare word in one clause should not
     // displace the answer to another clause. Do not send query text to a model
     // to decide which clauses exist.
@@ -31,7 +71,7 @@ enum MemoryRanker {
             return entry
         }
         let segments = clauses(question)
-        var hits: [Hit] = [], extra: [Hit] = [], ambiguous = false
+        var groups: [EvidenceGroup] = [], ambiguous = false
         for part in segments {
             let clause = part.normalized
             let query = SearchTerms.tokens(part)
@@ -108,13 +148,13 @@ enum MemoryRanker {
                 }
                 if linked.count == 1, let j = linked.first {
                     linkedAnswer = true
-                    hits.append(link)
-                    hits.append(Hit(record: rows[j].0, data: rows[j].1, score: link.score, matched: []))
+                    let property = Hit(record: rows[j].0, data: rows[j].1, score: link.score, matched: [])
+                    groups.append(EvidenceGroup(required: [link, property], optional: []))
                     break
                 }
             }
             if linkedAnswer { continue }
-            hits.append(first)
+            var extra: [Hit] = []
             for other in candidates.dropFirst() {
                 let subject = other.data.sensitivity == .device && !focus.isEmpty && focus.isSubset(of: other.matched)
                 let related = other.data.kind == .hypothesis && other.matched.isSuperset(of: first.matched)
@@ -132,8 +172,8 @@ enum MemoryRanker {
                     extra.append(other)
                 }
             }
+            groups.append(EvidenceGroup(required: [first], optional: extra))
         }
-        var seen = Set<UUID>()
-        return (Array((hits + extra).filter { seen.insert($0.record.id).inserted }.prefix(4)), ambiguous)
+        return (pack(groups), ambiguous)
     }
 }
