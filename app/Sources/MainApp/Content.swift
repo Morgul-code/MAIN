@@ -1,0 +1,331 @@
+import SwiftUI
+import MainCore
+import MainDomain
+
+struct Content: View {
+    @Bindable var main: Client
+    @FocusState private var focused: Bool
+    private var chat: Dialogue { main.chat }
+    private var status: Capabilities { chat.provider.capabilities }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.55)
+            HStack(spacing: 12) {
+                Button { main.openLibrary(.plan) } label: { Label("План", systemImage: "calendar") }
+                Menu("Модули") {
+                    Button("Университет") { main.openLibrary(.study) }
+                    Button("Карьера") { main.openLibrary(.jobs) }
+                    Button("Борьба") { main.openLibrary(.sport) }
+                }.menuStyle(.borderlessButton).fixedSize()
+                Button { main.openLibrary(.memories) } label: { Label("Память", systemImage: "books.vertical") }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Button { main.openLibrary(.tasks) } label: { Label("Задачи", systemImage: "checklist") }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                Button { main.openLibrary(.integrations) } label: { Label("Сервисы · симуляторы", systemImage: "link") }
+                    .disabled(main.confidential)
+                Button { main.openLibrary(.journal) } label: { Label("Журнал", systemImage: "clock") }
+                Spacer()
+                Button { main.openLibrary(.sync) } label: {
+                    if let space = main.workspace {
+                        Label(space.connected ? (space.networked ? "HTTPS · стенд" : "База на Mac") : "Офлайн",
+                              systemImage: space.connected ? "internaldrive" : "exclamationmark.triangle")
+                        if !space.queue.isEmpty { Text("· \(space.queue.count) в очереди") }
+                    } else { Text("Память недоступна").foregroundStyle(Theme.warning) }
+                }
+                Button { main.togglePrivate() } label: {
+                    Image(systemName: main.confidential ? "lock.shield.fill" : "lock.shield")
+                        .foregroundStyle(main.confidential ? Theme.accent : Theme.secondary)
+                }
+                .disabled(!chat.exchanges.isEmpty || !chat.draft.isEmpty)
+                .help("Конфиденциальный режим в новом диалоге. Только Mac, без изменения предпочтений.")
+            }
+            .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondary).buttonStyle(.plain)
+            .disabled(main.locked).padding(.horizontal, 26).frame(height: 40)
+            if chat.exchanges.isEmpty { welcome } else { history }
+            if let message = main.actionMessage {
+                HStack {
+                    Image(systemName: "checklist")
+                    Text(message)
+                    Spacer()
+                    Button { main.actionMessage = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).help("Скрыть")
+                }.foregroundStyle(Theme.secondary).frame(maxWidth: 710).padding(.horizontal, 32)
+            }
+            composer
+        }
+        .background(Theme.background.ignoresSafeArea())
+        .sheet(isPresented: $main.historyOpen) {
+            if let space = main.workspace { ArchiveView(main: main, space: space) }
+        }
+        .sheet(isPresented: $main.settings) { ProviderSettings(main: main) }
+        .sheet(isPresented: $main.libraryOpen, onDismiss: { main.panel.switchTo(.memories) }) {
+            if let space = main.workspace { LibraryView(main: main, panel: main.panel, space: space) }
+        }
+        .sheet(isPresented: $main.confirming) {
+            if let space = main.workspace, let approval = space.approval {
+                ReviewView(main: main, space: space, approval: approval)
+            }
+        }
+        .alert("Создать тестовую задачу?", isPresented: Binding(
+            get: { main.pendingAction != nil }, set: { if !$0 { main.pendingAction = nil } }
+        ), presenting: main.pendingAction) { approval in
+            Button("Отмена", role: .cancel) { main.denyTask() }
+            Button("Создать на Mac") { main.confirmTask(approval) }
+        } message: { approval in
+            Text("«" + approval.payload.title + "»\n\nПо вашей команде MAIN сохранит одну запись в private/test-task.json. Без сети и оплаты. Подтверждение действует минуту.")
+        }
+        .alert("Начать новый диалог?", isPresented: $main.newChat) {
+            Button("Отмена", role: .cancel) {}
+            Button("Начать заново", role: .destructive) { main.conversation = Conversation(); chat.reset(); focused = true }
+        } message: { Text("Переписка и черновик текущего сеанса будут очищены.") }
+        .onAppear { focused = true }
+        .onChange(of: main.settings) { if !main.settings { focused = true } }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Mark().frame(width: 23)
+            Text("MAIN").tracking(2.6).font(.system(size: 14, weight: .bold))
+            Spacer()
+            Button { main.openSettings() } label: {
+                HStack(spacing: 8) {
+                    Circle().fill(status.ready && main.mode != .demo ? Theme.accent : Theme.warning)
+                        .frame(width: 7, height: 7)
+                    Text(main.mode.rawValue).fontWeight(.medium)
+                    if main.mode != .demo {
+                        Text("·  " + (main.busy ? "Проверка" : (status.ready ? status.model : "Нет доступа")))
+                            .foregroundStyle(Theme.secondary).lineLimit(1)
+                    }
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.padding(.horizontal, 12).frame(height: 34)
+                    .background(Color.white.opacity(0.055), in: Capsule())
+            }.buttonStyle(.plain).disabled(main.locked).help("Сменить провайдера")
+            Button { chat.draft = "/помощь"; send() } label: { Image(systemName: "questionmark") }
+                .buttonStyle(RoundButton()).help("Примеры диалогов и команд MAIN")
+                .disabled(main.locked || !chat.draft.isEmpty).accessibilityLabel("Команды")
+            Button {
+                main.selectedDialogue = nil
+                main.archiveMessage = nil
+                main.historyOpen = true
+            } label: { Image(systemName: "clock.arrow.circlepath") }
+                .buttonStyle(RoundButton()).help("Сохранённые диалоги на Mac")
+                .disabled(main.locked || main.confidential || main.workspace == nil || main.mode == .demo)
+                .accessibilityLabel("Сохранённые диалоги")
+            Button { main.newChat = true } label: { Image(systemName: "square.and.pencil") }
+                .buttonStyle(RoundButton()).help("Новый диалог (⌘N)")
+                .keyboardShortcut("n").disabled(main.locked || (chat.exchanges.isEmpty && chat.draft.isEmpty))
+            Button { main.openSettings() } label: { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(RoundButton()).disabled(main.locked).help("Настройки провайдера (⌘,)")
+        }.padding(.leading, 86).padding(.trailing, 22).frame(height: 58)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 15) {
+            Spacer()
+            Mark().frame(width: 74).shadow(color: Theme.accent.opacity(0.24), radius: 25)
+            Text(main.searching ? "Ищу в памяти…" : main.busy ? "Проверяю модель…" : status.ready ? "С чего начнём?" : "Нужна настройка")
+                .font(.system(size: 32, weight: .semibold, design: .rounded))
+            Text(welcomeText).font(.system(size: 15)).foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 480).fixedSize(horizontal: false, vertical: true)
+            if status.ready && !main.busy {
+                HStack(spacing: 10) {
+                    suggestion("plus", "Создать задачу", "Мне нужно проверить макет до завтра в 17:00, займёт 45 минут")
+                    suggestion("bookmark", "Запомнить", "Запомни: на проекте «Орион» встречи по средам")
+                    suggestion("list.bullet", "Составить план", "Что сегодня делать?")
+                }.padding(.top, 10)
+            } else if !main.busy {
+                Button("Настроить провайдера") { main.openSettings() }.controlSize(.large)
+            }
+            Spacer()
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var welcomeText: String {
+        if main.searching { return "При первом поиске создаётся локальный индекс. Для отмены нажмите Esc." }
+        if main.busy { return "Подключаюсь к локальному серверу." }
+        if !status.ready {
+            if main.mode == .cloud && !main.plan.loggedIn { return "Войдите через ChatGPT или выберите локальную модель." }
+            return status.problem?.message ?? "Проверьте выбранный режим."
+        }
+        switch main.mode {
+        case .local: return "Модель работает на этом Mac. Переписка остаётся здесь."
+        case .demo: return "Демо без ИИ. Ответы подготовлены заранее."
+        case .cloud: return "Запросы отправляются в OpenAI и используют лимит ChatGPT."
+        }
+    }
+
+    private func suggestion(_ icon: String, _ label: String, _ draft: String) -> some View {
+        Button {
+            chat.draft = draft
+            focused = true
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: icon).foregroundStyle(Theme.accent)
+                Text(label)
+            }.padding(.horizontal, 15).frame(height: 38)
+                .background(Theme.panel, in: Capsule())
+                .overlay(Capsule().stroke(Theme.stroke))
+        }.buttonStyle(.plain)
+    }
+
+    // Support emphasis only. Do not interpret links, images, HTML or other
+    // interactive model-controlled content as SwiftUI Markdown.
+    static func answerText(_ answer: String) -> AttributedString {
+        let spans = answer.components(separatedBy: "**")
+        guard spans.count > 1, spans.count % 2 == 1, spans.count <= 201 else { return AttributedString(answer) }
+        var result = AttributedString()
+        for (index, text) in spans.enumerated() {
+            var part = AttributedString(text)
+            if index % 2 == 1 { part.inlinePresentationIntent = .stronglyEmphasized }
+            result.append(part)
+        }
+        return result
+    }
+
+    private var history: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    ForEach(chat.exchanges) { item in
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text(verbatim: item.prompt).textSelection(.enabled).padding(.horizontal, 17).padding(.vertical, 12)
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
+                                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 45)
+                            HStack(alignment: .top, spacing: 12) {
+                                Mark().frame(width: 24)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(item.localOperation ? "MAIN  ·  НА MAC" : main.mode == .demo ? "MAIN  ·  MOCK" : "МЭЙН  ·  СОВЕТ МОДЕЛИ")
+                                        .font(.system(size: 12, weight: .bold)).tracking(1).foregroundStyle(Theme.accent)
+                                    if let proof = item.receipt {
+                                        Label(proof.label, systemImage: "checkmark.seal.fill")
+                                            .font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
+                                    } else if !item.localOperation {
+                                        Text("Действия в этом ответе не выполнялись")
+                                            .font(.caption).foregroundStyle(Theme.secondary)
+                                    }
+                                    if item.contextCount > 0 {
+                                        if item.sources.contains(where: \.tentative) {
+                                            Label("В контексте есть непроверенная гипотеза", systemImage: "questionmark.circle")
+                                                .font(.caption).foregroundStyle(Theme.warning)
+                                        }
+                                        DisclosureGroup("Источники памяти · \(item.contextCount)") {
+                                            ForEach(item.sources) { source in
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(verbatim: source.reference + " · " + source.label)
+                                                    Text(verbatim: source.provenance).foregroundStyle(Theme.secondary)
+                                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                                            }
+                                        }.font(.caption).textSelection(.enabled)
+                                    }
+                                    if !item.answer.isEmpty {
+                                        Text(item.localOperation ? AttributedString(item.answer) : Self.answerText(item.answer)).textSelection(.enabled).lineSpacing(4)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    switch item.state {
+                                    case .streaming:
+                                        HStack {
+                                            ProgressView().controlSize(.small)
+                                            Text(item.answer.isEmpty ? "Жду ответ…" : "Печатает…")
+                                        }.font(.caption).foregroundStyle(Theme.secondary)
+                                    case .complete: EmptyView()
+                                    case .failed(let error):
+                                        Label(error.message, systemImage: error == .cancelled ? "stop.circle" : "exclamationmark.triangle")
+                                            .foregroundStyle(Theme.warning).font(.callout)
+                                        if !main.locked {
+                                            Button("Вернуть в поле ввода") { chat.draft = item.prompt; focused = true }
+                                                .buttonStyle(.link).font(.callout)
+                                        }
+                                    }
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .font(.system(size: 16)).frame(maxWidth: 720).padding(.horizontal, 32).padding(.top, 32)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: chat.exchanges.last) { reader.scrollTo("end", anchor: .bottom) }
+        }
+    }
+
+    private var composer: some View {
+        @Bindable var session = chat
+        return VStack(spacing: 10) {
+            HStack {
+                Text(main.confidential ? "Конфиденциальный диалог · только Mac" : "M3.3 · синтетические данные")
+                Spacer()
+                if main.mode == .cloud && main.fallback != nil {
+                    Button("Перейти на локальную модель") { main.openSettings(); main.change(to: .local, temporary: true) }.buttonStyle(.link)
+                } else if main.fallback != nil && main.mode != .cloud && !main.confidential {
+                    Button("Подключить ChatGPT") { main.openSettings(); main.change(to: .cloud) }
+                        .buttonStyle(.link).help(main.fallback ?? "")
+                }
+            }.font(.caption).foregroundStyle(main.confidential ? Theme.accent : Theme.secondary)
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
+                    .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
+                    .focused($focused).padding(.vertical, 10).onSubmit { send() }
+                    .onKeyPress(.return, phases: .down) { press in
+                        if press.modifiers.contains(.shift) { return .ignored }
+                        send()
+                        return .handled
+                    }
+                if main.extraction != nil {
+                    if main.searching {
+                        Text("Ищу в памяти…").font(.caption).foregroundStyle(Theme.secondary)
+                    }
+                    ProgressView().controlSize(.small)
+                    Button { main.extraction?.cancel() } label: { Image(systemName: "stop.fill") }
+                        .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
+                        .help("Остановить (Esc)").accessibilityLabel("Остановить")
+                } else if chat.streaming {
+                    Button { chat.stop() } label: { Image(systemName: "stop.fill") }
+                        .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
+                        .help("Остановить (Esc)").accessibilityLabel("Остановить")
+                } else {
+                    if main.mode != .demo && !chat.draft.isEmpty {
+                        Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
+                            .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                            .disabled(!chat.canSend || main.locked || main.workspace == nil)
+                            .help(main.mode == .cloud ? "Предложить запись или задачу · один запрос ChatGPT" : "Разобрать реплику с локальной моделью")
+                            .accessibilityLabel("Предложить запись или задачу")
+                    }
+                    Button { send() } label: { Image(systemName: "arrow.up").bold() }
+                        .buttonStyle(RoundButton(highlighted: true)).opacity(main.canSubmit ? 1 : 0.4)
+                        .disabled(!main.canSubmit).keyboardShortcut(.return, modifiers: .command)
+                        .help("Отправить (↩)").accessibilityLabel("Отправить")
+                }
+            }.padding(.leading, 21).padding(.trailing, 12).padding(.vertical, 13)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Theme.accent.opacity(0.45) : Theme.stroke))
+            HStack(spacing: 6) {
+                if chat.draft.count > 4000 {
+                    Text("Сократите сообщение до 4 000 символов").foregroundStyle(Theme.warning)
+                } else if main.mode != .demo && chat.canSend && CandidateReader.likely(chat.draft) {
+                    Text(main.mode == .cloud ? "Предложение записи · один запрос ChatGPT" : "Предложение записи · локальная модель")
+                } else if main.mode == .cloud {
+                    Text(main.plan.confirmed ? "План ChatGPT" : "ChatGPT · требуется настройка")
+                    if let usage = main.plan.usage { Text("· \(usage) токенов") }
+                    Link("Управление лимитом", destination: Client.usageURL)
+                } else if main.mode == .demo {
+                    Text("Демо без ИИ")
+                    Button("Проверить ошибку") { chat.draft = "/ошибка"; send() }
+                        .buttonStyle(.link).disabled(main.locked || !chat.draft.isEmpty)
+                } else {
+                    Label("Только на этом Mac", systemImage: "lock")
+                }
+                Spacer()
+                Text("↩ Отправить     ⇧↩ Новая строка").lineLimit(1)
+            }.padding(.horizontal, 6).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+        }.frame(maxWidth: 720).padding(.horizontal, 32).padding(.bottom, 25).padding(.top, 10)
+    }
+
+    private func send() {
+        guard !main.locked else { return }
+        main.submit()
+        focused = true
+    }
+}

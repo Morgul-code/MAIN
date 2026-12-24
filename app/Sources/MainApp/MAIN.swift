@@ -1,0 +1,309 @@
+import SwiftUI
+import MainCore
+import MainDomain
+
+@main struct MainApp: App {
+    @NSApplicationDelegateAdaptor(MainDelegate.self) var delegate
+    private let main = Client()
+    var body: some Scene {
+        Window("MAIN", id: "main") {
+            Group {
+                if CommandLine.arguments.contains(where: ["--audit31","--audit32"].contains) {
+                    VStack(spacing: 16) {
+                        Text(CommandLine.arguments.contains("--audit32") ? "MAIN · Аудит M3.2" : "MAIN · Аудит M3.1").font(.title)
+                        Text("Временная база с вымышленными данными")
+                        Text(CommandLine.arguments.contains("live") ?
+                             "Вход через браузер. По завершении MAIN закроет тестовый сеанс." :
+                             "Только локальная модель. Вход в ChatGPT выключен.")
+                        Text("Окно закроется после завершения проверки.").foregroundStyle(.secondary)
+                    }
+                } else { Content(main: main) }
+            }
+                .frame(minWidth: 660, minHeight: 540)
+                .tint(Theme.accent)
+                .preferredColorScheme(.dark)
+                .task { await main.launch() }
+        }
+        // Launch a new chat window even after an immediate restart without restoring old UI state.
+        .restorationBehavior(.disabled)
+        .defaultLaunchBehavior(.presented)
+        .defaultSize(width: 940, height: 720)
+        .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Настройки провайдера…") { main.openSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(main.locked || CommandLine.arguments.contains(where: ["--audit31","--audit32"].contains))
+            }
+        }
+    }
+}
+
+@Observable @MainActor final class Client {
+    let chat: Dialogue
+    let mock = MockProvider()
+    let local = LocalProvider()
+    let plan: PlanProvider
+    var mode: Mode { chat.provider.capabilities.mode }
+    var settings = false
+    var notice: String?
+    var problem: Failure?
+    var busy = false
+    var locked: Bool { busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var workspace: Workspace?
+    var labDevice: String?
+    var inLab: Bool { labDevice != nil }
+    let panel = LibraryModel()
+    let integrations = Integrations()
+    var conversation = Conversation()
+    var extraction: Task<Void, Never>?
+    var searching = false
+    var libraryOpen = false
+    var historyOpen = false
+    var selectedDialogue: UUID?
+    var archiveMessage: String?
+    var savingHistory = false
+    var deletingHistory = false
+    var pendingPrompt: String?
+    var confidential = false
+    var fallback: String?
+    var memoryIssue: String?
+    var confirming = false
+    var beforePrivate: Mode?
+    var newChat = false
+    var leave = false
+    var pendingAction: LocalAction.Approval?
+    var actionMessage: String?
+    private var actions = LocalAction(directory: Bundle.main.bundleURL.deletingLastPathComponent()
+        .appendingPathComponent("private"))
+    var pendingMode: Mode?
+    var pendingTemporary = false
+    var authorizing = false
+    private var active: Task<Void, Never>?
+    private var launched = false
+    static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
+
+    init(plan: PlanProvider = PlanProvider()) {
+        self.plan = plan
+        chat = Dialogue(local)
+    }
+
+    func launch() async {
+        guard !launched else { return }
+        launched = true
+        let args = CommandLine.arguments
+        if args.contains("--smoke-m3") || args.contains("--audit31") || args.contains("--audit32") { return }
+        if args.contains("--server-lab") {
+            guard args.count == 3, args[1] == "--server-lab", ["A", "B"].contains(args[2]) else { exit(64) }
+            labDevice = args[2]
+            chat.reset(to: mock)
+            let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(".build/m3-lab")
+            actions = LocalAction(directory: root.appendingPathComponent("devices/" + args[2]))
+            do {
+                workspace = try Workspace.lab(at: root, name: args[2])
+                await sync(submit: false)
+                openLibrary(.sync)
+            } catch { memoryIssue = Client.describe(error) }
+            return
+        }
+        if CommandLine.arguments.contains("--smoke-m2") { await M2Smoke.run(self); return }
+        if CommandLine.arguments.contains("--smoke-m1") { await M1Smoke.run(self); return }
+        if CommandLine.arguments.contains("--check-restart") { return }
+        let smoke = CommandLine.arguments.contains("--smoke")
+        if !smoke {
+            let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/m1-lab")
+            do {
+                let keys = try ProfileVault.open(create: !FileManager.default.fileExists(atPath: root.path))
+                try await openWorkspace(at: root, keys: keys)
+            } catch { memoryIssue = Client.describe(error) }
+        }
+        if CommandLine.arguments.contains("--connect") {
+            apply(.cloud)
+            settings = true
+            if plan.restored && !plan.loggedIn { signIn() }
+            return
+        }
+        if let workspace {
+            if workspace.preferred == .demo { chat.reset(to: mock) }
+            if workspace.preferred == .cloud {
+                busy = true
+                if workspace.autoConnect {
+                    do { try await plan.resumeIfAllowed() }
+                    catch { problem = .safe(error) }
+                }
+                if plan.capabilities.ready { chat.reset(to: plan) }
+                else {
+                    fallback = problem?.message ?? "Для ChatGPT нужен вход и разрешение на использование плана."
+                }
+                busy = false
+            }
+        }
+        if mode == .local {
+            busy = true
+            do { try await connectLocal() } catch { problem = .localMissing }
+            busy = false
+        }
+        if smoke { await Smoke.run(self) }
+    }
+
+    func connectLocal() async throws {
+        if (try? await local.check()) != nil { return }
+        try await Runtime.shared.start()
+        for _ in 0..<24 {
+            try await Task.sleep(for: .milliseconds(180))
+            if (try? await local.check()) != nil { return }
+        }
+        throw Failure.localMissing
+    }
+
+    func openSettings() {
+        guard !locked else { return }
+        notice = nil
+        problem = nil
+        settings = true
+        if mode == .cloud { restore() }
+    }
+
+    func proposeTask() {
+        guard !locked else { return }
+        do {
+            if try actions.exists() {
+                actionMessage = "Уже сохранена на этом Mac · " + LocalAction.sample.title
+            } else {
+                pendingAction = try actions.propose(LocalAction.sample, permitted: !locked)
+            }
+        } catch { actionMessage = "Не удалось прочитать запись локальной задачи." }
+    }
+
+    func confirmTask(_ approval: LocalAction.Approval) {
+        do {
+            let result = try actions.confirm(approval, permitted: !locked)
+            actionMessage = result == .created ? "Сохранена на этом Mac · " + approval.payload.title : "Задача уже есть."
+        } catch LocalAction.Issue.expired {
+            actionMessage = "Время подтверждения истекло. Откройте задачу заново."
+        } catch { actionMessage = "Не удалось подтвердить запись. Проверьте локальную папку." }
+        pendingAction = nil
+    }
+
+    func denyTask() {
+        actions.deny()
+        pendingAction = nil
+        actionMessage = "Отменено. Задача не создана."
+    }
+
+    func restore() {
+        do { try plan.restore() } catch { problem = .safe(error) }
+    }
+
+    func change(to chosen: Mode) { change(to: chosen, temporary: false) }
+
+    func change(to chosen: Mode, temporary: Bool) {
+        guard !locked, mode != chosen else { return }
+        if !chat.exchanges.isEmpty || !chat.draft.isEmpty {
+            pendingTemporary = temporary
+            pendingMode = chosen
+        } else { apply(chosen, remember: !temporary) }
+    }
+
+    func apply(_ chosen: Mode, remember: Bool = true) {
+        guard !inLab || chosen != .cloud else {
+            pendingMode = nil
+            notice = "В сетевом стенде доступны только демо и локальная модель."
+            return
+        }
+        notice = nil
+        problem = nil
+        pendingMode = nil
+        conversation = Conversation()
+        pendingTemporary = false
+        fallback = nil
+        if remember {
+            confidential = false
+            beforePrivate = nil
+            do { try workspace?.setPreferred(chosen) } catch { memoryIssue = Self.describe(error) }
+        }
+        if mode == .cloud { plan.allowIncludedUsage(false) }
+        workspace?.search.clear()
+        if chosen != .local { Runtime.shared.stop() }
+        switch chosen {
+        case .demo: chat.reset(to: mock)
+        case .local:
+            chat.reset(to: local)
+            perform { try await self.connectLocal() }
+        case .cloud:
+            chat.reset(to: plan)
+            restore()
+            if plan.remembered && !plan.capabilities.ready {
+                perform { try await self.plan.resumeIfAllowed() }
+            }
+        }
+    }
+
+    func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !locked else { return }
+        problem = nil
+        notice = nil
+        busy = true
+        active = Task {
+            defer { busy = false; active = nil; authorizing = false }
+            do { try await action() }
+            catch {
+                problem = .safe(error)
+                report("operation failed · " + Failure.safe(error).message)
+            }
+        }
+    }
+
+    func signIn() {
+        guard !inLab else { return }
+        workspace?.search.clear()
+        authorizing = true
+        perform {
+            try await self.plan.signIn {
+                let opened = NSWorkspace.shared.open($0)
+                self.report(opened ? "browser opened" : "browser unavailable")
+                return opened
+            }
+            self.chat.reset()
+            self.report(self.plan.permitted ? "identity and plan verified" : "identity only")
+            if !self.plan.permitted { self.problem = .scope }
+        }
+    }
+    func cancelSignIn() { active?.cancel() }
+
+    func checkPlan() {
+        guard !locked, mode == .cloud, chat.draft.isEmpty, chat.exchanges.isEmpty,
+              plan.capabilities.ready else { return }
+        settings = false
+        chat.draft = "Ответь одним словом «Готово»."
+        guard let request = chat.send() else { return }
+        Task {
+            await request.value
+            switch chat.exchanges.last?.state {
+            case .complete: report("cloud test completed")
+            case .failed(let reason): report("cloud test failed · " + reason.message)
+            default: report("cloud test interrupted")
+            }
+        }
+    }
+
+    // Explicit connection check only. No account data, URLs, response content or raw errors.
+    func report(_ status: String) {
+        guard CommandLine.arguments.contains("--connect") else { return }
+        FileHandle.standardOutput.write(Data(("MAIN · " + status + "\n").utf8))
+    }
+
+    func signOut() {
+        workspace?.search.clear()
+        Runtime.shared.stop()
+        conversation = Conversation()
+        chat.reset()
+        perform {
+            let revoked = try await self.plan.signOut()
+            try self.workspace?.useCloudOnLaunch(false)
+            self.report(revoked ? "session revoked" : "local sign-out only")
+            self.notice = revoked ? "Вы вышли. Сеанс отозван, токены удалены с этого Mac." :
+                "Локальный выход выполнен. Отзыв не подтверждён. Отключите MAIN в настройках ChatGPT."
+        }
+    }
+}

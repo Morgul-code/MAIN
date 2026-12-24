@@ -1,0 +1,143 @@
+import SwiftUI
+import MainCore
+import MainDomain
+
+struct PlanView: View {
+    @Bindable var main: Client
+    @Bindable var panel: LibraryModel
+    let space: Workspace
+    var body: some View {
+        let agenda = Planner.plan(space.records, date: panel.date, days: panel.days)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                DatePicker("План", selection: $panel.date, displayedComponents: .date).labelsHidden()
+                    .environment(\.timeZone, Intent.zone)
+                Button("Сегодня") { panel.date = .now }
+                Picker("Период", selection: $panel.days) {
+                    Text("День").tag(1)
+                    Text("7 дней").tag(7)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 142)
+                Spacer()
+                Button("Границы дня…") {
+                    let stored = space.records.first { $0.current?.rules != nil }
+                    panel.switchTo(.memories)
+                    panel.start(stored, confidential: false)
+                    if stored == nil { panel.draft = Draft.entry(.rules, title: "Доступность на каждый день") }
+                }.disabled(main.confidential)
+                Button("Добавить блок…") {
+                    var d = Draft("", kind: .task)
+                    d.booking = Booking(45)
+                    if main.confidential { d.sensitivity = .device }
+                    panel.startTask(d)
+                }.buttonStyle(.borderedProminent)
+            }.padding(.horizontal, 22).padding(.vertical, 16)
+            HStack {
+                Text("\(Planner.clock(agenda.rules.from))–\(Planner.clock(agenda.rules.until)) МСК · перерыв \(agenda.rules.buffer) мин · до \(agenda.rules.maximum) гибких блоков")
+                Spacer()
+                Text(agenda.custom ? "Фокус · \(agenda.rules.focus.rawValue)" : "Предварительные границы")
+            }.font(.callout).foregroundStyle(Theme.secondary).padding(.horizontal, 22).padding(.bottom, 14)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if agenda.items.isEmpty {
+                        Text("Пока нет блоков на этот период.").font(.title3.bold())
+                        Text("Добавьте обязательное событие или укажите длительность задачи. MAIN предложит окна с учётом перерывов.")
+                            .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(agenda.items) { item in
+                        row(item)
+                    }
+                    ForEach(Array(agenda.notices.enumerated()), id: \.offset) { _, notice in
+                        Text(verbatim: notice).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if Schedule.day(panel.date) == Schedule.day(.now) {
+                        Divider().padding(.vertical, 6)
+                        Text("Вечерняя сводка").font(.headline)
+                        Text(verbatim: Planner.evening(space.records)).foregroundStyle(Theme.secondary).lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ item: PlannedItem) -> some View {
+        if let at = item.booking.start, let end = item.booking.end, let d = item.record.current {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(Intent.dateText(at).prefix(5))).font(.caption).foregroundStyle(Theme.secondary)
+                    Text(Planner.time(at) + "–" + Planner.time(end)).monospacedDigit().bold()
+                }.frame(width: 100, alignment: .leading)
+                Rectangle().fill(item.suggestion ? Theme.accent : Theme.secondary).frame(width: 3)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: d.text).font(.headline)
+                    Text(verbatim: (item.suggestion ? "Предложение · " : "") + item.reason).font(.callout)
+                        .foregroundStyle(item.suggestion ? Theme.accent : Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("Открыть") {
+                    panel.switchTo(.tasks)
+                    panel.select(item.record)
+                }
+                if item.suggestion {
+                    Button("В план…") {
+                        do { try space.propose(item.mutation(origin: .editor)); panel.message = nil }
+                        catch { panel.message = Client.describe(error) }
+                    }.disabled(space.isQueued(item.id) || (main.confidential && d.sensitivity != .device))
+                }
+            }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+struct BookingForm: View {
+    @Binding var draft: Draft
+    let locked: Bool
+    let options: [Record]
+    var body: some View {
+        Divider()
+        Toggle("Планировать время", isOn: Binding(get: { draft.booking != nil }, set: {
+            draft.booking = $0 ? Booking(45) : nil
+        })).disabled(locked || draft.booking?.related != nil)
+        if let block = Binding($draft.booking) {
+            Picker("Блок", selection: block.type) {
+                ForEach(BlockType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.disabled(locked)
+            Stepper("Длительность · \(block.wrappedValue.minutes) мин", value: block.minutes, in: 5...720, step: 5)
+                .disabled(locked)
+            Stepper("Дорога в одну сторону · \(block.wrappedValue.travel) мин", value: block.travel, in: 0...180, step: 5)
+            OptionalDate(title: "Время начала", value: block.start).disabled(locked)
+            if block.wrappedValue.fixed {
+                Text("Для обязательного блока и отдыха задайте время. После подтверждения перенос заблокирован.")
+                    .foregroundStyle(Theme.secondary).font(.caption)
+            } else {
+                OptionalDate(title: "Начать не раньше", value: block.earliest)
+                Picker("После выполнения", selection: block.after) {
+                    Text("Нет зависимости").tag(UUID?.none)
+                    ForEach(options) { row in
+                        Text((row.current?.text ?? "") + " " + Intent.reference(row)).tag(Optional(row.id))
+                    }
+                }
+                if block.wrappedValue.after != nil {
+                    Text("MAIN предложит окно, когда предыдущая задача будет выполнена.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }
+            TextField("Причина изменения", text: block.reason, axis: .vertical)
+        }
+    }
+}
+
+struct OptionalDate: View {
+    let title: String
+    @Binding var value: Date?
+    var body: some View {
+        Toggle(title, isOn: Binding(get: { value != nil }, set: {
+            value = $0 ? Date(timeIntervalSince1970: ceil((Date.now.timeIntervalSince1970 + 300) / 300) * 300) : nil
+        }))
+        if let date = Binding($value) {
+            DatePicker(title + " · МСК", selection: date, displayedComponents: [.date, .hourAndMinute])
+        }
+    }
+}

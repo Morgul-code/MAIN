@@ -1,0 +1,41 @@
+{
+  "ollamaPeakMiB": 786.9,
+  "sizes": [
+    {
+      "n": 50,
+      "coldUs": 1427174,
+      "p50us": 18023,
+      "p95us": 20675,
+      "processPeakBytes": 40468480,
+      "topOf22": 22,
+      "vectorBytes": 153600
+    },
+    {
+      "n": 250,
+      "coldUs": 3537097,
+      "p50us": 25834,
+      "p95us": 35179,
+      "processPeakBytes": 42893312,
+      "topOf22": 22,
+      "vectorBytes": 768000
+    },
+    {
+      "n": 1000,
+      "coldUs": 14390714,
+      "p50us": 68361,
+      "p95us": 74861,
+      "processPeakBytes": 51642368,
+      "topOf22": 22,
+      "vectorBytes": 3072000
+    },
+    {
+      "n": 2000,
+      "coldUs": 29854908,
+      "p50us": 119089,
+      "p95us": 127843,
+      "processPeakBytes": 63668224,
+      "topOf22": 22,
+      "vectorBytes": 6144000
+    }
+  ]
+}

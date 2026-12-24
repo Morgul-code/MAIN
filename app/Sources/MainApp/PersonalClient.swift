@@ -1,0 +1,304 @@
+import Foundation
+import MainCore
+import MainDomain
+import Observation
+
+@MainActor extension Client {
+    static func describe(_ error: Error) -> String {
+        (error as? DomainError)?.title ?? (error as? Failure)?.message ?? DomainError.storage.title
+    }
+
+    func openWorkspace(at directory: URL, keys: ProfileKeys) async throws {
+        let binary = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/MAINServer")
+        try ProtectedFiles.prepare(directory)
+        let service = DevServer(binary: binary, directory: directory.appendingPathComponent("server"), key: keys.service)
+        let state = try Workspace(directory: directory.appendingPathComponent("client"), keys: keys, server: service)
+        workspace = state
+        await state.sync()
+    }
+
+    func openLibrary(_ section: LibraryModel.Section) {
+        guard !locked else { return }
+        guard workspace != nil else { actionMessage = memoryIssue ?? DomainError.storage.title; return }
+        panel.switchTo(section)
+        panel.message = nil
+        libraryOpen = true
+    }
+
+    func togglePrivate() {
+        guard !locked, chat.draft.isEmpty, chat.exchanges.isEmpty else { return }
+        conversation = Conversation()
+        if confidential {
+            confidential = false
+            let previous = beforePrivate ?? .local
+            beforePrivate = nil
+            if previous != mode { apply(previous, remember: false) }
+        } else {
+            beforePrivate = mode
+            confidential = true
+            if mode != .local { apply(.local, remember: false) }
+        }
+    }
+
+    func setRemember(_ value: Bool) {
+        do {
+            try plan.remember(value)
+            try workspace?.useCloudOnLaunch(value)
+        } catch { problem = .safe(error) }
+    }
+
+    var canSubmit: Bool {
+        guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              chat.draft.count <= 4000 else { return false }
+        if chat.canSend { return true }
+        var check = conversation
+        if case .chat = check.interpret(chat.draft, records: workspace?.records ?? [], confidential: confidential) { return false }
+        return true
+    }
+
+    func submit() {
+        guard canSubmit else { return }
+        let draft = chat.draft
+        let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let records = workspace?.records ?? []
+        if CandidateReader.likely(question), mode != .demo, chat.canSend, workspace != nil {
+            extractProposal()
+            return
+        }
+        switch conversation.interpret(question, records: records, confidential: confidential) {
+        case .chat:
+            guard !confidential || mode == .local else { return }
+            if let workspace, mode != .demo {
+                let provider = chat.provider, route = mode, shield = confidential
+                let account = provider as? PlanProvider
+                let audience = account?.audience, session = account?.sessionID
+                busy = true
+                // Esc must also cancel the pending send while the workspace refreshes.
+                extraction = Task {
+                    defer { extraction = nil; busy = false; searching = false }
+                    guard !Task.isCancelled else { return }
+                    let before = workspace.generation
+                    if workspace.connected { await workspace.sync() }
+                    if workspace.generation != before { chat.invalidatePersonalContext() }
+                    @MainActor func current() -> Bool {
+                        !Task.isCancelled && self.workspace === workspace && chat.provider === provider &&
+                        mode == route && confidential == shield && chat.draft == draft &&
+                        account?.audience == audience && account?.sessionID == session && chat.canSend
+                    }
+                    guard current() else { return }
+                    let eligible = workspace.hasIndexableEvidence(question, mode: route, audience: audience)
+                    searching = eligible
+                    let vectors = eligible ? await Runtime.shared.prepareSearch() : false
+                    guard current(), let context = await workspace.evidence(question, mode: route,
+                        audience: audience, session: session, useVectors: vectors, isCurrent: {
+                            current() && (!vectors || Runtime.shared.running)
+                        }), current() else { return }
+                    sendQuestion(context)
+                }
+            } else { sendQuestion(.empty) }
+        case .reply(let answer):
+            var prefix = workspace?.connected == true ? "" : "Локальные данные могут быть неполными.\n"
+            if let count = workspace?.queue.count, count > 0 { prefix += "В очереди изменений — \(count).\n" }
+            chat.localReply(question, prefix + answer)
+        case .propose(let operation):
+            guard let workspace else { chat.localReply(question, DomainError.storage.title); return }
+            do {
+                try workspace.propose(operation)
+                pendingPrompt = question
+                confirming = true
+            } catch { chat.localReply(question, Client.describe(error)) }
+        }
+    }
+
+    func extractProposal() {
+        guard chat.canSend, !locked, mode != .demo, let workspace else { return }
+        let prompt = chat.draft
+        let provider = chat.provider, route = mode, shield = confidential
+        let account = provider as? PlanProvider
+        let audience = account?.audience, session = account?.sessionID
+        func current() -> Bool {
+            !Task.isCancelled && self.workspace === workspace && chat.provider === provider &&
+                mode == route && confidential == shield && chat.draft == prompt &&
+                account?.audience == audience && account?.sessionID == session
+        }
+        conversation = Conversation()
+        busy = true
+        extraction = Task {
+            defer { extraction = nil; busy = false }
+            do {
+                guard current() else { return }
+                let op = try await CandidateReader.propose(prompt, using: provider, confidential: shield)
+                guard current() else { return }
+                if let op {
+                    try workspace.propose(op)
+                    pendingPrompt = prompt
+                    confirming = true
+                } else {
+                    chat.localReply(prompt, "Модель не нашла однозначного предложения. Изменений нет.")
+                }
+            } catch {
+                guard current() else { return }
+                if let failure = error as? Failure {
+                    chat.localReply(prompt, failure.message)
+                    if mode == .cloud { fallback = failure.message }
+                } else if error as? DomainError == .invalid {
+                    chat.localReply(prompt, "Не удалось подтвердить точную цитату или параметры. Изменений нет. Уточните формулировку.")
+                } else { chat.localReply(prompt, Client.describe(error)) }
+            }
+        }
+    }
+
+    private func sendQuestion(_ context: PersonalContext) {
+        if let request = chat.send(personal: context), mode == .cloud {
+            Task {
+                await request.value
+                guard mode == .cloud, case let .failed(failure) = chat.exchanges.last?.state,
+                      [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) else { return }
+                fallback = failure.message
+            }
+        }
+    }
+
+    func cancelProposal() {
+        guard let workspace else { return }
+        var result = "Отменено. Изменений нет."
+        do { try workspace.cancel() } catch { result = Client.describe(error) }
+        if let prompt = pendingPrompt { chat.localReply(prompt, result) }
+        else { panel.message = result }
+        pendingPrompt = nil
+        confirming = false
+    }
+
+    func commit(_ approval: Approval) async {
+        guard let workspace, !workspace.busy else { return }
+        let op = approval.operation
+        let text = op.data?.text ?? workspace.record(op.target)?.current?.text ?? ""
+        let result: String
+        var receipt: ActionReceipt?
+        do {
+            let delivery = try await workspace.confirm(approval)
+            receipt = workspace.receipt
+            guard delivery == .queued || (receipt?.operation == op.id && receipt?.target == op.target && receipt?.delivery == delivery)
+            else { throw DomainError.unavailable }
+            let details = op.data.map(Modules.detail) ?? ""
+            var hint = op.data.map { Modules.advice($0, records: workspace.usableRecords) } ?? ""
+            if op.origin == .model, op.data?.isTask == true, op.data?.booking == nil, delivery != .queued {
+                hint = "Время начала не назначено. Сколько минут нужно на задачу?"
+            }
+            let title = delivery.rawValue + " · " + (op.verb.deleting ? "Запись удалена" : text)
+            if delivery == .queued {
+                result = "Операция в очереди. Исполнение не подтверждено. Проверьте раздел синхронизации."
+            } else {
+                result = pendingPrompt == nil ? title : [title, details, hint].filter { !$0.isEmpty }.joined(separator: "\n")
+            }
+            chat.invalidatePersonalContext()
+            let saved = workspace.record(op.target)
+            conversation.committed(pendingPrompt != nil && delivery != .queued ? saved : nil, confidential: confidential)
+            panel.select(saved)
+        } catch {
+            if workspace.isQueued(op.target) { chat.invalidatePersonalContext() }
+            result = Client.describe(error)
+        }
+        if let prompt = pendingPrompt {
+            chat.localReply(op.verb.deleting ? op.verb.rawValue : prompt, result, receipt: receipt)
+        } else { panel.message = result }
+        pendingPrompt = nil
+        confirming = false
+    }
+
+    func sync(submit: Bool) async {
+        guard let workspace else { return }
+        panel.imported = []
+        await workspace.sync(submit: submit)
+        chat.invalidatePersonalContext()
+        panel.select(nil)
+        if let issue = workspace.issue { panel.message = issue.title }
+        else if !workspace.queue.isEmpty { panel.message = "Проверьте очередь. Осталось операций — \(workspace.queue.count)." }
+        else { panel.message = "Синхронизация завершена." }
+    }
+}
+
+@Observable @MainActor final class LibraryModel {
+    enum Section: String, CaseIterable {
+        case plan = "План", tasks = "Задачи", study = "Учёба", jobs = "Карьера", sport = "Борьба"
+        case memories = "Память", journal = "Журнал", sync = "База", integrations = "Сервисы"
+        var kind: Kind? {
+            switch self {
+            case .study: .course
+            case .jobs: .job
+            case .sport: .workout
+            case .tasks: .task
+            default: nil
+            }
+        }
+    }
+    var date = Date()
+    var days = 1
+    var stack = ""
+    var level = ""
+    var format: WorkFormat?
+    var stage: Stage?
+    var minutes = 45
+    var section: Section = .memories
+    var search = ""
+    var category: MemoryCategory?
+    var filterKind: Kind?
+    var filterPrivate: Sensitivity?
+    var current: Record?
+    var draft = Draft()
+    var editing = false
+    var message: String?
+    var promptDiscard: UUID?
+    var imported: [Workspace.ExportItem] = []
+    var importing = false
+    var confirmExport = false
+    var confirmBackup = false
+
+    func switchTo(_ next: Section) {
+        section = next
+        search = ""
+        stack = ""
+        level = ""
+        format = nil
+        stage = nil
+        category = nil
+        filterKind = nil
+        filterPrivate = nil
+        imported = []
+        message = nil
+        select(nil)
+    }
+
+    func select(_ record: Record?) {
+        current = record
+        draft = record?.current ?? Draft.entry(section.kind ?? .fact, title: section == .sport ? "Борьба" : "")
+        editing = false
+        importing = false
+    }
+
+    func start(_ record: Record?, confidential: Bool) {
+        select(record)
+        if record == nil && confidential { draft.sensitivity = .device }
+        draft.audience = nil
+        editing = true
+        message = nil
+    }
+
+    func startTask(_ data: Draft) {
+        switchTo(.tasks)
+        draft = data
+        editing = true
+    }
+
+    func propose(in workspace: Workspace, deleting: Bool = false) {
+        let verb: Verb
+        if deleting { verb = draft.isTask ? .removeTask : .forget }
+        else if current == nil { verb = draft.isTask ? .createTask : .remember }
+        else { verb = draft.isTask ? .editTask : .revise }
+        do {
+            try workspace.propose(Mutation(verb, data: deleting ? nil : draft, existing: current,
+                                           origin: importing ? .profile : .editor))
+            message = nil
+        } catch { message = Client.describe(error) }
+    }
+}

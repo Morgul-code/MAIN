@@ -1,0 +1,25 @@
+{
+  "sha256": {
+    "app/Sources/MainCore/MemorySearch.swift": "291c17e6875bb81b841a1295da84b206afdc3a0c8cede612584e397b3e62fabf",
+    "app/Sources/MainCore/SearchTerms.swift": "03ec90115c45e4af7f43f5d9c2539f2d3787f490bad5c294c0f874d8a8649e94",
+    "app/Sources/MainCore/MemoryRanker.swift": "670ede376fa15a81850317bd798d87c300b33006a4af7908773f444e55770efe",
+    "app/Sources/MainCore/PersonalContext.swift": "f66c61f604413f0e77c3794dbddfa4402e057401a955cca57be60ef9808d8611",
+    "app/Tests/MainCoreTests/Audit33Tests.swift": "7d20fc731ee6116acdb97363ff8ce0887d430353fe567bcb4d9b9f74f09d089d",
+    "scripts/m33_blind.py": "7015bb1a87b2e9fec9ce0638425882f4eaef9356a2223fc916e96881bae91606",
+    "scripts/m33_run.py": "0a087048ea8956ae32962a56b040ec1446fc92f76210b1bbf1b2a8c307d4a0a3"
+  },
+  "author": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
+  "seed": 330029,
+  "cases": {
+    "single": 54,
+    "pair": 18,
+    "missing": 18,
+    "unseen": 18
+  },
+  "minimum": {
+    "precision": 0.85,
+    "recall": 0.9,
+    "empty": 0.9
+  },
+  "k": 4
+}

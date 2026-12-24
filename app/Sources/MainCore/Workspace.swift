@@ -1,0 +1,579 @@
+import Foundation
+import MainDomain
+import Observation
+
+package enum Delivery: String, Sendable {
+    case saved = "Сохранено в локальной базе"
+    case device = "Сохранено только на этом Mac"
+    case queued = "В очереди на этом Mac. Исполнение не подтверждено"
+}
+
+// Only Workspace can mint a result, after local persistence or a bound receipt and pull.
+package struct ActionReceipt: Equatable, Sendable {
+    package let operation, target: UUID
+    package let revision: Int
+    package let verb: Verb
+    package let delivery: Delivery
+    fileprivate init(_ op: Mutation, _ whereSaved: Delivery) {
+        operation = op.id
+        target = op.target
+        revision = op.expected + 1
+        verb = op.verb
+        delivery = whereSaved
+    }
+    package var label: String {
+        delivery.rawValue + " · " + verb.rawValue + " · №" + operation.uuidString.prefix(8)
+    }
+}
+
+package struct PendingWrite: Identifiable, Codable, Sendable {
+    let proof: Approved
+    package var issue: DomainError?
+    package var id: UUID { proof.operation.id }
+    package var operation: Mutation { proof.operation }
+}
+
+private struct Replica: Codable {
+    var format = 1
+    var canonical: Snapshot
+    var personal: Snapshot
+    var epoch: UUID?
+    // Keep confirmed state separate while an optimistic write changes the visible copy.
+    var baseline: Snapshot?
+    var pending: [PendingWrite] = []
+    var localEvents: [Audit] = []
+    var grants = Grants()
+    var lastSync: Date?
+    var preferred = Mode.cloud.rawValue
+    var autoConnect = false
+    var history: [SavedDialogue]?
+
+    mutating func log(_ operation: Mutation, _ status: Outcome) {
+        localEvents = [Audit(operation, status)] + localEvents.prefix(199)
+    }
+}
+
+@Observable @MainActor package final class Workspace {
+    private let keys: ProfileKeys
+    private let cache: URL
+    private let cipher: Cipher
+    private let server: any ServerConnection
+    private var replica: Replica
+    package var networked: Bool { server.networked }
+    package var cursor: Int { replica.canonical.cursor }
+    package private(set) var receivedRows = 0
+    package private(set) var connected = false
+    package private(set) var busy = false
+    package private(set) var issue: DomainError?
+    package private(set) var approval: Approval?
+    package private(set) var receipt: ActionReceipt?
+    private var replacing: UUID?
+    package let search = MemorySearch()
+    package var usedSemanticSearch: Bool { search.usedVectors }
+    package private(set) var generation = 0 {
+        didSet { search.invalidate(usableRecords) }
+    }
+
+    package func hasIndexableEvidence(_ question: String, mode: Mode, audience: String?) -> Bool {
+        PersonalContext.allowed(question, records: usableRecords, mode: mode, audience: audience, now: Date())
+            .contains { $0.1.localContext }
+    }
+
+    package func evidence(_ question: String, mode: Mode, audience: String?, session: UUID?,
+                          useVectors: Bool, isCurrent: () -> Bool) async -> PersonalContext? {
+        let version = generation
+        let rows = usableRecords
+        guard rows.allSatisfy({ $0.owner == keys.owner }) else { search.clear(); return nil }
+        let context = await search.context(question, records: rows, mode: mode, audience: audience,
+                                           session: session, useVectors: useVectors) {
+            self.generation == version && isCurrent()
+        }
+        // Derived evidence may have expired while encoding even without a write.
+        guard let context, version == generation, isCurrent(), !Task.isCancelled,
+              rows == usableRecords else { search.clear(); return nil }
+        let fresh = PersonalContext.allowed(question, records: rows, mode: mode, audience: audience, now: Date())
+        guard Set(context.ids).isSubset(of: Set(fresh.map { $0.0.id })) else { search.clear(); return nil }
+        return context
+    }
+
+    package init(directory: URL, keys: ProfileKeys, server: any ServerConnection) throws {
+        self.keys = keys
+        self.server = server
+        cache = directory.appendingPathComponent("replica.sealed")
+        cipher = Cipher(keys.scoped("replica"), label: "v1")
+        try ProtectedFiles.prepare(directory)
+        if FileManager.default.fileExists(atPath: cache.path) {
+            let copy = try cipher.open(Replica.self, Data(contentsOf: cache), context: keys.owner.uuidString)
+            guard copy.format == 1, copy.canonical.owner == keys.owner, copy.personal.owner == keys.owner
+            else { throw DomainError.damaged }
+            replica = copy
+            if copy.history?.contains(where: { $0.expires <= Date() }) == true {
+                var trimmed = copy
+                trimmed.history?.removeAll { $0.expires <= Date() }
+                try persist(trimmed)
+            }
+        } else {
+            replica = Replica(canonical: Snapshot(owner: keys.owner), personal: Snapshot(owner: keys.owner))
+        }
+    }
+
+    package var preferred: Mode { Mode(rawValue: replica.preferred) ?? .cloud }
+    package var autoConnect: Bool { replica.autoConnect }
+    package var lastSync: Date? { replica.lastSync }
+    package var queue: [PendingWrite] { replica.pending }
+    package var grants: Grants { replica.grants }
+    package var journal: [Audit] {
+        Array((replica.canonical.events + replica.personal.events + replica.localEvents)
+            .sorted { $0.timestamp > $1.timestamp }.prefix(200))
+    }
+    package var records: [Record] {
+        (replica.canonical.records + replica.personal.records).filter { !$0.deleted }
+            .sorted { $0.updated == $1.updated ? $0.id.uuidString < $1.id.uuidString : $0.updated > $1.updated }
+    }
+
+    private func persist(_ copy: Replica) throws {
+        let data = try cipher.seal(copy, context: keys.owner.uuidString)
+        try ProtectedFiles.write(data, to: cache)
+        replica = copy
+    }
+
+    package func setPreferred(_ mode: Mode) throws {
+        guard !busy else { throw DomainError.pending }
+        var copy = replica
+        copy.preferred = mode.rawValue
+        try persist(copy)
+    }
+
+    package func useCloudOnLaunch(_ enabled: Bool) throws {
+        guard !busy else { throw DomainError.pending }
+        var copy = replica
+        copy.autoConnect = enabled
+        if enabled { copy.preferred = Mode.cloud.rawValue }
+        try persist(copy)
+    }
+
+    package func allow(_ grants: Grants) throws {
+        guard !busy else { throw DomainError.pending }
+        var copy = replica
+        copy.grants = grants
+        try persist(copy)
+        generation += 1
+    }
+
+    package func isQueued(_ id: UUID) -> Bool { queue.contains { $0.operation.target == id } }
+
+    package func record(_ id: UUID) -> Record? { records.first { $0.id == id } }
+
+    // Only confirmed, fresh server data or device records can personalize an inference.
+    package var usableRecords: [Record] {
+        let unavailable = Set(queue.map { $0.operation.target })
+        let current = records
+        let index = Dictionary(grouping: current, by: \.id)
+        func allowed(_ item: Record, seen: Set<UUID>) -> Bool {
+            guard let d = item.current, !seen.contains(item.id), !unavailable.contains(item.id),
+                  !grants.blockedContext.contains(d.category), connected || d.sensitivity == .device else { return false }
+            if let sourceID = d.booking?.related {
+                guard let source = index[sourceID]?.first, let prior = source.current, prior.localContext,
+                      prior.active, prior.sensitivity == d.sensitivity, source.revision == d.booking?.relatedRevision,
+                      prior.review.map({ $0 > Date() }) ?? true, !unavailable.contains(sourceID),
+                      allowed(source, seen: seen.union([item.id])) else { return false }
+            }
+            return d.derivedFrom.allSatisfy { id in
+                guard let parent = index[id]?.first, let prior = parent.current,
+                      prior.active, prior.localContext, prior.review.map({ $0 > Date() }) ?? true else { return false }
+                return allowed(parent, seen: seen.union([item.id]))
+            }
+        }
+        return current.filter { allowed($0, seen: []) }
+    }
+
+    private func state(for op: Mutation) -> Snapshot {
+        if replica.personal.record(op.target) != nil || op.data?.sensitivity == .device {
+            // Day limits apply on this Mac as well. The server never receives a device-only block.
+            var state = replica.personal
+            state.records += replica.canonical.records.filter { $0.current?.rules != nil }
+            return state
+        }
+        return replica.canonical
+    }
+
+    @discardableResult package func propose(_ op: Mutation, now: Date = Date()) throws -> Approval {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        do {
+            guard !isQueued(op.target), !queue.contains(where: {
+                $0.operation.data?.derivedFrom.contains(op.target) == true || $0.operation.data?.booking?.related == op.target ||
+                    $0.operation.data?.booking?.after == op.target
+            }) else { throw DomainError.pending }
+            if let data = op.data {
+                guard !data.derivedFrom.contains(where: isQueued), data.booking?.related.map(isQueued) != true,
+                      data.booking?.after.map(isQueued) != true
+                else { throw DomainError.pending }
+                if op.verb.creating, records.contains(where: { $0.id == op.target }) { throw DomainError.conflict }
+            }
+            try Schedule.validate(op, records: records, now: now)
+            let proposal = try PolicyEngine.review(op, snapshot: state(for: op), grants: grants, now: now)
+            approval = proposal
+            return proposal
+        } catch {
+            try note(op, .denied)
+            throw error
+        }
+    }
+
+    // A replacement is only offered after receipt lookup and a revision check. Cancelling leaves the queue intact.
+    package func reconsider(_ id: UUID, now: Date = Date()) throws {
+        guard connected, !busy, approval == nil,
+              let item = queue.first(where: { $0.id == id }),
+              item.issue == .expired || item.issue == .forbidden else { throw DomainError.pending }
+        let op = item.operation
+        guard (record(op.target)?.revision ?? 0) == op.expected else { throw DomainError.conflict }
+        try Schedule.validate(op, records: records, now: now)
+        let proposal = try PolicyEngine.review(op, snapshot: replica.canonical, grants: grants, now: now)
+        replacing = id
+        approval = proposal
+    }
+
+    private func note(_ op: Mutation, _ outcome: Outcome) throws {
+        var copy = replica
+        copy.log(op, outcome)
+        try persist(copy)
+    }
+
+    package func cancel() throws {
+        guard let approval else { return }
+        self.approval = nil
+        replacing = nil
+        try note(approval.operation, .cancelled)
+    }
+
+    @discardableResult package func confirm(_ input: Approval, now: Date = Date()) async throws -> Delivery {
+        receipt = nil
+        guard let expected = approval, !busy else { throw DomainError.forbidden }
+        approval = nil
+        let replacement = replacing
+        replacing = nil
+        let op = expected.operation
+        guard expected == input else { try note(op, .denied); throw DomainError.forbidden }
+        let signed = try Approved(expected, key: keys.service)
+        var projected = state(for: op)
+        do {
+            try Schedule.validate(op, records: records, now: now)
+            try PolicyEngine.apply(signed, to: &projected, grants: grants, key: keys.service, now: now)
+        } catch {
+            try note(op, error as? DomainError == .expired ? .expired : .denied)
+            throw error
+        }
+        generation += 1
+        defer { search.invalidate(usableRecords) }
+        var copy = replica
+        if replica.personal.record(op.target) != nil || op.data?.sensitivity == .device {
+            projected.records.removeAll { $0.current?.rules != nil }
+            copy.personal = projected
+            try persist(copy)
+            receipt = ActionReceipt(op, .device)
+            return .device
+        }
+
+        // Persist intent before IPC. A lost response is resolved by receipt, never by inventing success.
+        if copy.pending.isEmpty { copy.baseline = copy.canonical }
+        if let replacement { copy.pending.removeAll { $0.id == replacement } }
+        guard copy.pending.count < 100 else { throw DomainError.limit }
+        copy.pending.append(PendingWrite(proof: signed))
+        copy.log(op, .pending)
+        let oldCursor = copy.canonical.cursor
+        copy.canonical = projected
+        copy.canonical.cursor = oldCursor
+        copy.canonical.events = replica.canonical.events
+        try persist(copy)
+        guard connected else { return .queued }
+        await sync(submit: true, only: op.id)
+        if let queued = queue.first(where: { $0.id == op.id }) {
+            if let issue = queued.issue { throw issue }
+            return .queued
+        }
+        receipt = ActionReceipt(op, .saved)
+        return .saved
+    }
+
+    package func offline() async {
+        guard !busy else { return }
+        connected = false
+        await server.disconnect()
+        generation += 1
+    }
+
+    private func send(_ route: Request.Route) async throws -> Response {
+        await server.expect(epoch: replica.epoch)
+        await server.configure(grants)
+        let response = try await server.call(route)
+        if let error = response.issue { throw error }
+        return response
+    }
+
+    private func expectedProof(_ item: PendingWrite) throws -> CommitProof {
+        let tag = try networked ? RemoteOperation.digest(item.operation) : keys.service.fingerprint(item.operation)
+        return CommitProof(item.id, tag)
+    }
+
+    private func confirmed(_ reply: Response, expected: CommitProof) throws -> Bool {
+        if reply.committed == false && reply.proof == nil { return false }
+        guard reply.committed == true, reply.proof == expected, reply.epoch != nil,
+              replica.epoch == nil || reply.epoch == replica.epoch else { throw DomainError.damaged }
+        return true
+    }
+
+    private func wasCommitted(_ item: PendingWrite) async throws -> Bool {
+        let proof = try expectedProof(item)
+        return try confirmed(await send(.receipt(item.id, tag: proof.digest)), expected: proof)
+    }
+
+    private func pull(full: Bool = false) async throws -> (Snapshot, UUID?, Int) {
+        let baseline = replica.pending.isEmpty ? replica.canonical : replica.baseline
+        let since = (full || replica.epoch == nil) ? 0 : (baseline?.cursor ?? 0)
+        let reply = try await send(.changes(since: since))
+        guard (replica.epoch == nil || replica.epoch == reply.epoch),
+              !networked || reply.epoch != nil else { throw DomainError.epoch }
+        guard var fresh = reply.snapshot, fresh.owner == keys.owner, fresh.cursor >= cursor,
+              fresh.records.count <= 2000, Set(fresh.records.map(\.id)).count == fresh.records.count,
+              fresh.records.allSatisfy({ row in
+                  row.owner == keys.owner && row.cursor > since && row.cursor <= fresh.cursor &&
+                  row.revision > 0 && row.revision <= row.cursor &&
+                  row.history.allSatisfy { $0.data.sensitivity != .device }
+              }), fresh.cursor == since || fresh.records.contains(where: { $0.cursor == fresh.cursor })
+        else { throw DomainError.damaged }
+        let count = fresh.records.count
+        if let baseline, since > 0 {
+            let changes = Dictionary(uniqueKeysWithValues: fresh.records.map { ($0.id, $0) })
+            for prior in baseline.records {
+                if let update = changes[prior.id] {
+                    guard !prior.deleted, update.revision > prior.revision else { throw DomainError.damaged }
+                } else { fresh.records.append(prior) }
+            }
+        }
+        guard fresh.records.count <= 2000,
+              Set(replica.personal.records.map(\.id)).isDisjoint(with: fresh.records.map(\.id))
+        else { throw DomainError.conflict }
+        return (fresh, reply.epoch, count)
+    }
+
+    // An ordinary refresh checks receipts only. Sending queued writes requires an explicit sync.
+    package func sync(submit: Bool = false, only: UUID? = nil, now: Date = Date()) async {
+        guard !busy, approval == nil else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            // Bind an empty network replica before its first receipt lookup. Never rebind an old queue.
+            if replica.epoch == nil && !queue.isEmpty {
+                let (base, epoch, _) = try await pull(full: true)
+                var bound = replica
+                bound.epoch = epoch
+                bound.baseline = base
+                try persist(bound)
+            }
+            var copy = replica
+            var acknowledged = [Mutation]()
+            var remaining: [PendingWrite] = []
+            for var item in copy.pending {
+                do {
+                    if try await wasCommitted(item) { acknowledged.append(item.operation); continue }
+                    // Never replay an operation already refused, even if rights were later restored.
+                    if item.issue == nil {
+                        guard copy.grants.permits(item.operation, prior: nil) else { throw DomainError.forbidden }
+                        try item.proof.approval.checkTime(now)
+                        if submit && (only == nil || only == item.id) {
+                            if !copy.personal.records.isEmpty {
+                                try Schedule.validate(item.operation, records: records, now: now)
+                            }
+                            let reply = try await send(.commit(item.proof))
+                            guard try confirmed(reply, expected: expectedProof(item)) else { throw DomainError.unavailable }
+                            acknowledged.append(item.operation)
+                            continue
+                        }
+                    }
+                } catch let reason as DomainError where [.conflict, .expired, .forbidden, .duplicate, .invalid, .limit, .fixed, .collision, .outside, .dependency].contains(reason) {
+                    if item.issue != reason {
+                        copy.log(item.operation, reason == .conflict ? .conflict : reason == .expired ? .expired : .denied)
+                    }
+                    item.issue = reason
+                }
+                remaining.append(item)
+            }
+            let (base, epoch, count) = try await pull()
+            // The receipt binds the full mutation even if a later edit already superseded it.
+            // Never compare against the optimistic overlay or silently accept stale projections.
+            for op in acknowledged {
+                guard let row = base.record(op.target), row.revision > op.expected,
+                      op.verb.deleting ? row.deleted : (row.deleted && row.revision > op.expected + 1) || row.history.contains(where: {
+                          $0.number == op.expected + 1 && $0.data == op.data && $0.origin == op.origin
+                      }) else { throw DomainError.damaged }
+            }
+            copy.epoch = epoch
+            copy.baseline = remaining.isEmpty ? nil : base
+            var fresh = base
+            let changed = fresh.cursor != copy.canonical.cursor || copy.pending.count != remaining.count
+            overlay(&remaining, on: &fresh, now: now, copy: &copy)
+            copy.pending = remaining
+            copy.canonical = fresh
+            copy.lastSync = Date()
+            try persist(copy)
+            receivedRows = count
+            if changed || !connected || !remaining.isEmpty { generation += 1 }
+            issue = nil
+            connected = true
+        } catch {
+            issue = error as? DomainError ?? .unavailable
+            let wasConnected = connected
+            connected = false
+            if wasConnected { generation += 1 }
+        }
+    }
+
+    private func overlay(_ remaining: inout [PendingWrite], on fresh: inout Snapshot, now: Date, copy: inout Replica) {
+        for i in remaining.indices {
+            let op = remaining[i].operation
+            let before = remaining[i].issue
+            let base = fresh.record(op.target)?.revision ?? 0
+            if base != op.expected { remaining[i].issue = .conflict }
+            if remaining[i].issue == nil {
+                do {
+                    let head = fresh.cursor, log = fresh.events
+                    try Schedule.validate(op, records: fresh.records + copy.personal.records, now: now)
+                    try PolicyEngine.apply(remaining[i].proof, to: &fresh, grants: grants,
+                                           key: keys.service, now: now)
+                    fresh.cursor = head
+                    fresh.events = log
+                } catch let reason as DomainError {
+                    remaining[i].issue = reason
+                } catch { remaining[i].issue = .invalid }
+            }
+            if before != remaining[i].issue {
+                let result: Outcome = remaining[i].issue == .conflict ? .conflict :
+                    remaining[i].issue == .expired ? .expired : .denied
+                copy.log(op, result)
+            }
+        }
+    }
+
+    package func discard(_ id: UUID) async throws {
+        guard !busy, approval == nil, connected, let item = queue.first(where: { $0.id == id }) else { throw DomainError.unavailable }
+        busy = true
+        defer { busy = false }
+        let applied: Bool
+        do { applied = try await wasCommitted(item) }
+        catch DomainError.conflict { applied = false }
+        let (snapshot, epoch, count) = try await pull(full: true)
+        var base = snapshot
+        var copy = replica
+        var remaining = queue.filter { $0.id != id }
+        copy.baseline = remaining.isEmpty ? nil : base
+        copy.epoch = epoch
+        receivedRows = count
+        overlay(&remaining, on: &base, now: Date(), copy: &copy)
+        copy.pending = remaining
+        copy.canonical = base
+        if !applied { copy.log(item.operation, .discarded) }
+        try persist(copy)
+        generation += 1
+    }
+
+    package func backup() async throws {
+        guard connected, queue.isEmpty, !busy else { throw DomainError.pending }
+        busy = true
+        defer { busy = false }
+        guard try await send(.backup).committed == true else { throw DomainError.storage }
+    }
+
+    package func verifiedBackupCount() async throws -> Int {
+        let snapshot = try await checkedBackup()
+        return snapshot.records.filter { !$0.deleted }.count
+    }
+
+    private func checkedBackup() async throws -> Snapshot {
+        guard connected, queue.isEmpty, !busy, approval == nil else { throw DomainError.pending }
+        busy = true
+        defer { busy = false }
+        guard let snapshot = try await send(.previewBackup).snapshot, snapshot.owner == keys.owner else {
+            throw DomainError.damaged
+        }
+        return snapshot
+    }
+
+    package func recoveryCandidates() async throws -> [Draft] {
+        let snapshot = try await checkedBackup()
+        // Never overwrite active records, re-use tombstoned IDs or re-create a stale dependency.
+        return try snapshot.records.compactMap { row in
+            guard row.owner == keys.owner, record(row.id) == nil, var draft = row.current,
+                  draft.derivedFrom.isEmpty, draft.booking?.related == nil, draft.booking?.after == nil else { return nil }
+            draft.audience = nil
+            draft.localContext = false
+            try draft.validate()
+            return draft
+        }
+    }
+
+    package func history(for chat: Dialogue, confidential: Bool, now: Date = Date()) -> [SavedDialogue] {
+        guard !confidential else { return [] }
+        let audience = (chat.provider as? PlanProvider)?.audience
+        return (replica.history ?? []).filter {
+            $0.mode == chat.provider.capabilities.mode.rawValue && $0.audience == audience && $0.expires > now
+        }
+    }
+
+    package func archive(_ chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        let entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now)
+        var copy = replica
+        let kept = (copy.history ?? []).filter { $0.expires > now }
+        guard !kept.contains(where: { $0.messages == entry.messages }) else { throw DomainError.duplicate }
+        let updated = [entry] + kept
+        guard updated.count <= 20, try Codec.encode(updated).count <= 4_000_000 else { throw DomainError.limit }
+        copy.history = updated
+        try persist(copy)
+    }
+
+    package func removeDialogue(_ id: UUID, chat: Dialogue, confidential: Bool) throws {
+        guard !busy, approval == nil, history(for: chat, confidential: confidential).contains(where: { $0.id == id })
+        else { throw DomainError.forbidden }
+        var copy = replica
+        copy.history?.removeAll { $0.id == id }
+        try persist(copy)
+    }
+
+    // Encrypted single-device export. Import yields candidates for individual review, never writes directly.
+    package struct ExportItem: Codable, Identifiable {
+        package let id: UUID
+        package let revision: Int
+        package let draft: Draft
+    }
+    private struct Profile: Codable { let owner: UUID; let format: Int; let items: [ExportItem] }
+    private var file: URL { cache.deletingLastPathComponent().appendingPathComponent("profile.mainprofile") }
+    package func exportProfile() throws {
+        guard connected, queue.isEmpty, !busy else { throw DomainError.pending }
+        let items = records.compactMap { row -> ExportItem? in
+            guard var draft = row.current, !draft.isTask, draft.derivedFrom.isEmpty else { return nil }
+            draft.audience = nil
+            return ExportItem(id: row.id, revision: row.revision, draft: draft)
+        }
+        let profile = Profile(owner: keys.owner, format: 2, items: items)
+        try ProtectedFiles.write(try cipher.seal(profile, context: "profile.v2"), to: file)
+    }
+    package func readProfile() async throws -> [ExportItem] {
+        guard !busy, approval == nil, connected, queue.isEmpty else { throw DomainError.pending }
+        await sync()
+        guard connected, queue.isEmpty else { throw DomainError.unavailable }
+        let bytes = try Data(contentsOf: file)
+        guard bytes.count <= 16_777_216 else { throw DomainError.limit }
+        // v1 lacked stable IDs. Unverifiable archives cannot be used to mint fresh records.
+        let profile = try cipher.open(Profile.self, bytes, context: "profile.v2")
+        guard profile.owner == keys.owner, profile.format == 2, profile.items.count <= 2000 else { throw DomainError.invalid }
+        let live = Dictionary(grouping: records, by: \.id)
+        return try profile.items.compactMap { item in
+            guard let row = live[item.id]?.first, row.revision == item.revision, var d = row.current,
+                  !d.isTask, d.derivedFrom.isEmpty else { return nil }
+            d.audience = nil
+            guard d == item.draft else { return nil }
+            try d.validate()
+            return item
+        }
+    }
+}

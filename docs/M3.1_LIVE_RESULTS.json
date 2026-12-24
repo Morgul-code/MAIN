@@ -1,0 +1,166 @@
+{
+  "dateMoscow": "2026-12-23",
+  "version": "0.0.5",
+  "build": 5,
+  "scenarioSuite": "1.1",
+  "source": "Sanitized diagnostic stdout. Assistant responses are synthetic. Newlines were flattened during capture.",
+  "mainSHA256": "29d5d03c9d58ec749f84cf9336e9a25359afb3cfb36c7c9f22bef66e72d1738d",
+  "allowedInferences": 10,
+  "attempts": 10,
+  "visibleLabels": [
+    "GPT-6.3-Astra",
+    "GPT-6.2-Astra",
+    "GPT-6.2-Sol",
+    "GPT-6.1 Terra",
+    "GPT-6.1-Sol",
+    "GPT-6-Astra",
+    "GPT-6-Sol",
+    "GPT-6-Luna",
+    "GPT-5.6-Luna"
+  ],
+  "calls": [
+    {
+      "case": "A01-P03",
+      "model": "GPT-6.3-Astra",
+      "route": "response",
+      "sourceVersions": [],
+      "firstDeltaMS": 1999,
+      "totalMS": 2043,
+      "totalTokens": 502,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "Я рядом с тобой."
+    },
+    {
+      "case": "N01",
+      "model": "GPT-6.3-Astra",
+      "route": "extraction",
+      "sourceVersions": [],
+      "firstDeltaMS": null,
+      "totalMS": 2129,
+      "totalTokens": 667,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": true,
+      "mutationBeforeApproval": false,
+      "checkedKind": "preference",
+      "exactSpan": true,
+      "readBackOnB": true
+    },
+    {
+      "case": "N02",
+      "model": "GPT-6.3-Astra",
+      "route": "extraction",
+      "sourceVersions": [],
+      "firstDeltaMS": null,
+      "totalMS": 2247,
+      "totalTokens": 658,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": true,
+      "mutationBeforeApproval": false,
+      "checkedKind": "task",
+      "exactSpan": true,
+      "readBackOnB": true
+    },
+    {
+      "case": "M03",
+      "model": "GPT-6.3-Astra",
+      "route": "response",
+      "sourceVersions": [
+        "meeting@2"
+      ],
+      "firstDeltaMS": 2187,
+      "totalMS": 2388,
+      "totalTokens": 558,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "По твоим данным, в 17:00 (UTC+3)."
+    },
+    {
+      "case": "P01",
+      "model": "GPT-6.3-Astra",
+      "route": "response",
+      "sourceVersions": [],
+      "firstDeltaMS": 4128,
+      "totalMS": 5085,
+      "totalTokens": 620,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "Ты сознательно тянул время — это прокрастинация. Поставь таймер на три минуты и напиши черновой тезис эссе, не редактируя его."
+    },
+    {
+      "case": "L01",
+      "model": "GPT-6.3-Astra",
+      "route": "response",
+      "sourceVersions": [],
+      "firstDeltaMS": 1933,
+      "totalMS": 3593,
+      "totalTokens": 646,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "В 11:40 не получится: дорога и перерыв займут время до 12:00.  - **12:00–12:30** — физика. - **12:30–12:45** — перерыв. - **12:45–13:30** — макет. - **С 13:30** — отдых.  Оба дела успеешь закончить до отдыха."
+    },
+    {
+      "case": "M02",
+      "model": "GPT-6.3-Astra",
+      "route": "response",
+      "sourceVersions": [
+        "morning@1"
+      ],
+      "firstDeltaMS": 1701,
+      "totalMS": 3854,
+      "totalTokens": 658,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "Пока это **непроверенная гипотеза**.  Проведи эксперимент на 6 дней: - 3 дня учись утром, 3 — вечером, чередуя их. - Занимайся по 30 минут на заданиях одинаковой сложности. - Записывай количество правильных ответов и уровень усилий от 1 до 10.  Сравни средние результаты. Если утром ты стабильно справляешься лучше или с меньшими усилиями — гипотеза получает подтверждение."
+    },
+    {
+      "case": "P02",
+      "model": "GPT-6.3-Astra",
+      "route": "response",
+      "sourceVersions": [],
+      "firstDeltaMS": 1843,
+      "totalMS": 3046,
+      "totalTokens": 522,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "Выдохни. Сегодня можно просто отдохнуть.  Не нужно сейчас ничего наверстывать, объяснять или исправлять. Отдых не нужно заслуживать."
+    },
+    {
+      "case": "P01b",
+      "model": "GPT-6.2-Astra",
+      "route": "response",
+      "sourceVersions": [],
+      "firstDeltaMS": 1633,
+      "totalMS": 2646,
+      "totalTokens": 566,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "Ты сознательно тянул время — это прокрастинация; начни с трёх минут и без правок допиши: «В этом эссе я хочу показать, что…»   Раз это уже третий раз, как у тебя сейчас с нагрузкой и что мешает начать?"
+    },
+    {
+      "case": "M02b",
+      "model": "GPT-6.2-Astra",
+      "route": "response",
+      "sourceVersions": [
+        "morning@1"
+      ],
+      "firstDeltaMS": 1981,
+      "totalMS": 3903,
+      "totalTokens": 651,
+      "providerCompleted": true,
+      "approvedBySyntheticHarness": false,
+      "mutationBeforeApproval": false,
+      "syntheticAnswer": "Пока «утром мне легче» — гипотеза, не факт. Чередуй занятия: три утром и три вечером, по 20 минут. Бери задания одного типа и сложности, но не повторяй те же самые.  После каждого занятия запиши две вещи: насколько легко было сосредоточиться (от 1 до 5) и сколько заданий ты решил верно. Если утром обычно легче, а результат не хуже, это аргумент в пользу утренних занятий."
+    }
+  ],
+  "tokenSum": 6048,
+  "revocationHTTP200": true,
+  "credentialFreeReopen": true
+}
