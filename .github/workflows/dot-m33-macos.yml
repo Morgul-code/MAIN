@@ -7,7 +7,9 @@ permissions:
 jobs:
   macos-audit:
     if: ${{ github.event.repository.private == false }}
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -17,6 +19,9 @@ jobs:
         run: |
           sw_vers
           uname -m
+          xcodebuild -version
+          [[ "$(xcodebuild -version | head -n 1)" == "Xcode 27.2" ]]
+          xcode-select -p
           swift --version
       - name: Privacy checks
         run: python3 -B scripts/check_privacy.py
