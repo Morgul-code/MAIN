@@ -1,0 +1,28 @@
+name: MAIN independent macOS audit
+on:
+  push:
+    branches: [dot/m33-independent]
+permissions:
+  contents: read
+jobs:
+  macos-audit:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          sw_vers
+          uname -m
+          swift --version
+      - name: Privacy checks
+        run: python3 -B scripts/check_privacy.py
+      - name: Unit and regression tests (no models or accounts)
+        run: scripts/test.sh --no-parallel
+      - name: Release bundle and local signature
+        run: scripts/build.sh
+      - name: Synthetic app restart check
+        run: scripts/check_restart.sh
