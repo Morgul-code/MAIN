@@ -15,7 +15,7 @@ struct LibraryView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 14) {
                         Mark().frame(width: 24)
-                        Picker("Раздел", selection: Binding(get: { panel.section }, set: panel.switchTo)) {
+                        Picker("Раздел", selection: Binding(get: { panel.section }, set: { panel.switchTo($0) })) {
                             ForEach(LibraryModel.Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.labelsHidden().pickerStyle(.segmented)
                         Spacer()
