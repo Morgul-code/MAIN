@@ -153,7 +153,8 @@ struct NaturalLanguageTests {
     @Test func retrievalOnLargerSyntheticProfile() throws {
         let f = Examples()
         let topics = ["Сверка отчёта", "Учебный проект", "Велосипед"]
-        let entries = [Draft("Метеор · встреча в офисе")] + (1..<500).map { Draft(topics[$0 % 3] + " \($0)") }
+        // Performance fixture must actually contain the requested date.
+        let entries = [Draft("Метеор · встреча в офисе во вторник")] + (1..<500).map { Draft(topics[$0 % 3] + " \($0)") }
         let records = try f.snapshot(entries).records
         let seed = try #require(records.first)
         let elapsed = ContinuousClock().measure {
@@ -161,6 +162,10 @@ struct NaturalLanguageTests {
             #expect(result.ids == [seed.id])
         }
         print("Synthetic retrieval (500 rows) · \(elapsed)")
+        // Retaining the record for a factual answer without the date would
+        // contradict the explicit missing-property acceptance criterion.
+        let undated = try f.snapshot([Draft("Метеор · встреча в офисе")] + Array(entries.dropFirst())).records
+        #expect(PersonalContext.retrieve("Когда созвон Метеора?", records: undated, mode: .local) == .empty)
     }
 
     @Test func planQuestionsUseOnlyVisibleUnchangedTasks() throws {

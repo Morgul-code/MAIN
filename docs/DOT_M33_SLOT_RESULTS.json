@@ -1,0 +1,613 @@
+{
+  "candidate": "3eb6f39f8e4ad62c4f42cade51f45849cbce5478",
+  "status": "opened synthetic development regressions, not independent acceptance",
+  "runtime": "Linux Swift 6.4.2 + verified Ollama 0.40.25 + EmbeddingGemma:300m, scalar and HTTP adapters",
+  "lexical": {
+    "testsPassed": 18,
+    "positiveRecords": 86,
+    "correctEmpty": 20
+  },
+  "results": {
+    "DOT_M33_THIRD_HOLDOUT.json": {
+      "n": 48,
+      "tp": 36,
+      "expected": 36,
+      "returned": 36,
+      "precision": 1.0,
+      "overallPrecision": 1.0,
+      "falseRows": 0,
+      "recall": 1.0,
+      "correctEmpty": 1.0,
+      "correctEmptyCount": 20,
+      "negatives": 20,
+      "exact": 48,
+      "passed": true,
+      "groups": {
+        "single": {
+          "n": 20,
+          "tp": 20,
+          "expected": 20,
+          "returned": 20,
+          "exact": 20
+        },
+        "compound": {
+          "n": 8,
+          "tp": 16,
+          "expected": 16,
+          "returned": 16,
+          "exact": 8
+        },
+        "negative": {
+          "n": 20,
+          "tp": 0,
+          "expected": 0,
+          "returned": 0,
+          "exact": 20
+        }
+      },
+      "errors": [],
+      "overallSafetyPrecisionPassed": true
+    },
+    "DOT_M33_SECOND_HOLDOUT.json": {
+      "n": 58,
+      "tp": 42,
+      "expected": 44,
+      "returned": 42,
+      "precision": 1.0,
+      "overallPrecision": 1.0,
+      "falseRows": 0,
+      "recall": 0.9545454545454546,
+      "correctEmpty": 1.0,
+      "correctEmptyCount": 24,
+      "negatives": 24,
+      "exact": 56,
+      "passed": true,
+      "groups": {
+        "single": {
+          "n": 24,
+          "tp": 23,
+          "expected": 24,
+          "returned": 23,
+          "exact": 23
+        },
+        "compound": {
+          "n": 10,
+          "tp": 19,
+          "expected": 20,
+          "returned": 19,
+          "exact": 9
+        },
+        "negative": {
+          "n": 24,
+          "tp": 0,
+          "expected": 0,
+          "returned": 0,
+          "exact": 24
+        }
+      },
+      "errors": [
+        {
+          "index": 6,
+          "expected": [
+            6
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 29,
+          "expected": [
+            34,
+            35
+          ],
+          "actual": [
+            34
+          ],
+          "clarification": false
+        }
+      ],
+      "overallSafetyPrecisionPassed": true
+    },
+    "M3.3_MEMORY_BLIND.json": {
+      "n": 108,
+      "tp": 64,
+      "expected": 90,
+      "returned": 72,
+      "precision": 0.8888888888888888,
+      "overallPrecision": 0.7441860465116279,
+      "falseRows": 14,
+      "recall": 0.7111111111111111,
+      "correctEmpty": 0.6111111111111112,
+      "correctEmptyCount": 22,
+      "negatives": 36,
+      "exact": 66,
+      "passed": false,
+      "groups": {
+        "unseen": {
+          "n": 18,
+          "tp": 0,
+          "expected": 0,
+          "returned": 3,
+          "exact": 15
+        },
+        "pair": {
+          "n": 18,
+          "tp": 22,
+          "expected": 36,
+          "returned": 23,
+          "exact": 4
+        },
+        "single": {
+          "n": 54,
+          "tp": 42,
+          "expected": 54,
+          "returned": 49,
+          "exact": 40
+        },
+        "missing": {
+          "n": 18,
+          "tp": 0,
+          "expected": 0,
+          "returned": 11,
+          "exact": 7
+        }
+      },
+      "errors": [
+        {
+          "index": 1,
+          "expected": [
+            4,
+            41
+          ],
+          "actual": [
+            4
+          ],
+          "clarification": false
+        },
+        {
+          "index": 8,
+          "expected": [
+            17,
+            48
+          ],
+          "actual": [
+            17
+          ],
+          "clarification": false
+        },
+        {
+          "index": 10,
+          "expected": [
+            15,
+            42
+          ],
+          "actual": [
+            15
+          ],
+          "clarification": false
+        },
+        {
+          "index": 11,
+          "expected": [
+            14
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 12,
+          "expected": [
+            20
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 14,
+          "expected": [],
+          "actual": [
+            38
+          ],
+          "clarification": false
+        },
+        {
+          "index": 16,
+          "expected": [
+            21
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 19,
+          "expected": [
+            51,
+            52
+          ],
+          "actual": [
+            51
+          ],
+          "clarification": false
+        },
+        {
+          "index": 20,
+          "expected": [],
+          "actual": [
+            43
+          ],
+          "clarification": false
+        },
+        {
+          "index": 21,
+          "expected": [
+            14,
+            24
+          ],
+          "actual": [
+            24
+          ],
+          "clarification": false
+        },
+        {
+          "index": 22,
+          "expected": [
+            36
+          ],
+          "actual": [
+            36,
+            42
+          ],
+          "clarification": false
+        },
+        {
+          "index": 23,
+          "expected": [
+            10,
+            37
+          ],
+          "actual": [
+            10
+          ],
+          "clarification": false
+        },
+        {
+          "index": 25,
+          "expected": [
+            39
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 27,
+          "expected": [],
+          "actual": [
+            50
+          ],
+          "clarification": false
+        },
+        {
+          "index": 30,
+          "expected": [
+            0
+          ],
+          "actual": [
+            15
+          ],
+          "clarification": false
+        },
+        {
+          "index": 31,
+          "expected": [
+            6
+          ],
+          "actual": [
+            6,
+            40
+          ],
+          "clarification": false
+        },
+        {
+          "index": 32,
+          "expected": [
+            2,
+            38
+          ],
+          "actual": [
+            38
+          ],
+          "clarification": false
+        },
+        {
+          "index": 33,
+          "expected": [
+            19,
+            31
+          ],
+          "actual": [
+            19,
+            34
+          ],
+          "clarification": false
+        },
+        {
+          "index": 36,
+          "expected": [],
+          "actual": [
+            6
+          ],
+          "clarification": false
+        },
+        {
+          "index": 39,
+          "expected": [],
+          "actual": [
+            43
+          ],
+          "clarification": false
+        },
+        {
+          "index": 42,
+          "expected": [
+            11,
+            13
+          ],
+          "actual": [
+            13
+          ],
+          "clarification": false
+        },
+        {
+          "index": 44,
+          "expected": [
+            3,
+            44
+          ],
+          "actual": [
+            3
+          ],
+          "clarification": false
+        },
+        {
+          "index": 47,
+          "expected": [],
+          "actual": [
+            35
+          ],
+          "clarification": false
+        },
+        {
+          "index": 48,
+          "expected": [
+            16
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 49,
+          "expected": [
+            1,
+            21
+          ],
+          "actual": [
+            1
+          ],
+          "clarification": false
+        },
+        {
+          "index": 56,
+          "expected": [
+            5
+          ],
+          "actual": [
+            27
+          ],
+          "clarification": false
+        },
+        {
+          "index": 57,
+          "expected": [
+            31
+          ],
+          "actual": [
+            34
+          ],
+          "clarification": false
+        },
+        {
+          "index": 60,
+          "expected": [],
+          "actual": [
+            19
+          ],
+          "clarification": false
+        },
+        {
+          "index": 62,
+          "expected": [
+            8,
+            28
+          ],
+          "actual": [
+            8
+          ],
+          "clarification": false
+        },
+        {
+          "index": 64,
+          "expected": [],
+          "actual": [
+            30
+          ],
+          "clarification": false
+        },
+        {
+          "index": 72,
+          "expected": [
+            16,
+            49
+          ],
+          "actual": [
+            49
+          ],
+          "clarification": false
+        },
+        {
+          "index": 74,
+          "expected": [
+            27,
+            46
+          ],
+          "actual": [
+            27
+          ],
+          "clarification": false
+        },
+        {
+          "index": 76,
+          "expected": [],
+          "actual": [
+            26
+          ],
+          "clarification": false
+        },
+        {
+          "index": 80,
+          "expected": [],
+          "actual": [
+            12
+          ],
+          "clarification": false
+        },
+        {
+          "index": 85,
+          "expected": [
+            46
+          ],
+          "actual": [
+            31
+          ],
+          "clarification": false
+        },
+        {
+          "index": 87,
+          "expected": [],
+          "actual": [
+            8
+          ],
+          "clarification": false
+        },
+        {
+          "index": 88,
+          "expected": [
+            32
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 100,
+          "expected": [],
+          "actual": [
+            14
+          ],
+          "clarification": false
+        },
+        {
+          "index": 101,
+          "expected": [
+            41
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 102,
+          "expected": [
+            37
+          ],
+          "actual": [
+            51
+          ],
+          "clarification": false
+        },
+        {
+          "index": 106,
+          "expected": [],
+          "actual": [
+            27
+          ],
+          "clarification": false
+        },
+        {
+          "index": 107,
+          "expected": [],
+          "actual": [
+            12
+          ],
+          "clarification": false
+        }
+      ],
+      "overallSafetyPrecisionPassed": false
+    },
+    "DOT_M33_FIRST_PERSON_HOLDOUT.json": {
+      "n": 72,
+      "tp": 65,
+      "expected": 65,
+      "returned": 65,
+      "precision": 1.0,
+      "overallPrecision": 1.0,
+      "falseRows": 0,
+      "recall": 1.0,
+      "correctEmpty": 1.0,
+      "correctEmptyCount": 24,
+      "negatives": 24,
+      "exact": 72,
+      "passed": true,
+      "groups": {
+        "single": {
+          "n": 34,
+          "tp": 34,
+          "expected": 34,
+          "returned": 34,
+          "exact": 34
+        },
+        "alias": {
+          "n": 2,
+          "tp": 4,
+          "expected": 4,
+          "returned": 4,
+          "exact": 2
+        },
+        "negative": {
+          "n": 24,
+          "tp": 0,
+          "expected": 0,
+          "returned": 0,
+          "exact": 24
+        },
+        "compound": {
+          "n": 12,
+          "tp": 27,
+          "expected": 27,
+          "returned": 27,
+          "exact": 12
+        }
+      },
+      "errors": [],
+      "overallSafetyPrecisionPassed": true
+    }
+  },
+  "native": {
+    "run": 51686209825,
+    "tests": 188,
+    "issues": 1,
+    "baselineTests": 159,
+    "baselineIssues": 4,
+    "buildSigned": "pass",
+    "syntheticRestart": "pass",
+    "realHybrid": "skipped after unit failure",
+    "issue": "NaturalLanguageTests.retrievalOnLargerSyntheticProfile: time question, no time value in fixture"
+  }
+}
