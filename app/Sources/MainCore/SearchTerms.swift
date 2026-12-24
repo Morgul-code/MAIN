@@ -1,6 +1,5 @@
 import Foundation
 import MainDomain
-import NaturalLanguage
 
 // Extract only fields which already participate in evidence selection. Sources and
 // device labels are never copied to the vectorizer.
@@ -23,7 +22,7 @@ struct SearchTerms: Sendable {
         topic = Self.tokens(d.topic)
         metadata = Self.tokens([d.kind.rawValue, d.category.rawValue, d.vacancy?.stack ?? "",
                                 d.vacancy?.stage.rawValue ?? "", d.course?.parts.map(\.title).joined(separator: " ") ?? ""]
-            .joined(separator: " ")).subtracting(["факт", "общее"])
+            .joined(separator: " ")).subtracting(Self.tokens("факт общее"))
     }
 
     static let ignored = Set("""
@@ -66,24 +65,40 @@ struct SearchTerms: Sendable {
         return dict
     }()
 
+    // Exact aliases win. An inflection key only maps to a domain alias when
+    // all entries with that key agree; ambiguous aliases remain distinct.
+    private static let inflectedGroups: [String: String] = {
+        var index: [String: Set<String>] = [:]
+        for (form, canonical) in groups {
+            index[RussianInflection.key(form), default: []].insert(canonical)
+        }
+        return index.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }()
+    private static let verbGroups: [String: String] = {
+        var index: [String: Set<String>] = [:]
+        for (form, canonical) in groups where RussianInflection.isInfinitive(form) {
+            index[RussianInflection.verbKey(form), default: []].insert(canonical)
+        }
+        return index.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }()
+    private static let ignoredKeys = Set(ignored.map(RussianInflection.key))
+    private static let ignoredVerbs = Set(ignored.filter(RussianInflection.isInfinitive).map(RussianInflection.verbKey))
+
     static func tokens(_ text: String) -> Set<String> {
-        guard !text.isEmpty else { return [] }
-        // NLTagger sometimes keeps sentence-final punctuation with an unknown name.
-        let source = text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
-        guard !source.isEmpty else { return [] }
-        let tagger = NLTagger(tagSchemes: [.lemma])
-        tagger.string = source
-        tagger.setLanguage(.russian, range: source.startIndex..<source.endIndex)
+        let words = text.normalized.split { !$0.isLetter && !$0.isNumber }
         var terms: Set<String> = []
-        tagger.enumerateTags(in: source.startIndex..<source.endIndex, unit: .word, scheme: .lemma,
-                             options: [.omitPunctuation, .omitWhitespace, .omitOther]) { tag, range in
-            let word = String(source[range]).normalized
-            let lemma = tag?.rawValue.normalized ?? word
-            if !ignored.contains(word), !ignored.contains(lemma),
-               word.count >= 3 || word == "ос" || word.first?.isNumber == true || word.first?.isASCII == true && word.count > 1 {
-                terms.insert(groups[word] ?? groups[lemma] ?? lemma)
+        for part in words {
+            let word = String(part)
+            guard !ignored.contains(word),
+                  word.count >= 3 || word == "ос" || word.first?.isNumber == true ||
+                    word.first?.isASCII == true && word.count > 1 else { continue }
+            let key = RussianInflection.key(word)
+            let verb = RussianInflection.verbKey(word)
+            if let canonical = groups[word] ?? inflectedGroups[key] ?? (verb != word ? verbGroups[verb] : nil) {
+                terms.insert(canonical)
+            } else if !ignoredKeys.contains(key), verb == word || !ignoredVerbs.contains(verb) {
+                terms.insert(key)
             }
-            return true
         }
         return terms
     }
@@ -120,7 +135,7 @@ struct SearchTerms: Sendable {
             (#"\b(?:пароль|пин-код|индекс|почтовый код)\b"#, #"пароль|пин-код|индекс|почтовый код"#),
             (#"\b(?:сколько времени|как долго|длительност|продолжительност)"#, #"долго|минут|час|секунд|дне[йм]|день|дня|недел|месяц|лет|год|\d+:\d+"#),
             (#"\b(?:какого числа|на какую дату|в какой день|по каким дням)\b"#, #"\d|январ|феврал|март|апрел|мая|июн|июл|август|сентябр|октябр|ноябр|декабр|понедель|вторник|сред[ауые]|четверг|пятниц|суббот|воскресен|выходн|будн|завтра|сегодня|ежеднев|каждый день"#),
-            (#"\bв каком месяце\b"#, #"январ|феврал|март|апрел|ма[ейя]|июн|июл|август|сентябр|октябр|ноябр|декабр|месяц|\d+[./-]\d+"#),
+            (#"\b(?:в каком месяце|на какой месяц|какого месяца)\b"#, #"январ|феврал|март|апрел|ма[ейя]|июн|июл|август|сентябр|октябр|ноябр|декабр|месяц|\d+[./-]\d+"#),
             (#"на какой улице|адрес(?! почты)|по какой улице"#, #"улиц|переул|проспект|набережн|шоссе|адрес|ул\."#),
             (#"како\w* (?:вокзал|станци|аэропорт)|с какого вокзала"#, #"вокзал|станци|аэропорт"#),
             (#"кто (?:руководит|возглавляет)|дирижер"#, #"руковод|возглав|дириж|ведет"#),

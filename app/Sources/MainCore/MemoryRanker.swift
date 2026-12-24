@@ -62,8 +62,7 @@ enum MemoryRanker {
 
     static func rank(_ question: String, _ rows: [(Record, Draft)], _ now: Date,
                      cached: [UUID: SearchTerms], similarities: [String: [UUID: Double]]) -> (hits: [Hit], ambiguous: Bool) {
-        let generic: Set<String> = ["предпочитать", "день", "место", "делать", "первый", "второй",
-                                    "дом", "брать", "нравиться", "часто", "любимый", "получать"]
+        let generic = SearchTerms.tokens("предпочитать день место делать первый второй дом брать нравиться часто любимый получать")
         var frequency: [String: Int] = [:]
         let index = rows.map { row, draft in
             let entry = cached[row.id] ?? SearchTerms(draft)
