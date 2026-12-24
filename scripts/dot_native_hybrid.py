@@ -20,6 +20,7 @@ RELEASE = '0.40.25'
 ARCHIVE_SHA = '156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988'
 HOLDOUT_SHA = 'b57812fa6e5fa1c1e75e9bb41c9311f43c300bb5ce13e7b0b7fbed26c6720bfa'
 SECOND_SHA = 'a615e0c1ea5bc7449ca0a26f5998cd21e5a030ef5d4fdbd628e1b5b827f067e5'
+THIRD_SHA = '45e2918d9a511bfe140c1c58a77da5ab35af9b77af359691d26247d9c32a1f2b'
 PORT = 11438
 TAG = 'embeddinggemma:300m'
 
@@ -53,6 +54,9 @@ def main():
         raise RuntimeError('native Apple Silicon only')
     holdout = ROOT / 'docs/DOT_M33_FIRST_PERSON_HOLDOUT.json'
     old = ROOT / 'docs/M3.3_MEMORY_BLIND.json'
+    third_holdout = ROOT / 'docs/DOT_M33_THIRD_HOLDOUT.json'
+    if digest(third_holdout) != THIRD_SHA:
+        raise RuntimeError('third corpus changed')
     second_holdout = ROOT / 'docs/DOT_M33_SECOND_HOLDOUT.json'
     if digest(second_holdout) != SECOND_SHA:
         raise RuntimeError('second corpus changed')
@@ -114,7 +118,8 @@ def main():
                 for name, dataset, marker, test, setting, gate in [
                     ('RETROSPECTIVE', old, 'RETRIEVE33', 'GuardedSearchTests', 'first', False),
                     ('FIRST_PERSON_DEVELOPMENT', holdout, 'DOTRETRIEVE', 'DotFirstPersonHybridTests', 'first', True),
-                    ('SECOND_HOLDOUT', second_holdout, 'DOTRETRIEVE', 'DotFirstPersonHybridTests', 'second', True),
+                    ('SECOND_DEVELOPMENT', second_holdout, 'DOTRETRIEVE', 'DotFirstPersonHybridTests', 'second', True),
+                    ('THIRD_HOLDOUT', third_holdout, 'DOTRETRIEVE', 'DotFirstPersonHybridTests', 'third', True),
                 ]:
                     try:
                         output = run_test(test, dict(test_env, MAIN_DOT_DATASET=setting), work/(name+'.log'))

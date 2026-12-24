@@ -69,13 +69,17 @@ enum MemoryRanker {
             for term in entry.all { frequency[term, default: 0] += 1 }
             return entry
         }
+        let termsByID = Dictionary(uniqueKeysWithValues: zip(rows.map { $0.0.id }, index))
         let segments = clauses(question)
         var groups: [EvidenceGroup] = [], ambiguous = false
+        var priorSubject = Set<String>()
         for part in segments {
             let clause = part.normalized
-            let query = SearchTerms.tokens(part)
+            let proof = EvidenceSufficiency(clause, inherited: priorSubject)
+            let query = SearchTerms.tokens(part).union(proof.refersBack ? proof.subject : [])
             let numbers = query.filter { $0.count >= 3 && $0.allSatisfy(\.isNumber) }
             let checks = SearchTerms.Requirements(clause)
+            priorSubject = proof.subject
             let day = Intent.capture(#"\b(сегодня|завтра)\b"#, clause)?.first
             let target = day.map { Schedule.day(now, plus: $0 == "завтра" ? 1 : 0) }
             let dense = similarities[part] ?? [:]
@@ -126,7 +130,7 @@ enum MemoryRanker {
                 if $0.record.updated != $1.record.updated { return $0.record.updated > $1.record.updated }
                 return $0.record.id.uuidString < $1.record.id.uuidString
             }
-            guard let first = candidates.first else { continue }
+            guard !candidates.isEmpty else { continue }
             var linkedAnswer = false
             // Follow at most one explicit name binding inside this permission scope.
             // A lookup by nickname may need both the name and a property of the object.
@@ -143,6 +147,7 @@ enum MemoryRanker {
                 let linked = index.indices.filter { j in
                     rows[j].0.id != link.record.id && !index[j].words.isDisjoint(with: bridge) &&
                     !index[j].words.isDisjoint(with: attribute) && checks.permits(index[j]) &&
+                    proof.permits(index[j], aliasSubject: bridge) &&
                     rows[j].1.kind == .fact && numbers.isSubset(of: index[j].all)
                 }
                 if linked.count == 1, let j = linked.first {
@@ -153,9 +158,16 @@ enum MemoryRanker {
                 }
             }
             if linkedAnswer { continue }
+            let sufficient = candidates.filter { hit in
+                guard let terms = termsByID[hit.record.id] else { return false }
+                return proof.permits(terms)
+            }
+            guard let first = sufficient.first else { continue }
+            let sufficientIDs = Set(sufficient.map { $0.record.id })
             var extra: [Hit] = []
-            for other in candidates.dropFirst() {
+            for other in candidates where other.record.id != first.record.id {
                 let subject = other.data.sensitivity == .device && !focus.isEmpty && focus.isSubset(of: other.matched)
+                guard subject || sufficientIDs.contains(other.record.id) else { continue }
                 let related = other.data.kind == .hypothesis && other.matched.isSuperset(of: first.matched)
                 let close = first.score - other.score <= 0.035 && (first.matched == other.matched || dense.isEmpty)
                 let complementary = conjunction && !other.matched.subtracting(first.matched).isEmpty &&

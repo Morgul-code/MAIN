@@ -77,7 +77,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                             '        let path = try #require(ProcessInfo.processInfo.environment["DOT_DATASET"])\n'
                             '        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: URL(fileURLWithPath: path)))\n')
         (work/'tests/Hybrid.swift').write_text(test)
-        allowed = ('M3.3_MEMORY_BLIND.json', 'DOT_M33_FIRST_PERSON_HOLDOUT.json', 'DOT_M33_SECOND_HOLDOUT.json')
+        allowed = ('M3.3_MEMORY_BLIND.json', 'DOT_M33_FIRST_PERSON_HOLDOUT.json', 'DOT_M33_SECOND_HOLDOUT.json', 'DOT_M33_THIRD_HOLDOUT.json')
         datasets = os.environ.get('DOT_CORPORA', ','.join(allowed[:2])).split(',')
         if not datasets or any(x not in allowed for x in datasets):
             raise ValueError('only known synthetic corpora permitted')

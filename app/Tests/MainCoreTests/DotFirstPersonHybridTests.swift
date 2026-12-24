@@ -15,8 +15,12 @@ import Testing
         guard ProcessInfo.processInfo.environment["MAIN_DOT_HYBRID"] == "1" else { return }
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
-        let dataset = ProcessInfo.processInfo.environment["MAIN_DOT_DATASET"] == "second"
-            ? "docs/DOT_M33_SECOND_HOLDOUT.json" : "docs/DOT_M33_FIRST_PERSON_HOLDOUT.json"
+        let dataset: String
+        switch ProcessInfo.processInfo.environment["MAIN_DOT_DATASET"] {
+        case "third": dataset = "docs/DOT_M33_THIRD_HOLDOUT.json"
+        case "second": dataset = "docs/DOT_M33_SECOND_HOLDOUT.json"
+        default: dataset = "docs/DOT_M33_FIRST_PERSON_HOLDOUT.json"
+        }
         let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: root.appendingPathComponent(dataset)))
         let f = Examples()
         let rows = try f.snapshot(data.facts.map { Draft($0) }).records
