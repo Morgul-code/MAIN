@@ -49,6 +49,16 @@ import Testing
         #expect(!Dialogue.unsupportedReceipt("Как бы ты проверил ведомость?"))
     }
 
+    @Test func ambiguousOperationStatusDoesNotReachProvider() {
+        let c = Dialogue(MockProvider(delay: .zero))
+        for question in ["Статус письма?", "Ты это отправил?", "Письмо отправлено?", "Что с операцией?"] {
+            c.draft = question
+            #expect(c.send() == nil)
+            #expect(c.exchanges.last?.localOperation == true && c.exchanges.last?.receipt == nil)
+            #expect(c.exchanges.last?.state == .complete)
+        }
+    }
+
     @Test func thirtyRoutesWithoutModelInference() {
         enum Route { case extraction, card, reply, chat }
         let cases: [(Route, [String])] = [

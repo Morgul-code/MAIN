@@ -244,7 +244,7 @@ struct LibraryView: View {
                         Text(event.origin.rawValue).foregroundStyle(Theme.secondary)
                         Spacer()
                         Text(event.result.rawValue).foregroundStyle(event.result == .committed ? Theme.accent : Theme.warning)
-                        Text(String(event.operation.uuidString.prefix(8))).monospaced().foregroundStyle(Theme.secondary)
+                        Text(String(event.operation.uuidString.prefix(8))).monospaced().foregroundStyle(Theme.secondary).textSelection(.enabled)
                     }.help(event.operation.uuidString)
                     Divider()
                 }

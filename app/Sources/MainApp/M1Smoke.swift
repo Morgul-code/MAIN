@@ -47,6 +47,23 @@ import MainDomain
                   ws.journal.contains(where: { $0.result == .cancelled && $0.verb == .removeTask }),
                   create || client.chat.exchanges.isEmpty else { throw DomainError.damaged }
             await ws.offline()
+            if !create {
+                // Exercise the real chat entry point after a process restart,
+                // using persisted journal metadata with no provider running.
+                client.chat.reset(to: client.local)
+                guard let saved = ws.journal.first(where: { $0.result == .committed }),
+                      let cancelled = ws.journal.first(where: { $0.result == .cancelled }) else { throw DomainError.missing }
+                let count = ws.journal.count, cursor = ws.cursor
+                for event in [saved, cancelled] {
+                    client.chat.draft = "Статус операции №" + event.operation.uuidString
+                    client.submit()
+                    guard let reply = client.chat.exchanges.last, reply.localOperation, reply.receipt == nil,
+                          reply.answer.contains(event.result.rawValue), reply.answer.contains(event.operation.uuidString),
+                          !client.chat.streaming, ws.journal.count == count, ws.cursor == cursor, ws.queue.isEmpty,
+                          !ws.connected else { throw DomainError.damaged }
+                }
+                print("PASS local operation status after process restart · no model or new write")
+            }
             if !create && SecItemDelete(query as CFDictionary) != errSecSuccess { throw DomainError.storage }
             print("PASS M1 + M2 process \(arguments[2]) · Keychain, task, memory, preferences, cancellation, four modules")
             NSApp.terminate(nil)

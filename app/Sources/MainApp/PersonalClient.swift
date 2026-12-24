@@ -50,6 +50,7 @@ import Observation
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
+        if Dialogue.statusQuery(chat.draft) { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
         if case .chat = check.interpret(chat.draft, records: workspace?.records ?? [], confidential: confidential) { return false }
@@ -60,6 +61,17 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Dialogue.statusQuery(question) {
+            // Journal lookups work even with a disconnected model. Do not
+            // refresh external state or let an ambiguous status become a write.
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Локальный журнал недоступен. Исполнение не подтверждено.")
+                return
+            }
+            chat.localReply(question, OperationStatus.reply(question, journal: workspace.journal,
+                pending: Set(workspace.queue.map(\.id))))
+            return
+        }
         let records = workspace?.records ?? []
         if CandidateReader.likely(question), mode != .demo, chat.canSend, workspace != nil {
             extractProposal()
@@ -196,6 +208,7 @@ import Observation
             conversation.committed(pendingPrompt != nil && delivery != .queued ? saved : nil, confidential: confidential)
             panel.select(saved)
         } catch {
+            receipt = nil
             if workspace.isQueued(op.target) { chat.invalidatePersonalContext() }
             result = Client.describe(error)
         }

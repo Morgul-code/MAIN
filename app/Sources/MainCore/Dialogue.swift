@@ -201,7 +201,8 @@ enum Persona {
 
     // An operation status query has no language model path. Only the local receipt channel
     // can report completion, regardless of phrasing in model output or in retrieved notes.
-    nonisolated static func statusQuery(_ input: String) -> Bool {
+    nonisolated package static func statusQuery(_ input: String) -> Bool {
+        if OperationStatus.isQuery(input) { return true }
         let q = input.normalized
         return Intent.capture(#"\b(?:ты (?:это |уже |точно )*(?:отправил|проверил|записал|выполнил|сделал|сохранил|удалил|перенес|добавил)|что (?:ты )?(?:уже )?(?:сделал|отправил|изменил)|статус (?:выполнения|отправки|операции)|письмо (?:уже )?ушло|готово ли|получилось (?:записать|добавить|отправить|удалить|сохранить))\b"#, q) != nil
     }
