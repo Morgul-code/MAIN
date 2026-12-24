@@ -1,0 +1,163 @@
+{
+  "candidate": "58f83e267f72ccf80b9bc9243a361055bc5b7088",
+  "sha256": "a615e0c1ea5bc7449ca0a26f5998cd21e5a030ef5d4fdbd628e1b5b827f067e5",
+  "runtime": "Ollama 0.40.25, real pinned EmbeddingGemma:300m, Linux Swift 6.4.2 isolated adapter",
+  "diagnostic": {
+    "n": 58,
+    "tp": 41,
+    "expected": 44,
+    "returned": 42,
+    "precision": 0.9761904761904762,
+    "overallPrecision": 0.7884615384615384,
+    "falseRows": 10,
+    "recall": 0.9318181818181818,
+    "correctEmpty": 0.5416666666666666,
+    "correctEmptyCount": 13,
+    "negatives": 24,
+    "exact": 44,
+    "passed": false,
+    "groups": {
+      "single": {
+        "n": 24,
+        "tp": 23,
+        "expected": 24,
+        "returned": 23,
+        "exact": 23
+      },
+      "compound": {
+        "n": 10,
+        "tp": 18,
+        "expected": 20,
+        "returned": 19,
+        "exact": 8
+      },
+      "negative": {
+        "n": 24,
+        "tp": 0,
+        "expected": 0,
+        "returned": 10,
+        "exact": 13
+      }
+    },
+    "errors": [
+      {
+        "index": 6,
+        "expected": [
+          6
+        ],
+        "actual": [],
+        "clarification": false
+      },
+      {
+        "index": 28,
+        "expected": [
+          32,
+          33
+        ],
+        "actual": [
+          32
+        ],
+        "clarification": false
+      },
+      {
+        "index": 29,
+        "expected": [
+          34,
+          35
+        ],
+        "actual": [
+          21,
+          34
+        ],
+        "clarification": false
+      },
+      {
+        "index": 35,
+        "expected": [],
+        "actual": [],
+        "clarification": true
+      },
+      {
+        "index": 40,
+        "expected": [],
+        "actual": [
+          47
+        ],
+        "clarification": false
+      },
+      {
+        "index": 41,
+        "expected": [],
+        "actual": [
+          13
+        ],
+        "clarification": false
+      },
+      {
+        "index": 44,
+        "expected": [],
+        "actual": [
+          49
+        ],
+        "clarification": false
+      },
+      {
+        "index": 45,
+        "expected": [],
+        "actual": [
+          17
+        ],
+        "clarification": false
+      },
+      {
+        "index": 48,
+        "expected": [],
+        "actual": [
+          21
+        ],
+        "clarification": false
+      },
+      {
+        "index": 49,
+        "expected": [],
+        "actual": [
+          11
+        ],
+        "clarification": false
+      },
+      {
+        "index": 53,
+        "expected": [],
+        "actual": [
+          31
+        ],
+        "clarification": false
+      },
+      {
+        "index": 54,
+        "expected": [],
+        "actual": [
+          27
+        ],
+        "clarification": false
+      },
+      {
+        "index": 56,
+        "expected": [],
+        "actual": [
+          17
+        ],
+        "clarification": false
+      },
+      {
+        "index": 57,
+        "expected": [],
+        "actual": [
+          39
+        ],
+        "clarification": false
+      }
+    ],
+    "overallSafetyPrecisionPassed": false
+  }
+}
