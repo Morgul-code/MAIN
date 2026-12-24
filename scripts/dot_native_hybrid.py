@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Separate native synthetic experiment. Does not change frozen M3.3 files."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+import m33_models as frozen
+from dot_score_retrieval import score
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE = '0.40.25'
+ARCHIVE_SHA = '156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988'
+HOLDOUT_SHA = 'b57812fa6e5fa1c1e75e9bb41c9311f43c300bb5ce13e7b0b7fbed26c6720bfa'
+PORT = 11438
+TAG = 'embeddinggemma:300m'
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def request(path, body=None):
+    url = f'http://127.0.0.1:{PORT}/api/{path}'
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
+                                 headers={'Content-Type': 'application/json'})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=30) as resp:
+        return json.load(resp)
+
+
+def run_test(name, env, log):
+    with log.open('w') as stream:
+        result = subprocess.run(['bash', 'scripts/test.sh', '--no-parallel', '--filter', name], cwd=ROOT, env=env,
+                                stdout=stream, stderr=subprocess.STDOUT, timeout=360)
+    output = log.read_text()
+    print(output, flush=True)
+    if result.returncode:
+        raise RuntimeError(f'{name} failed: {result.returncode}')
+    return output
+
+
+def main():
+    if platform.system() != 'Darwin' or platform.machine() != 'arm64':
+        raise RuntimeError('native Apple Silicon only')
+    holdout = ROOT / 'docs/DOT_M33_FIRST_PERSON_HOLDOUT.json'
+    old = ROOT / 'docs/M3.3_MEMORY_BLIND.json'
+    if digest(holdout) != HOLDOUT_SHA:
+        raise RuntimeError('holdout changed')
+    if digest(old) != '4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b':
+        raise RuntimeError('historical corpus changed')
+    # Entire isolated staging directory is discarded; never reuse an existing profile.
+    with tempfile.TemporaryDirectory(prefix='main-dot-hybrid-') as name:
+        work = Path(name)
+        home = work / 'home'; home.mkdir(mode=0o700)
+        models = work / 'models'; (models / 'blobs').mkdir(parents=True)
+        binary_dir = work / 'bin'; binary_dir.mkdir()
+        archive = work / 'ollama-darwin.tgz'
+        url = f'https://github.com/ollama/ollama/releases/download/v{RELEASE}/ollama-darwin.tgz'
+        subprocess.run(['/usr/bin/curl','-q','--proto','=https','-fsSL','--retry','2','--max-time','180',url,'-o',str(archive)], check=True)
+        if digest(archive) != ARCHIVE_SHA:
+            raise RuntimeError('runtime archive changed')
+        subprocess.run(['tar','-xzf',str(archive),'-C',str(binary_dir)], check=True)
+        binary = binary_dir / 'ollama'
+        print('PINNED_RUNTIME', RELEASE, ARCHIVE_SHA, 'binary', digest(binary), flush=True)
+        # Reuse the unmodified frozen manifest/layer verification in a disposable location.
+        frozen.LOCAL = work; frozen.BUILD = work / 'stage'; frozen.BUILD.mkdir()
+        frozen.weights(TAG)
+        env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', HOME=str(home), TMPDIR=str(work)+'/',
+                   OLLAMA_MODELS=str(models), OLLAMA_HOST=f'127.0.0.1:{PORT}', OLLAMA_NO_CLOUD='1',
+                   OLLAMA_CONTEXT_LENGTH='2048', OLLAMA_NUM_PARALLEL='1', OLLAMA_MAX_LOADED_MODELS='1',
+                   OLLAMA_KEEP_ALIVE='2m', OLLAMA_NOPRUNE='1', NO_PROXY='127.0.0.1,localhost')
+        with socket.socket() as test:
+            test.bind(('127.0.0.1', PORT))
+        runtime_log = work / 'runtime.log'
+        with runtime_log.open('wb') as stream:
+            proc = subprocess.Popen([str(binary),'serve'], cwd=work, env=env, stdout=stream, stderr=stream)
+            try:
+                for _ in range(120):
+                    if proc.poll() is not None:
+                        raise RuntimeError('runtime exited')
+                    try:
+                        if request('version')['version'] != RELEASE:
+                            raise RuntimeError('unexpected runtime version')
+                        break
+                    except OSError:
+                        time.sleep(.25)
+                else:
+                    raise RuntimeError('runtime unavailable')
+                tags = [m for m in request('tags')['models'] if m['name'] == TAG]
+                if len(tags) != 1 or tags[0]['digest'] != frozen.PINS[TAG]:
+                    raise RuntimeError('model digest mismatch')
+                warm = request('embed', {'model':TAG,'input':['task: search result | query: Синтетическая проверка'],
+                                         'truncate':False,'options':{'num_ctx':2048}})
+                if len(warm['embeddings']) != 1 or len(warm['embeddings'][0]) != 768:
+                    raise RuntimeError('invalid embedding')
+                print('REAL_EMBEDDING_OK', tags[0]['digest'], flush=True)
+                # Test processes inherit CI toolchain but never runtime profile credentials.
+                test_env = dict(os.environ, MAIN_M33_RUN='final', M33_OFFSET='0', MAIN_DOT_HYBRID='1', NO_PROXY='127.0.0.1,localhost')
+                first = run_test('GuardedSearchTests', test_env, work/'old.log')
+                print('RETROSPECTIVE', json.dumps(score(json.loads(old.read_text()), first, 'RETRIEVE33'), ensure_ascii=False), flush=True)
+                second = run_test('DotFirstPersonHybridTests', test_env, work/'holdout.log')
+                result = score(json.loads(holdout.read_text()), second, 'DOTRETRIEVE')
+                print('FIRST_PERSON_HOLDOUT', json.dumps(result, ensure_ascii=False), flush=True)
+                if not result['passed']:
+                    raise RuntimeError('first-person gate failed')
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    proc.kill(); proc.wait()
+                # Print only synthetic runtime diagnostics, not user data; limited length.
+                print('RUNTIME_TAIL', runtime_log.read_text(errors='replace')[-3000:], flush=True)
+
+
+if __name__ == '__main__':
+    main()
