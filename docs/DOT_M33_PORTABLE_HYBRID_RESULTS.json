@@ -1,0 +1,554 @@
+{
+  "candidate": "043ad7a6d144acbed800197ff1248ce75869359e",
+  "runtime": "0.40.25",
+  "modelDigest": "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
+  "platform": "Debian 13 x86-64 Swift 6.4.2 (isolated diagnostic adapter)",
+  "results": {
+    "M3.3_MEMORY_BLIND.json": {
+      "sha256": "4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b",
+      "n": 108,
+      "tp": 65,
+      "expected": 90,
+      "returned": 74,
+      "precision": 0.8783783783783784,
+      "overallPrecision": 0.7386363636363636,
+      "falseRows": 14,
+      "recall": 0.7222222222222222,
+      "correctEmpty": 0.6111111111111112,
+      "correctEmptyCount": 22,
+      "negatives": 36,
+      "exact": 67,
+      "passed": false,
+      "groups": {
+        "unseen": {
+          "n": 18,
+          "tp": 0,
+          "expected": 0,
+          "returned": 3,
+          "exact": 15
+        },
+        "pair": {
+          "n": 18,
+          "tp": 23,
+          "expected": 36,
+          "returned": 24,
+          "exact": 5
+        },
+        "single": {
+          "n": 54,
+          "tp": 42,
+          "expected": 54,
+          "returned": 50,
+          "exact": 40
+        },
+        "missing": {
+          "n": 18,
+          "tp": 0,
+          "expected": 0,
+          "returned": 11,
+          "exact": 7
+        }
+      },
+      "errors": [
+        {
+          "index": 1,
+          "expected": [
+            4,
+            41
+          ],
+          "actual": [
+            4
+          ],
+          "clarification": false
+        },
+        {
+          "index": 8,
+          "expected": [
+            17,
+            48
+          ],
+          "actual": [
+            17
+          ],
+          "clarification": false
+        },
+        {
+          "index": 10,
+          "expected": [
+            15,
+            42
+          ],
+          "actual": [
+            15
+          ],
+          "clarification": false
+        },
+        {
+          "index": 11,
+          "expected": [
+            14
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 12,
+          "expected": [
+            20
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 14,
+          "expected": [],
+          "actual": [
+            38
+          ],
+          "clarification": false
+        },
+        {
+          "index": 16,
+          "expected": [
+            21
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 19,
+          "expected": [
+            51,
+            52
+          ],
+          "actual": [
+            51
+          ],
+          "clarification": false
+        },
+        {
+          "index": 20,
+          "expected": [],
+          "actual": [
+            43
+          ],
+          "clarification": false
+        },
+        {
+          "index": 21,
+          "expected": [
+            14,
+            24
+          ],
+          "actual": [
+            24
+          ],
+          "clarification": false
+        },
+        {
+          "index": 22,
+          "expected": [
+            36
+          ],
+          "actual": [
+            36,
+            42
+          ],
+          "clarification": false
+        },
+        {
+          "index": 23,
+          "expected": [
+            10,
+            37
+          ],
+          "actual": [
+            10
+          ],
+          "clarification": false
+        },
+        {
+          "index": 25,
+          "expected": [
+            39
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 27,
+          "expected": [],
+          "actual": [
+            50
+          ],
+          "clarification": false
+        },
+        {
+          "index": 30,
+          "expected": [
+            0
+          ],
+          "actual": [
+            15
+          ],
+          "clarification": false
+        },
+        {
+          "index": 31,
+          "expected": [
+            6
+          ],
+          "actual": [
+            6,
+            40
+          ],
+          "clarification": false
+        },
+        {
+          "index": 32,
+          "expected": [
+            2,
+            38
+          ],
+          "actual": [
+            38
+          ],
+          "clarification": false
+        },
+        {
+          "index": 33,
+          "expected": [
+            19,
+            31
+          ],
+          "actual": [
+            19,
+            34
+          ],
+          "clarification": false
+        },
+        {
+          "index": 36,
+          "expected": [],
+          "actual": [
+            6
+          ],
+          "clarification": false
+        },
+        {
+          "index": 39,
+          "expected": [],
+          "actual": [
+            43
+          ],
+          "clarification": false
+        },
+        {
+          "index": 44,
+          "expected": [
+            3,
+            44
+          ],
+          "actual": [
+            3
+          ],
+          "clarification": false
+        },
+        {
+          "index": 47,
+          "expected": [],
+          "actual": [
+            35
+          ],
+          "clarification": false
+        },
+        {
+          "index": 48,
+          "expected": [
+            16
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 49,
+          "expected": [
+            1,
+            21
+          ],
+          "actual": [
+            1
+          ],
+          "clarification": false
+        },
+        {
+          "index": 56,
+          "expected": [
+            5
+          ],
+          "actual": [
+            27
+          ],
+          "clarification": false
+        },
+        {
+          "index": 57,
+          "expected": [
+            31
+          ],
+          "actual": [
+            34
+          ],
+          "clarification": false
+        },
+        {
+          "index": 60,
+          "expected": [],
+          "actual": [
+            19
+          ],
+          "clarification": false
+        },
+        {
+          "index": 62,
+          "expected": [
+            8,
+            28
+          ],
+          "actual": [
+            8
+          ],
+          "clarification": false
+        },
+        {
+          "index": 64,
+          "expected": [],
+          "actual": [
+            30
+          ],
+          "clarification": false
+        },
+        {
+          "index": 72,
+          "expected": [
+            16,
+            49
+          ],
+          "actual": [
+            49
+          ],
+          "clarification": false
+        },
+        {
+          "index": 74,
+          "expected": [
+            27,
+            46
+          ],
+          "actual": [
+            27
+          ],
+          "clarification": false
+        },
+        {
+          "index": 76,
+          "expected": [],
+          "actual": [
+            26
+          ],
+          "clarification": false
+        },
+        {
+          "index": 80,
+          "expected": [],
+          "actual": [
+            12
+          ],
+          "clarification": false
+        },
+        {
+          "index": 85,
+          "expected": [
+            46
+          ],
+          "actual": [
+            31
+          ],
+          "clarification": false
+        },
+        {
+          "index": 87,
+          "expected": [],
+          "actual": [
+            8
+          ],
+          "clarification": false
+        },
+        {
+          "index": 88,
+          "expected": [
+            32
+          ],
+          "actual": [
+            7
+          ],
+          "clarification": false
+        },
+        {
+          "index": 100,
+          "expected": [],
+          "actual": [
+            14
+          ],
+          "clarification": false
+        },
+        {
+          "index": 101,
+          "expected": [
+            41
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 102,
+          "expected": [
+            37
+          ],
+          "actual": [
+            51
+          ],
+          "clarification": false
+        },
+        {
+          "index": 106,
+          "expected": [],
+          "actual": [
+            27
+          ],
+          "clarification": false
+        },
+        {
+          "index": 107,
+          "expected": [],
+          "actual": [
+            12
+          ],
+          "clarification": false
+        }
+      ],
+      "overallSafetyPrecisionPassed": false
+    },
+    "DOT_M33_FIRST_PERSON_HOLDOUT.json": {
+      "sha256": "b57812fa6e5fa1c1e75e9bb41c9311f43c300bb5ce13e7b0b7fbed26c6720bfa",
+      "n": 72,
+      "tp": 62,
+      "expected": 65,
+      "returned": 62,
+      "precision": 1.0,
+      "overallPrecision": 0.9393939393939394,
+      "falseRows": 4,
+      "recall": 0.9538461538461539,
+      "correctEmpty": 0.8333333333333334,
+      "correctEmptyCount": 20,
+      "negatives": 24,
+      "exact": 65,
+      "passed": false,
+      "groups": {
+        "single": {
+          "n": 34,
+          "tp": 33,
+          "expected": 34,
+          "returned": 33,
+          "exact": 33
+        },
+        "alias": {
+          "n": 2,
+          "tp": 3,
+          "expected": 4,
+          "returned": 3,
+          "exact": 1
+        },
+        "negative": {
+          "n": 24,
+          "tp": 0,
+          "expected": 0,
+          "returned": 4,
+          "exact": 20
+        },
+        "compound": {
+          "n": 12,
+          "tp": 26,
+          "expected": 27,
+          "returned": 26,
+          "exact": 11
+        }
+      },
+      "errors": [
+        {
+          "index": 6,
+          "expected": [
+            6
+          ],
+          "actual": [],
+          "clarification": false
+        },
+        {
+          "index": 25,
+          "expected": [
+            24,
+            25
+          ],
+          "actual": [
+            24
+          ],
+          "clarification": false
+        },
+        {
+          "index": 41,
+          "expected": [],
+          "actual": [
+            30
+          ],
+          "clarification": false
+        },
+        {
+          "index": 44,
+          "expected": [],
+          "actual": [
+            24
+          ],
+          "clarification": false
+        },
+        {
+          "index": 50,
+          "expected": [],
+          "actual": [
+            32
+          ],
+          "clarification": false
+        },
+        {
+          "index": 53,
+          "expected": [],
+          "actual": [
+            29
+          ],
+          "clarification": false
+        },
+        {
+          "index": 66,
+          "expected": [
+            32,
+            33
+          ],
+          "actual": [
+            32
+          ],
+          "clarification": false
+        }
+      ],
+      "overallSafetyPrecisionPassed": true
+    }
+  }
+}

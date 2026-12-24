@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Synthetic Linux hybrid diagnostic with real local model. Not native acceptance.
+
+Requires the verified pinned local model and Ollama 0.40.25 serving only 127.0.0.1:11438.
+Uses candidate Swift ranking, context and MemorySearch implementation; scalar dot
+and loopback HTTP adapters replace Accelerate and native streaming transport.
+"""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import os
+import json
+from portable_retrieval import prepare, between, ROOT, CORE, TESTS
+from dot_score_retrieval import score
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='main-hybrid-portable-') as name:
+        work = Path(name)
+        prepare(work)
+        (work/'tests/Diagnostics.swift').unlink()
+        (work/'tests/Inflection.swift').unlink()
+        context = (CORE/'PersonalContext.swift').read_text()
+        context = context.replace(between(context, '    @MainActor func permits', '    private static let riskyInstruction'), '')
+        # Other providers never run in this adapter. Preserve exact local-mode guard.
+        context = context.replace('mode != .cloud || !Conversation.blocksRemote(question),', 'mode != .cloud,')
+        (work/'core/PersonalContext.swift').write_text(context)
+        dialogue = (CORE/'Dialogue.swift').read_text()
+        with (work/'core/Support.swift').open('a') as f:
+            f.write('\nenum Dialogue {\n'+between(dialogue, '    nonisolated static func statusQuery', '    @discardableResult package func send')+'}\n')
+        memory = (CORE/'MemorySearch.swift').read_text().replace('import Accelerate','import FoundationNetworking')
+        (work/'core/MemorySearch.swift').write_text(memory)
+        (work/'core/PortableHTTP.swift').write_text('''import Foundation
+import FoundationNetworking
+import MainDomain
+
+enum vDSP {
+    static func dot(_ a: [Float], _ b: [Float]) -> Float { zip(a,b).reduce(0) { $0 + $1.0 * $1.1 } }
+}
+enum Failure: Error { case localMissing, provider }
+enum LocalProvider { static let origin = "http://127.0.0.1:11438" }
+struct Reply {
+    let body: Data
+    let status: Int
+    func checked() throws -> Data { guard status == 200 else { throw Failure.provider }; return body }
+}
+@MainActor protocol Transport { func fetch(_ request: URLRequest) async throws -> Reply }
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+@MainActor final class HTTP: Transport {
+    let session: URLSession
+    init(local: Bool) {
+        precondition(local)
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil; c.httpCookieStorage = nil; c.urlCredentialStorage = nil; c.httpShouldSetCookies = false
+        c.connectionProxyDictionary = [:]
+        session = URLSession(configuration: c, delegate: NoRedirect(), delegateQueue: nil)
+    }
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        guard request.url?.absoluteString.hasPrefix(LocalProvider.origin + "/api/") == true else { throw Failure.provider }
+        let (body, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, body.count < 8_000_000 else { throw Failure.provider }
+        return Reply(body: body, status: http.statusCode)
+    }
+}
+''')
+        # Native holdout test body, only replace path and fixture environment; no labels passed to ranking.
+        test = (TESTS/'DotFirstPersonHybridTests.swift').read_text()
+        test = test.replace('var root = URL(fileURLWithPath: #filePath)\n        for _ in 0..<4 { root.deleteLastPathComponent() }\n        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: root.appendingPathComponent("docs/DOT_M33_FIRST_PERSON_HOLDOUT.json")))',
+                            'let path = try #require(ProcessInfo.processInfo.environment["DOT_DATASET"])\n        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: URL(fileURLWithPath: path)))')
+        (work/'tests/Hybrid.swift').write_text(test)
+        for dataset in ('M3.3_MEMORY_BLIND.json','DOT_M33_FIRST_PERSON_HOLDOUT.json'):
+            env = dict(os.environ, MAIN_DOT_HYBRID='1', DOT_DATASET=str(ROOT/'docs'/dataset), NO_PROXY='127.0.0.1,localhost')
+            args = ['swift','test','--jobs','3',*sys.argv[1:]]
+            result = subprocess.run(args,cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=360)
+            print(result.stdout,flush=True)
+            if result.returncode:
+                raise RuntimeError(f'{dataset} incomplete: {result.returncode}')
+            summary = score(json.loads((ROOT/'docs'/dataset).read_text()),result.stdout,'DOTRETRIEVE')
+            print('PORTABLE_HYBRID',dataset,json.dumps(summary,ensure_ascii=False),flush=True)
+
+
+if __name__ == '__main__':
+    main()

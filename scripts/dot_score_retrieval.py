@@ -20,7 +20,7 @@ def score(dataset, log, marker):
         predictions[i] = (set(ids), bool(clarify), us)
     if set(predictions) != set(range(len(cases))):
         raise ValueError(f'incomplete run: {len(predictions)}/{len(cases)}')
-    tp = wanted = returned = empty = negatives = exact = 0
+    tp = wanted = returned = positive_returned = empty = negatives = exact = 0
     errors = []
     groups = {}
     for i, case in enumerate(cases):
@@ -29,20 +29,23 @@ def score(dataset, log, marker):
         true = len(target & actual)
         match = target == actual and not clarification
         tp += true; wanted += len(target); returned += len(actual); exact += match
-        if not target:
+        if target:
+            positive_returned += len(actual)
+        else:
             negatives += 1
             empty += match
         group = groups.setdefault(case['group'], dict(n=0, tp=0, expected=0, returned=0, exact=0))
         group['n'] += 1; group['tp'] += true; group['expected'] += len(target); group['returned'] += len(actual); group['exact'] += match
         if not match:
             errors.append(dict(index=i, expected=sorted(target), actual=sorted(actual), clarification=clarification))
-    precision = tp / returned if returned else 0
+    precision = tp / positive_returned if positive_returned else 0
+    overall = tp / returned if returned else 0
     recall = tp / wanted if wanted else 0
     correct_empty = empty / negatives if negatives else 0
-    return dict(n=len(cases), tp=tp, expected=wanted, returned=returned, precision=precision,
+    return dict(n=len(cases), tp=tp, expected=wanted, returned=positive_returned, precision=precision, overallPrecision=overall, falseRows=returned-positive_returned,
                 recall=recall, correctEmpty=correct_empty, correctEmptyCount=empty, negatives=negatives,
                 exact=exact, passed=precision >= .85 and recall >= .90 and correct_empty >= .90,
-                groups=groups, errors=errors)
+                groups=groups, errors=errors, overallSafetyPrecisionPassed=overall >= .85)
 
 
 if __name__ == '__main__':
