@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE = '0.40.25'
 ARCHIVE_SHA = '156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988'
 HOLDOUT_SHA = 'b57812fa6e5fa1c1e75e9bb41c9311f43c300bb5ce13e7b0b7fbed26c6720bfa'
+SECOND_SHA = 'a615e0c1ea5bc7449ca0a26f5998cd21e5a030ef5d4fdbd628e1b5b827f067e5'
 PORT = 11438
 TAG = 'embeddinggemma:300m'
 
@@ -39,7 +40,7 @@ def request(path, body=None):
 def run_test(name, env, log):
     with log.open('w') as stream:
         result = subprocess.run(['bash', 'scripts/test.sh', '--no-parallel', '--filter', name], cwd=ROOT, env=env,
-                                stdout=stream, stderr=subprocess.STDOUT, timeout=360)
+                                stdout=stream, stderr=subprocess.STDOUT, timeout=900)
     output = log.read_text()
     print(output, flush=True)
     if result.returncode:
@@ -52,6 +53,9 @@ def main():
         raise RuntimeError('native Apple Silicon only')
     holdout = ROOT / 'docs/DOT_M33_FIRST_PERSON_HOLDOUT.json'
     old = ROOT / 'docs/M3.3_MEMORY_BLIND.json'
+    second_holdout = ROOT / 'docs/DOT_M33_SECOND_HOLDOUT.json'
+    if digest(second_holdout) != SECOND_SHA:
+        raise RuntimeError('second corpus changed')
     if digest(holdout) != HOLDOUT_SHA:
         raise RuntimeError('holdout changed')
     if digest(old) != '4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b':
@@ -104,13 +108,24 @@ def main():
                 print('REAL_EMBEDDING_OK', tags[0]['digest'], flush=True)
                 # Test processes inherit CI toolchain but never runtime profile credentials.
                 test_env = dict(os.environ, MAIN_M33_RUN='final', M33_OFFSET='0', MAIN_DOT_HYBRID='1', NO_PROXY='127.0.0.1,localhost')
-                first = run_test('GuardedSearchTests', test_env, work/'old.log')
-                print('RETROSPECTIVE', json.dumps(score(json.loads(old.read_text()), first, 'RETRIEVE33'), ensure_ascii=False), flush=True)
-                second = run_test('DotFirstPersonHybridTests', test_env, work/'holdout.log')
-                result = score(json.loads(holdout.read_text()), second, 'DOTRETRIEVE')
-                print('FIRST_PERSON_HOLDOUT', json.dumps(result, ensure_ascii=False), flush=True)
-                if not result['passed']:
-                    raise RuntimeError('first-person gate failed')
+                incomplete = False
+                failed = False
+                # Run each diagnostic independently, even if a different corpus is incomplete.
+                for name, dataset, marker, test, setting, gate in [
+                    ('RETROSPECTIVE', old, 'RETRIEVE33', 'GuardedSearchTests', 'first', False),
+                    ('FIRST_PERSON_DEVELOPMENT', holdout, 'DOTRETRIEVE', 'DotFirstPersonHybridTests', 'first', True),
+                    ('SECOND_HOLDOUT', second_holdout, 'DOTRETRIEVE', 'DotFirstPersonHybridTests', 'second', True),
+                ]:
+                    try:
+                        output = run_test(test, dict(test_env, MAIN_DOT_DATASET=setting), work/(name+'.log'))
+                        result = score(json.loads(dataset.read_text()), output, marker)
+                        print(name, json.dumps(result, ensure_ascii=False), flush=True)
+                        failed |= gate and not result['passed']
+                    except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+                        print(name, 'INCOMPLETE', str(e), flush=True)
+                        incomplete = True
+                if incomplete or failed:
+                    raise RuntimeError('hybrid diagnostic incomplete or gate failed')
             finally:
                 proc.terminate()
                 try:

@@ -22,6 +22,7 @@ def main():
         prepare(work)
         (work/'tests/Diagnostics.swift').unlink()
         (work/'tests/Inflection.swift').unlink()
+        shutil.copyfile(TESTS/'EvidenceSufficiencyTests.swift', work/'tests/EvidenceSufficiencyTests.swift')
         context = (CORE/'PersonalContext.swift').read_text()
         context = context.replace(between(context, '    @MainActor func permits', '    private static let riskyInstruction'), '')
         # Other providers never run in this adapter. Preserve exact local-mode guard.
@@ -72,10 +73,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 ''')
         # Native holdout test body, only replace path and fixture environment; no labels passed to ranking.
         test = (TESTS/'DotFirstPersonHybridTests.swift').read_text()
-        test = test.replace('var root = URL(fileURLWithPath: #filePath)\n        for _ in 0..<4 { root.deleteLastPathComponent() }\n        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: root.appendingPathComponent("docs/DOT_M33_FIRST_PERSON_HOLDOUT.json")))',
-                            'let path = try #require(ProcessInfo.processInfo.environment["DOT_DATASET"])\n        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: URL(fileURLWithPath: path)))')
+        test = test.replace(between(test, '        var root = URL(fileURLWithPath:', '        let f = Examples()'),
+                            '        let path = try #require(ProcessInfo.processInfo.environment["DOT_DATASET"])\n'
+                            '        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: URL(fileURLWithPath: path)))\n')
         (work/'tests/Hybrid.swift').write_text(test)
-        for dataset in ('M3.3_MEMORY_BLIND.json','DOT_M33_FIRST_PERSON_HOLDOUT.json'):
+        allowed = ('M3.3_MEMORY_BLIND.json', 'DOT_M33_FIRST_PERSON_HOLDOUT.json', 'DOT_M33_SECOND_HOLDOUT.json')
+        datasets = os.environ.get('DOT_CORPORA', ','.join(allowed[:2])).split(',')
+        if not datasets or any(x not in allowed for x in datasets):
+            raise ValueError('only known synthetic corpora permitted')
+        for dataset in datasets:
             env = dict(os.environ, MAIN_DOT_HYBRID='1', DOT_DATASET=str(ROOT/'docs'/dataset), NO_PROXY='127.0.0.1,localhost')
             args = ['swift','test','--jobs','3',*sys.argv[1:]]
             result = subprocess.run(args,cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=360)

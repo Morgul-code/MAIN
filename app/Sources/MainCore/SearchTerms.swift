@@ -51,7 +51,7 @@ struct SearchTerms: Sendable {
             "плацкарт плацкартный", "торт медовик", "сауна баня погреться", "играть инструмент",
             "поезд вагон", "полка верхний нижний наверху внизу", "пить напиток заказывать заказываю", "читать чтение", "ребенок детство маленький вырасти выросла вырос", "школа школьный",
             "расти выращивать", "собирать коллекционировать коллекция",
-            "плавать плавание", "записать записывать заметка", "операционная ос",
+            "плавать плавание", "кормить корм кормление кормлю кормит кормят питаться питание", "записать записывать заметка", "операционная ос",
             "жил жить проживать", "работа работать", "утро утром", "вечер вечером", "шерсть шерстяной",
             "дом дома домашний", "дача дачный", "кухня кухонный", "окно подоконник",
             "рождение родиться", "обувь туфля туфли", "аллергия аллергический", "подарить дарить",
@@ -108,12 +108,14 @@ struct SearchTerms: Sendable {
     struct Requirements {
         private let checks: [NSRegularExpression]
         private let required: Set<String>
+        private let ownerPredicate: String?
+        private let asksDonor: Bool
         private static let facets: [(NSRegularExpression, NSRegularExpression)] = [
             (#"\bкак меня зовут|мое имя\b"#, #"меня зовут|мое имя|зовут меня"#),
             (#"^кем я работаю|по профессии"#, #"работаю|професси|должност"#),
             (#"\bпосле (?:чего|какого)"#, #"после"#),
             (#"\b(?:какого числа|когда|какого месяца).*рожд"#, #"\d|январ|феврал|март|апрел|мая|июн|июл|август|сентябр|октябр|ноябр|декабр"#),
-            (#"\bцвет(?:а|ом)?\b|расцветк|окраск"#, #"цвет|окрас|красн|черн|бел[аыо]|зелен|голуб|оранж|желт|фиолет|розов|сер[аыо]|син[ияе]|коричнев|бежев"#),
+            (#"\bцвет(?:а|ом)?\b|расцветк|окраск"#, #"цвет|окрас|красн|черн|бел[аыо]|зелен|голуб|оранж|желт|фиолет|розов|сер[аыоую]|син[ияеюь]|коричнев|бежев"#),
             (#"\bразмер(?:а|у|ом|ы)?\b|каков[аы]? (?:длина|ширина|габариты)"#, #"размер|длин|ширин|габарит|\d|\b[xslm]{1,4}\b|маленьк|больш|средн|огром"#),
             (#"\bвесит|какой вес|какова масса"#, #"\d|вес|масс|тяжел|легк"#),
             (#"\b(?:материал\w* .*сделан|из чего (?:сделан|изготовлен)|из как\w* материала)"#, #"материал|сделан|изготов|дерев|металл|бумаж|пластик|сталь|стальн|стекл|желез|хлоп|алюмин|кож|камн|ткан|фарфор|шерст"#),
@@ -153,14 +155,37 @@ struct SearchTerms: Sendable {
                 #"\bкакие (\w+) (?:растут|живут|продаются)"#,
                 #"\b(?:перв\w*|последн\w*) (посмотр\w*|прочита\w*|куп\w*)\b"#
             ]
+            // An explicit possessive noun is the subject, not a replaceable
+            // semantic neighbour. Restrict only these concrete templates.
+            let subjectPatterns = [
+                #"\b(?:как зовут|какое имя у|имя) (?:моего|моей|мою|мой|у моего|у моей|нашего|нашей) ([а-яa-z-]+)"#,
+                #"\b(?:какой|какая|какое|какие) (?:мой|моя|мое|мои|наш|наша|наше|наши) любим\w* ([а-яa-z-]+)"#
+            ]
             required = Set(constraints.compactMap { Intent.capture($0, q)?.first }.flatMap { SearchTerms.tokens($0) })
+                .union(subjectPatterns.compactMap { Intent.capture($0, question)?.first }.flatMap { SearchTerms.tokens($0) })
+            ownerPredicate = Intent.capture(#"\b(?:что|кого|чем|как|где) я ([а-я]+(?:у|ю))\b"#, question)?.first.map(RussianInflection.verbKey)
+            asksDonor = Intent.capture(#"\b(?:кто (?:мне |нам )?подарил|от кого подарок)\b"#, question) != nil
             let range = NSRange(q.startIndex..., in: q)
             checks = Self.facets.compactMap { $0.0.firstMatch(in: q, range: range) == nil ? nil : $0.1 }
         }
 
         func permits(_ entry: SearchTerms) -> Bool {
             let text = entry.evidence
-            return (required.isEmpty || required.isSubset(of: entry.all)) && checks.allSatisfy { $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
+            guard required.isSubset(of: entry.all), checks.allSatisfy({ $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }) else { return false }
+            // A gift statement with an indefinite actor does not name its donor.
+            if asksDonor {
+                let explicit = #"(?:^|[.!?;]\s*)(?!(?:на|в|во|к|ко|по|после|перед|за|из|от|для|с|со|у|мне|нам|ему|ей|им|накануне|однажды|вчера|сегодня|недавно)\b)(?:[а-яa-z-]+|(?:мой|моя|наш|наша|мои|наши) (?:[а-яa-z-]+ ){0,1}[а-яa-z-]+) (?:мне |нам )(?:подарил|подарила|подарили|вручил|вручила|вручили)\b|\bподарок от [а-яa-z-]+|\b(?:мне|нам) (?:подарил|подарила|вручил|вручила) (?:мой|моя|наш|наша) [а-яa-z-]+"#
+                guard Intent.capture(explicit, text) != nil else { return false }
+            }
+            // Do not attribute an explicitly different person's matching
+            // action to the owner. Other wordings remain eligible for ranking.
+            if let ownerPredicate,
+               let other = Intent.capture(#"(?:^|[.!?;]\s*)(?:мой|моя|мои|наш|наша|наши) [а-я-]+ ([а-я]+)\b"#, text)?.first,
+               RussianInflection.verbKey(other) == ownerPredicate {
+                let first = Intent.capture(#"\bя ([а-я]+(?:у|ю))\b"#, text)?.first.map(RussianInflection.verbKey)
+                guard first == ownerPredicate else { return false }
+            }
+            return true
         }
     }
 }

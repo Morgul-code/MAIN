@@ -8,6 +8,9 @@ import MainDomain
     static let tag = "embeddinggemma:300m"
     static let digest = "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1"
     static let dimension = 768
+    // Bound a single request on CPU-only machines without prolonging the
+    // existing 15-second deadline or postponing the authorization recheck.
+    static let documentBatchSize = 4
     static let documentPrefix = "title: none | text: "
     static let queryPrefix = "task: search result | query: "
     private let http: any Transport
@@ -146,8 +149,8 @@ import MainDomain
                 try await checkModel()
                 guard valid() else { return nil }
                 let pending = local.filter { vectors[$0.0.id] == nil }
-                for offset in stride(from: 0, to: pending.count, by: 16) {
-                    let batch = pending[offset..<min(offset + 16, pending.count)]
+                for offset in stride(from: 0, to: pending.count, by: Self.documentBatchSize) {
+                    let batch = pending[offset..<min(offset + Self.documentBatchSize, pending.count)]
                     let values = try await embed(batch.map { Self.documentPrefix + SearchTerms.content($0.1) })
                     guard valid() else { return nil }
                     for (item, value) in zip(batch, values) { vectors[item.0.id] = value }

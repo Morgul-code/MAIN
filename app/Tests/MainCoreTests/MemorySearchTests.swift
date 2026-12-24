@@ -91,7 +91,7 @@ import Testing
         let http = StubHTTP(), search = MemorySearch(http: http)
         let rows = try Examples().snapshot((0..<20).map { Draft("Проект \($0)") }).records
         try tag(http)
-        try vectors(http, Array(repeating: 0, count: 16))
+        try vectors(http, Array(repeating: 0, count: MemorySearch.documentBatchSize))
         let result = await search.context("Что с проектом?", records: rows, mode: .local) { http.sent.count < 2 }
         #expect(result == nil && http.sent.count == 2 && search.indexed == 0)
         let call = Task { await search.context("Что с проектом?", records: rows, mode: .local) }
