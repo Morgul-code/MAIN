@@ -189,6 +189,8 @@ Latest portable actual model run on c078202: [all four metrics](DOT_C078_PORTABL
 Three opened developer corpora 178/178 exact (145/145 relevant,
 68/68 correct empty, zero false); historical 71/108 exact, 69/90
 recall, 69/93 overall precision, 22/36 empty unchanged. Native
-runner for f8946ea is still in progress at the time of this update;
-latest code awaits its own native check. Improved opened regressions
+f8946ea completed: 254 tests/53 suites, live model 7/7, signed bundle
+and restart successful. Native opened corpora 173/178 (five known
+misses corrected on c078202); historical still 69/90 and 21/36 empty.
+Latest production candidate awaits its own native check. Improved opened regressions
 do not establish a fresh independent acceptance gate.

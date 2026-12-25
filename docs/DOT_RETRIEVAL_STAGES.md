@@ -136,3 +136,18 @@ second 56/58, third 48/48, totaling 176/178 exact, 143/145 relevant
 records and 68/68 correct empty, zero false rows. Separate opened
 review-format smoke 12/12. The historical gate and independent
 acceptance remain unfulfilled.
+
+## Native f8946ea reproduction (superseded code)
+
+[Run 51783271512](https://github.com/Morgul-code/MAIN/actions/runs/51783271512),
+job 160087438128 completed successfully. 254 tests in 53 suites passed;
+separate actual isolated embedding suite 7/7 in 4.650 seconds, signed
+MAIN.app and two-process restart confirmed. Historical unchanged:
+70/108 exact, 69/90 recall, 69/79 positive precision, 69/94 overall
+precision, 21/36 empty. The three opened corpora scored 71/72, 55/58,
+47/48 (173/178, 140/145 relevant, 68/68 empty, zero false rows).
+These five known misses were corrected on c078202 before this run
+finished; its real portable hybrid reached 178/178. New native run
+required on the latest production code. Opened review-format smoke
+12/12 is not an independent review. Original baseline on same runner
+159 tests yielded four issues. No M4 or production approval.
