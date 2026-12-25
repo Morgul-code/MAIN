@@ -118,3 +118,21 @@ QA, [XLM-RoBERTa large SQuAD2](https://huggingface.co/deepset/xlm-roberta-large-
 is multilingual with no-answer training, but its Russian, yes/no and
 short personal-record accuracy is unmeasured; memory/latency on owner
 hardware would require an actual test.
+
+## Native reproduction of the clause-planner candidate
+
+[Native run 51777099489](https://github.com/Morgul-code/MAIN/actions/runs/51777099489)
+on 043d351 (identical production code to 22c9) completed all steps on
+its second free standard macOS attempt, job 160073744260. First attempt
+was cancelled before allocation. 246 unit/regression tests in 53 suites
+passed (one live opt-in skipped; separately actual live suite 7/7),
+signed release bundle, synthetic app restart and isolated embedding
+recovery passed. The frozen historical corpus scored 70/108 exact,
+69/90 recall (76.67%), 69/79 positive precision (87.34%), 69/94 overall
+precision (73.40%), 15 false rows, 21/36 correct empty (58.33%).
+The portable and native corpus metrics differ by one negative case;
+no rounding or platform substitution. First development 72/72 exact,
+second 56/58, third 48/48, totaling 176/178 exact, 143/145 relevant
+records and 68/68 correct empty, zero false rows. Separate opened
+review-format smoke 12/12. The historical gate and independent
+acceptance remain unfulfilled.

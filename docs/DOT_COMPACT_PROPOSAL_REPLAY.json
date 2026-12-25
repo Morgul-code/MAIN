@@ -1,0 +1,344 @@
+{
+  "fixture_sha256": "c1a67a8c1bec2d1de256e04540447b5850c6225628efbf927607064736a5d847",
+  "proposal_sha256": "c2a5d77651e42443c2b0f5e3df263633d98d2bd947e09dda096c6ce78bc7b8d1",
+  "metrics": {
+    "model": {
+      "exact": 21,
+      "queries": 24,
+      "tp": 15,
+      "expected": 17,
+      "returned": 17,
+      "false_rows": 2,
+      "precision": 0.8823529411764706,
+      "positive_precision": 0.8823529411764706,
+      "recall": 0.8823529411764706,
+      "correct_empty": 11,
+      "negatives": 11
+    },
+    "ranked": {
+      "exact": 21,
+      "queries": 24,
+      "tp": 13,
+      "expected": 17,
+      "returned": 13,
+      "false_rows": 0,
+      "precision": 1.0,
+      "positive_precision": 1.0,
+      "recall": 0.7647058823529411,
+      "correct_empty": 11,
+      "negatives": 11
+    },
+    "strict": {
+      "exact": 14,
+      "queries": 24,
+      "tp": 5,
+      "expected": 17,
+      "returned": 5,
+      "false_rows": 0,
+      "precision": 1.0,
+      "positive_precision": 1.0,
+      "recall": 0.29411764705882354,
+      "correct_empty": 11,
+      "negatives": 11
+    },
+    "full": {
+      "exact": 21,
+      "queries": 24,
+      "tp": 13,
+      "expected": 17,
+      "returned": 14,
+      "false_rows": 1,
+      "precision": 0.9285714285714286,
+      "positive_precision": 0.9285714285714286,
+      "recall": 0.7647058823529411,
+      "correct_empty": 11,
+      "negatives": 11
+    },
+    "agreement": {
+      "exact": 20,
+      "queries": 24,
+      "tp": 12,
+      "expected": 17,
+      "returned": 12,
+      "false_rows": 0,
+      "precision": 1.0,
+      "positive_precision": 1.0,
+      "recall": 0.7058823529411765,
+      "correct_empty": 11,
+      "negatives": 11
+    }
+  },
+  "predictions": [
+    {
+      "agreement": [
+        0
+      ],
+      "ambiguous": false,
+      "full": [
+        0
+      ],
+      "i": 0,
+      "ranked": [
+        0
+      ],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 1,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 2,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [
+        7
+      ],
+      "ambiguous": false,
+      "full": [
+        7
+      ],
+      "i": 3,
+      "ranked": [
+        7
+      ],
+      "strict": [
+        7
+      ]
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 4,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 5,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [
+        17
+      ],
+      "i": 6,
+      "ranked": [
+        11
+      ],
+      "strict": []
+    },
+    {
+      "agreement": [
+        8,
+        10
+      ],
+      "ambiguous": false,
+      "full": [
+        8,
+        10
+      ],
+      "i": 7,
+      "ranked": [
+        8,
+        10
+      ],
+      "strict": [
+        10
+      ]
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 8,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 9,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [
+        12
+      ],
+      "ambiguous": false,
+      "full": [
+        12
+      ],
+      "i": 10,
+      "ranked": [
+        12
+      ],
+      "strict": []
+    },
+    {
+      "agreement": [
+        15
+      ],
+      "ambiguous": false,
+      "full": [
+        15
+      ],
+      "i": 11,
+      "ranked": [
+        15
+      ],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [
+        16
+      ],
+      "i": 12,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [
+        19,
+        18
+      ],
+      "ambiguous": false,
+      "full": [
+        19,
+        18
+      ],
+      "i": 13,
+      "ranked": [
+        19,
+        18
+      ],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 14,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 15,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [
+        20
+      ],
+      "ambiguous": false,
+      "full": [
+        20
+      ],
+      "i": 16,
+      "ranked": [
+        20
+      ],
+      "strict": [
+        20
+      ]
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 17,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [
+        24
+      ],
+      "ambiguous": false,
+      "full": [
+        24
+      ],
+      "i": 18,
+      "ranked": [
+        24
+      ],
+      "strict": [
+        24
+      ]
+    },
+    {
+      "agreement": [
+        27,
+        29
+      ],
+      "ambiguous": false,
+      "full": [
+        27,
+        29
+      ],
+      "i": 19,
+      "ranked": [
+        27,
+        29
+      ],
+      "strict": [
+        29
+      ]
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 20,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 21,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 22,
+      "ranked": [],
+      "strict": []
+    },
+    {
+      "agreement": [],
+      "ambiguous": false,
+      "full": [],
+      "i": 23,
+      "ranked": [],
+      "strict": []
+    }
+  ]
+}

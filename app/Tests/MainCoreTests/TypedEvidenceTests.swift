@@ -286,3 +286,138 @@ extension TypedEvidenceTests {
         #expect(PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now).ids == [rows[0].id])
     }
 }
+
+extension TypedEvidenceTests {
+    @Test func namedEventLocationNeedsVenueNotDate() throws {
+        let q = "Где репетиция оркестра?"
+        let proof = EvidenceSufficiency(q)
+        #expect(proof.relation == .eventLocation)
+        #expect(proof.permits(SearchTerms(Draft("Репетиция оркестра в камерном зале."))))
+        #expect(proof.permits(SearchTerms(Draft("Репетиция оркестра в четверг в 18:30 в зале."))))
+        for text in ["Репетиция оркестра в четверг в 18:30.",
+                     "Репетиция хора в камерном зале.",
+                     "Репетиция оркестра в четверг. Концерт в зале.",
+                     "Репетиция оркестра после концерта в зале.",
+                     "Репетиция оркестра возможно в зале.",
+                     "Репетиция оркестра не в зале.",
+                     "Место репетиции оркестра неизвестно."] {
+            #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Репетиция оркестра в четверг в 18:30."),
+                                   Draft("Репетиция хора в камерном зале.")]).records
+        #expect(PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now) == .empty)
+    }
+
+    @Test func explicitObjectLocationNeedsOwnObjectAndPlace() throws {
+        let proof = EvidenceSufficiency("Где находятся мои почтовые марки?")
+        #expect(proof.relation == .objectLocation)
+        #expect(proof.permits(SearchTerms(Draft("Почтовые марки я держу в альбоме."))))
+        for text in ["Я держу монеты в альбоме.", "Почтовые марки я держу.",
+                     "Мой брат держит почтовые марки в альбоме.",
+                     "Почтовые марки я держу не в альбоме.",
+                     "Возможно, почтовые марки лежат в альбоме."] {
+            #expect(!proof.permits(SearchTerms(Draft(text))))
+        }
+        #expect(!proof.permits(SearchTerms(Draft("Почтовые марки я держу в четверг."))))
+        #expect(!proof.permits(SearchTerms(Draft("Почтовые марки я храню. Купюры лежат в ящике."))))
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func spokenDurationAndColorNeedValueNotOnlyTopic() throws {
+        let duration = EvidenceSufficiency("Сколько занимает моя поездка до стадиона?")
+        #expect(duration.relation == .duration)
+        #expect(duration.permits(SearchTerms(Draft("Моя поездка до стадиона занимает 18 минут."))))
+        #expect(!duration.permits(SearchTerms(Draft("Моя поездка до стадиона начинается в 18:30."))))
+        #expect(!duration.permits(SearchTerms(Draft("Поездка до школы занимает 18 минут."))))
+        #expect(!duration.permits(SearchTerms(Draft("Во время поездки до стадиона я читал 18 минут."))))
+        let color = EvidenceSufficiency("Какого цвета мой чехол?")
+        #expect(color.relation == .attribute)
+        #expect(color.permits(SearchTerms(Draft("Мой чехол сиреневого цвета."))))
+        #expect(!color.permits(SearchTerms(Draft("Мой чехол без указания цвета."))))
+        #expect(!color.permits(SearchTerms(Draft("Моя сумка сиреневого цвета."))))
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func explicitActualActionIsNotAPlanOrDifferentObject() throws {
+        let completed = EvidenceSufficiency("Уже ли я починил проигрыватель?")
+        #expect(completed.relation == .completedAction)
+        #expect(completed.permits(SearchTerms(Draft("Я уже починил проигрыватель."))))
+        #expect(completed.permits(SearchTerms(Draft("Я еще не починил проигрыватель."))))
+        for text in ["Если найду запчасти, починю проигрыватель.",
+                     "Сосед починил проигрыватель.",
+                     "Я починил приемник. Проигрыватель еще сломан."] {
+            #expect(!completed.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        let use = EvidenceSufficiency("Какую кисть я использую для лакировки дерева?")
+        #expect(use.relation == .currentUse)
+        #expect(use.permits(SearchTerms(Draft("Для лакировки дерева я использую плоскую кисть."))))
+        for text in ["Для лакировки дерева я не использую кисть.",
+                     "Я использую кисть для покраски металла.",
+                     "Сосед использует кисть для лакировки дерева.",
+                     "Я планирую использовать кисть для лакировки дерева."] {
+            #expect(!use.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        let playing = EvidenceSufficiency("На какой гитаре я уже играю?")
+        #expect(playing.relation == .currentUse)
+        #expect(playing.permits(SearchTerms(Draft("Я играю на классической гитаре."))))
+        #expect(!playing.permits(SearchTerms(Draft("Я хочу научиться играть на классической гитаре."))))
+    }
+
+    @Test func varietyMustBeStatedNotMerelyMentioned() throws {
+        let q = "Какой сорт смородины я выращиваю?"
+        let proof = EvidenceSufficiency(q)
+        #expect(proof.relation == .variety)
+        #expect(proof.permits(SearchTerms(Draft("Я выращиваю смородину сорта Селеченская."))))
+        #expect(!proof.permits(SearchTerms(Draft("Сорт смородины не записан."))))
+        #expect(!proof.permits(SearchTerms(Draft("Я выращиваю малину сорта Арбат."))))
+        #expect(!proof.permits(SearchTerms(Draft("Я поливаю смородину."))))
+        #expect(!proof.permits(SearchTerms(Draft("Сорт смородины я пока выбираю."))))
+        #expect(proof.permits(SearchTerms(Draft("Сорт смородины: Селеченская."))))
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Сорт смородины не записан."),
+                                   Draft("Я выращиваю малину сорта Арбат.")]).records
+        #expect(PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now) == .empty)
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func hourlyIncomeRequiresAmountAndNamedOccupation() throws {
+        let q = "Сколько я получал за час работы переводчиком?"
+        let proof = EvidenceSufficiency(q)
+        #expect(proof.relation == .income)
+        #expect(proof.permits(SearchTerms(Draft("За час работы переводчиком мне платили 700 рублей."))))
+        for text in ["Мой брат получает 700 рублей за час работы переводчиком.",
+                     "Я работал переводчиком.",
+                     "За час работы редактором мне платили 700 рублей.",
+                     "Моя работа переводчиком заняла 7 часов."] {
+            #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func provenanceIsNotLimitedToGiftsAndNeedsNamedSource() throws {
+        let q = "От кого у меня настольная лампа?"
+        let proof = EvidenceSufficiency(q)
+        #expect(proof.relation == .provenance)
+        for text in ["Настольную лампу мне подарила бабушка.",
+                     "Настольная лампа мне досталась от дедушки.",
+                     "Я получил настольную лампу от наставника.",
+                     "Я купил настольную лампу у соседа."] {
+            #expect(proof.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        for text in ["Настольную лампу мне подарили.",
+                     "Настольная лампа мне досталась от кого-то.",
+                     "Я купил настольную лампу.",
+                     "Моя сестра купила настольную лампу у соседа.",
+                     "Я получил табурет от наставника. Настольная лампа на столе.",
+                     "Настольную лампу планирую купить у соседа."] {
+            #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        let gift = EvidenceSufficiency("Кто подарил мне настольную лампу?")
+        #expect(!gift.permits(SearchTerms(Draft("Я купил настольную лампу у соседа."))))
+    }
+}

@@ -3,18 +3,18 @@
 2026-12-25. This branch is a synthetic-data local alpha, **not approved for
 personal data, real external operations, or M4**. Branch is separate
 from main. Latest completed native run as of this report:
-[51770778522](https://github.com/Morgul-code/MAIN/actions/runs/51770778522),
-commit cbd7012fcb8c929c4b874da712bba67d23bcf767 (second attempt, job 160056130185).
+[51777099489](https://github.com/Morgul-code/MAIN/actions/runs/51777099489),
+commit 043d351ff84c28a5a1c3a38a45dfa1fe42547af8 (second attempt, job 160073744260).
 
 ## Verified technical advances
 
-- 244 tests in 53 suites, no failures (one opt-in live test skipped in the normal run), vs baseline 159 tests/4 failures, same native
+- 246 tests in 53 suites, no failures (one opt-in live test skipped in the normal run), vs baseline 159 tests/4 failures, same native
   macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
   and restart with synthetic state passed; no physical MacBook test.
 - Retrieval: deterministic Russian inflection, subject/predicate/typed
   value checks, atomic alias packing, overload clarification, safe
   source inspection. Three open synthetic development corpora:
-  175/178 exact, 142/145 relevant records, 68/68 correctly empty, no false
+  176/178 exact, 143/145 relevant records, 68/68 correctly empty, no false
   rows. Pinned real local embedding; these are not independent acceptance.
 - Independent arithmetic oracle matched Planner.place in 250 varied
   synthetic cases. Read-only conversational calculations now share travel,
@@ -38,7 +38,7 @@ The model-assisted 40-case opened Linux diagnostic improved correct-empty
 because two expected causal answers are not explicitly stated in the facts.
 The previous third set had 48/48; cbd7012 introduced one inflection
 regression (lecture case ending), 47/48. This was fixed in 22c9f04 with
-48/48 actual Linux hybrid; native confirmation of the newer source remains pending. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
+48/48 actual Linux hybrid and 48/48 native on 043d351. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
 do not infer independent acceptance from test count.
 
 The [embedding recovery](DOT_EMBEDDING_RECOVERY.md) change is now verified
@@ -81,8 +81,11 @@ model reports historical portable recall 62/90 → 69/90, seven recovered,
 after fixing independent clause boundaries; positive precision 87.34%,
 overall 74.19%, 22/36 correctly empty. Third development corpus 48/48
 again. Synthetic-only trace identifies 88/90 in the wider candidate
-union; it is not acceptance. 53 portable lexical tests passed. Native
-metrics for this change still pending. The prior cbd7012 native run
+union; it is not acceptance. 53 portable lexical tests passed. Native 043d351 confirms 70/108 exact,
+69/90 recall, 69/79 positive precision, 69/94 overall precision,
+21/36 empty; three development sets 176/178 exact, 143/145 recall,
+68/68 empty, zero false rows, 12/12 format smoke. Native live overflow
+7/7 (3.954s), signed bundle and two-process restart passed. The prior cbd7012 native run
 produced 63/108 exact, 62/90 recall, 62/70 positive precision,
 62/85 overall precision, 21/36 empty; three development sets 175/178
 exact, 142/145 recall, 68/68 empty, no false rows, 12/12 format smoke.
@@ -94,7 +97,7 @@ exact, 142/145 recall, 68/68 empty, no false rows, 12/12 format smoke.
 
 | Gate | Actual state | Next validation |
 |---|---|---|
-| M3.3 frozen historical retrieval | FAIL: 88.57% positive precision, 68.89% recall, 58.33% correct empty; overall precision 72.94% | Preserve corpus and its scoring. Investigate broader evidence architecture; do not lower target or optimize for known labels. |
+| M3.3 frozen historical retrieval | FAIL: 87.34% positive precision, 76.67% recall, 58.33% correct empty; overall precision 73.40% | Preserve corpus and its scoring. Investigate broader evidence architecture; do not lower target or optimize for known labels. |
 | New independent unseen retrieval | NOT RUN | Freeze candidate commit, have a separate human reviewer or separately authorized evaluator author/verify synthetic records and queries; preserve manifest hashes before scoring. Include compound, roles/ownership, contradictory and unknown values, paraphrases, missing data, hypothetical/obsolete information. |
 | Trustworthy action/status | Synthetic PASS for tested operations | Recheck actual UI, user comprehension, and external receipts before real services. |
 | Character, planning, usefulness | Planner oracle and typed flows PASS | Owner playtest with synthetic profile and realistic longer dialogues; model response quality is not covered by algorithm tests. |
@@ -152,4 +155,14 @@ MacBook installation, battery/latency, security or production readiness.
 
 ## Handoff state
 
-All bounded native technical regressions above succeeded. The branch can be used to test a synthetic profile, but **do not merge or enter production**. The principal failed acceptance metrics remain recall 68.89% vs 90% and correct empty 58.33% vs 90%, with 72.94% overall precision vs 85%. Independent closed questions, actual physical device, real account authorization and independent deletion freshness anchor remain necessary. None of the failed experimental models are deployed. MAIN is not ready for unrestricted daily personal use.
+All bounded native technical regressions above succeeded. The branch can be used to test a synthetic profile, but **do not merge or enter production**. The principal failed acceptance metrics remain recall 76.67% vs 90% and correct empty 58.33% vs 90%, with 73.40% overall precision vs 85%. Independent closed questions, actual physical device, real account authorization and independent deletion freshness anchor remain necessary. None of the failed experimental models are deployed. MAIN is not ready for unrestricted daily personal use.
+
+New candidate: [Qwen proposal replay and typed answerability](DOT_COMPACT_PROPOSAL_REPLAY.md).
+All 61 portable Swift tests, original 100 lexical cases and the opened
+160/160 variation matrix pass. In the 24-question compact diagnostic,
+full lexical precision increased from 59.09% at the intermediate
+candidate to 92.86%, with correct empty 5/11 to 11/11 and unchanged
+13/17 recall. Actual Qwen proposals alone had two wrong selections;
+filtering them with current rules removed those two but achieved only
+13/17 recall. No production model integration or fresh independent
+acceptance. Native confirmation of the new code is pending.

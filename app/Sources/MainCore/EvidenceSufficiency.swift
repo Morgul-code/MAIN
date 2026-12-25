@@ -6,8 +6,8 @@ import Foundation
 /// never grants permissions, invents facts, or calls a provider.
 struct EvidenceSufficiency {
     enum Relation: Equatable {
-        case attribute, age, temperature, brand, actor, donor, eventTime, location, capability, storage
-        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent
+        case attribute, age, temperature, brand, actor, donor, eventTime, eventLocation, location, capability, storage, objectLocation
+        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance
     }
     let relation: Relation?
     let subject: Set<String>
@@ -30,6 +30,10 @@ struct EvidenceSufficiency {
     private static let event = #"\b(?:собеседован\w*|интервью|экзамен\w*|зачет\w*|встреч\w*|созвон\w*|консультац\w*|тренировк\w*|заняти\w*|семинар\w*|репетиц\w*|спектакл\w*|концерт\w*|лекци\w*|заседани\w*)\b"#
     private static let unknown = #"\b(?:неизвест\w*|не указан\w*|не указыва\w*|не записан\w*|не помню|не знаю|нет данных|без данных|без указания|не уточнен\w*|не сообщен\w*)\b"#
     private static let whereValue = #"\b(?:в|во|на|у|около|рядом с|возле|под|между|через|из)\s+(?!\d|рубл|минут|час|день|сумм|подарок|прошл|будущ|этом)[а-яa-z][а-яa-z-]+"#
+    // A named event needs its own explicit venue, not a weekday or a
+    // topical preposition ("на репетиции"). Prefer an unambiguous venue
+    // noun or a literal location/address marker; unknown venues abstain.
+    private static let venueValue = #"\b(?:в|во|на|у|около|рядом с|возле)\s+(?:(?:[а-яa-z-]+(?:ом|ем|ой|ых|их)|[а-яa-z-]+й)\s+){0,2}(?:зал\w*|спортзал\w*|театр\w*|клуб\w*|библиотек\w*|аудитори\w*|кабинет\w*|школ\w*|стадио\w*|площад\w*|сцен\w*|музе\w*|парк\w*|офис\w*|ресторан\w*|кафе|студи\w*|центре|помещени\w*|дом\w*|корпус\w*)\b"#
     private static let onset = #"\b(?:начал[аи]?|начина\w*|приступил[аи]?|стал[аи]? заниматься|впервые|с тех пор)\b"#
     private static let explicitlyOther = #"^(?:у )?(?:(?:мой|моя|мои|моего|моей|наш|наша|наши|нашего|нашей)\s+)?(?:друг(?:а|у|ом|е|и|ов)?|подруг(?:а|и|е|у|ой)?|знаком(?:ый|ая|ого|ой|ому)|(?:сосед|коллег|отец|мать|брат|сестр|дед|бабуш|тет|дяд|родител)\w*)\b"#
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
@@ -48,6 +52,14 @@ struct EvidenceSufficiency {
         // Extract syntactic objects, not arbitrary top-ranked tokens. Only
         // explicit subjects are hard anchors; unparsed subjects stay unknown.
         let temporal = Self.matches(Self.temporalHead, q)
+        let eventPlace = Intent.capture(#"^где (?:проходит|проходят|будет|состоится)?\s*("# + Self.event + #")(?:\s+([^?!,;]+))?\??$"#, q)
+        let completed = Intent.capture(#"^(?:уже ли я|я уже)\s+([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)\??$"#, q)
+        let using = Intent.capture(#"^как(?:ой|ая|ое|ую|ие|им)\s+([^?!,;]+?)\s+я\s+(?:уже )?(использую|применяю|пользуюсь)\b(?:\s+([^?!,;]+))?"#, q)
+        let playing = Intent.capture(#"^на как(?:ом|ой|их)\s+([^?!,;]+?)\s+я\s+уже\s+(играю)\b(?:\s+([^?!,;]+))?"#, q)
+        let currentUse = using ?? playing
+        let variety = Self.first(#"^как(?:ой|ого) сорт(?:а)?\s+([^?!,;]+?)(?:\s+я\s+(?:выращиваю|сажаю|развожу)|\s+у меня(?:\s+растет)?|\??$)"#, q)
+        let provenance = Self.first(#"^от кого у (?:меня|нас) ([^?!,;]+)"#, q)
+        let objectPlace = Self.first(#"^где (?:находится|находятся) (?:мой |моя |мое |мои )?([^?!,;]+)"#, q)
         // A past action asks for its own time, not any topical date.
         // Narrow explicit subject/recipient forms only; no inferred actor.
         let past = temporal ? Intent.capture(#"^когда (я|мне) ([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)$"#,
@@ -68,10 +80,10 @@ struct EvidenceSufficiency {
             (.age, #"^(?:сколько лет|какого возраста|какой возраст|в каком возрасте)\b"#, #"лет|год(?:а|ов)?"#),
             (.temperature, #"^(?:(?:какая|каков[а]?) температур\w*|сколько градусов)\b"#, #"°\s*[сcf]?|градус\w*"#),
             (.mass, #"^(?:сколько вес\w*|какой вес|какова масса|сколько килограмм\w*)\b"#, #"кг|килограмм\w*|г|грамм\w*|тонн\w*"#),
-            (.duration, #"^(?:сколько (?:минут|часов|секунд|времени)|как долго|какая (?:длительность|продолжительность))\b"#, #"минут\w*|час(?:а|ов)?|секунд\w*|дне[йм]|день|дня|недел\w*|месяц\w*"#),
+            (.duration, #"^(?:сколько (?:минут|часов|секунд|времени)|сколько (?:занимает|занимают|длится|длилось|продолжается)|как долго|какая (?:длительность|продолжительность))\b"#, #"минут\w*|час(?:а|ов)?|секунд\w*|дне[йм]|день|дня|недел\w*|месяц\w*"#),
             (.distance, #"^(?:сколько (?:метров|километров)|какое расстояние)\b"#, #"км|километр\w*|метр\w*|м"#),
             (.dimension, #"^(?:(?:какая|каков[аы]?|какие) (?:длина|ширина|высота|толщина|габариты)|какой (?:длины|ширины|высоты|толщины))\b"#, #"мм|см|м|км|миллиметр\w*|сантиметр\w*|метр\w*|километр\w*|дюйм\w*"#),
-            (.income, #"^(?:сколько (?:мне |я )?(?:платят|зарабатыва\w*|заработа\w*|получаю)|какую сумму (?:я )?заработа\w*|како\w* (?:доход|зарплата|оклад|гонорар))\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#),
+            (.income, #"^(?:сколько (?:мне |я )?(?:платят|зарабатыва\w*|заработа\w*|получаю|получал[аи]?)|какую сумму (?:я )?заработа\w*|како\w* (?:доход|зарплата|оклад|гонорар))\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#),
             (.volume, #"^(?:како\w* (?:объем|вместимость|емкость)|сколько литров)\b"#, #"мл|литр\w*|л|гб|gb|тб|tb"#),
             (.price, #"^(?:сколько (?:я )?(?:сто(?:и|я)\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
         ]
@@ -85,9 +97,18 @@ struct EvidenceSufficiency {
         let broadTransaction = Intent.capture(#"^(?:что|какие (?:товары|вещи|предметы)|какую продукцию) я (продаю|покупаю)(?: (?:на|в|через) ([^?!,;]+))?\??$"#, q)
         let transaction = broadTransaction.map { [$0[1], $0[0]] }
             ?? Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
-        var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last
+        var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
+        if let completed { phrase = completed.last }
+        if let currentUse { phrase = currentUse[0] + " " + currentUse[2] }
+        if let variety { phrase = variety }
+        if let provenance { phrase = provenance }
         if phrase == nil, let measure, [.mass, .volume, .price, .temperature, .dimension].contains(measure.0) {
             phrase = Self.first(measure.1 + #"\s*(?:у |в |за |моего |моей )?([^?!,;]+)"#, q)
+        }
+        if phrase == nil, measure?.0 == .income {
+            // Only a named occupation after the hourly-work template is
+            // an explicit subject; "за час" alone is not a profession.
+            phrase = Self.first(#"\bза (?:один )?час работы (?:в качестве )?([^?!,;]+)"#, q)
         }
         if phrase == nil, measure?.0 == .duration {
             phrase = Self.first(#"\b(?:длится|продолжается|занимает)\s+([^?!,;]+)"#, q)
@@ -134,14 +155,26 @@ struct EvidenceSufficiency {
             if Self.matches(#"собеседован|интервью"#, e) { predicate = #"собеседован|интервью"# }
             else if Self.matches(#"встреч|созвон|консультац"#, e) { predicate = #"встреч|созвон|консультац|планерк|совещан"# }
             patterns = eventValues
+        } else if let eventPlace, let eventName = eventPlace.first {
+            let stems = ["экзамен", "зачет", "тренировк", "заняти", "семинар", "репетиц",
+                         "спектакл", "концерт", "лекци", "заседани"]
+            let stem = stems.first(where: eventName.hasPrefix) ?? RussianInflection.key(eventName)
+            r = .eventLocation
+            predicate = "\\b" + NSRegularExpression.escapedPattern(for: stem) + #"\w*\b"#
+            if Self.matches(#"собеседован|интервью"#, eventName) { predicate = #"собеседован|интервью"# }
+            else if Self.matches(#"встреч|созвон|консультац"#, eventName) { predicate = #"встреч|созвон|консультац|планерк|совещан"# }
+            patterns = [Self.venueValue, #"\b(?:место проведения|адрес)\s*(?:—|:)\s*[а-яa-z0-9][а-яa-z0-9-]+"#]
         } else if let measure {
             r = measure.0; patterns = [Self.quantity(measure.2)]
+            if r == .duration && Self.matches(#"^сколько (?:занимает|занимают|длится|длилось|продолжается)\b"#, q) {
+                predicate = #"\b(?:занима\w*|занял[аи]?|длит\w*|длил\w*|продолжа\w*|отнима\w*)\b"#
+            }
             if r == .age {
                 patterns.append(#"\bвозраст\w*\s*(?:—|:|составляет)?\s*"# + Self.number + #"\b"#)
             }
             if r == .price { patterns.append(#"\bбесплат\w*\b"#) }
             if r == .income {
-                predicate = #"мне плат\w*|мне заплат\w*|заработ\w*|зарплат\w*|оклад\w*|доход\w*|гонорар\w*|оплата за|без оплаты|волонтер\w*"#
+                predicate = #"мне плат\w*|мне заплат\w*|заработ\w*|зарплат\w*|оклад\w*|доход\w*|гонорар\w*|оплата за|без оплаты|волонтер\w*|\bя получал[аи]?\b|\bполучаю\b"#
                 patterns.append(#"\b(?:бесплат\w*|без оплаты|не платят)\b"#)
             }
         } else if let countObject, let noun = countObject.split(separator: " ").last {
@@ -179,6 +212,24 @@ struct EvidenceSufficiency {
                 let verb = transaction[1].hasPrefix("прод") ? "продал[аи]?" : "(?:купил[аи]?|приобрел[аи]?)"
                 predicate = #"\b(?:я "# + verb + "|" + verb + #" я)\b"#
             }
+        } else if provenance != nil {
+            r = .provenance
+            // A provenance question is not necessarily a gift: direct receipt,
+            // inheritance and purchase are distinct supported relations.
+        } else if let completed {
+            r = .completedAction
+            let action = NSRegularExpression.escapedPattern(for: completed[0]) + #"(?:ла|ли|л)\b"#
+            predicate = #"\b(?:я (?:(?:уже|еще|пока|не) )*"# + action + "|" + action + #" я)\b"#
+        } else if let currentUse {
+            r = .currentUse
+            let action = NSRegularExpression.escapedPattern(for: currentUse[1])
+            predicate = "\\b" + action + #"\b"#
+        } else if let variety, let plant = variety.split(separator: " ").last {
+            r = .variety
+            let root = NSRegularExpression.escapedPattern(for: RussianInflection.key(String(plant)))
+            let value = #"(?!(?:не|неизвест\w*|неопредел\w*|какой|указан\w*|записан\w*|выбран\w*|будет)\b)[а-яa-z][а-яa-z-]+\b"#
+            patterns = [#"\b"# + root + #"\w*\s+сорта\s+"# + value,
+                        #"\bсорт\s+"# + root + #"\w*\s*(?:—|:)\s*"# + value]
         } else if cause {
             r = .cause
             patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
@@ -202,13 +253,16 @@ struct EvidenceSufficiency {
         } else if !temporal && Self.matches(#"^(?:как\w* (?:у |мо\w+ )?(?:марк\w*|бренд\w*|фирм\w*|производител\w*)|кто производител\w*)\b"#, q) {
             r = .brand; patterns = [#"\b(?:марк\w*|бренд\w*|фирм\w*|производител\w*)\s*(?:—|:|это)?\s+[а-яa-z0-9][а-яa-z0-9-]+"#, #"\b[a-z]{2,}(?:\s*\d+)\b"#]
         } else if !temporal && Self.matches(#"\b(?:цвет\w*|расцветк\w*|окраск\w*)\b"#, q) {
-            r = .attribute; patterns = [#"(?:красн|черн|бел[аыо]|зелен|голуб|оранж|желт|фиолет|розов|сер[аыоую]|син[ияеюь]|коричнев|бежев|бордов|бирюз|золотист|серебрист)"#]
+            r = .attribute; patterns = [#"(?:красн|черн|бел[аыо]|зелен|голуб|оранж|желт|фиолет|лилов|сиренев|пурпур|малинов|багров|розов|сер[аыоую]|син[ияеюь]|коричнев|бежев|бордов|бирюз|золотист|серебрист)"#]
         } else if Self.matches(#"\bкто\b.*(?:подарил|вручил)|от кого подарок"#, q) {
             r = .donor; predicate = #"подар|вручил"#
         } else if Self.matches(#"\bкто\b.*(?:владелец|владелиц|преподавател|учител|руководител|директор|начальник|тренер)"#, q) {
             r = .actor; predicate = #"владел|принадлеж|препода|учит|ведет|руковод|директор|начальник|тренер"#
             // A role word by itself is insufficient; require some stated binding.
             patterns = [#"(?:—|:|зовут|имя|принадлежит)\s*[а-яa-z][а-яa-z-]+"#, #"\b(?:преподает|ведет|руководит|владеет)\s+[а-яa-z][а-яa-z-]+"#]
+        } else if objectPlace != nil {
+            r = .objectLocation; predicate = #"хран|леж|держ|убира|полож|наход|стои|стоят|располож"#
+            patterns = [#"\b(?:в|во|на|у|около|рядом с|возле|под|между|из)\s+(?!понедель|вторник|сред[уе]|четверг|пятниц|суббот|воскресен|январ|феврал|март|апрел|мае|июн|июл|август|сентябр|октябр|ноябр|декабр|прошл|будущ|рубл|минут|час|день|этом)[а-яa-z][а-яa-z-]+"#]
         } else if Self.matches(#"\bгде\b.*(?:хран|леж|держ|убира)"#, q) {
             r = .storage; predicate = #"хран|леж|держ|убира|полож"#; patterns = [Self.whereValue]
         } else if Self.matches(#"\bгде\b.*(?:купил|купила|покупаю|приобрел|приобрела)"#, q) {
@@ -227,7 +281,7 @@ struct EvidenceSufficiency {
         return spans.contains { span in
             let words = span.trimmingCharacters(in: .whitespaces)
             if Self.matches(Self.explicitlyOther, words) {
-                if relation == .count || relation == .onset || relation == .restrictedCategory { return false }
+                if relation == .count || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income { return false }
                 if let ownerAction, relation != .donor {
                     let actual = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, span).map(RussianInflection.verbKey)
                     if actual != ownerAction { return false }
@@ -237,7 +291,33 @@ struct EvidenceSufficiency {
             let terms = SearchTerms.tokens(span)
             if relation != .count && !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
+            if relation == .completedAction || relation == .currentUse {
+                // A mere intention or hypothetical is not proof of actual
+                // action. For explicit completion questions a factual negative
+                // ("я еще не ...") may answer the yes/no question.
+                if Self.matches(#"\b(?:если|хочу|планиру\w*|попробую|собираюсь|намерен\w*|мог\w* бы|возможно|наверное)\b"#, span) { return false }
+                if relation == .currentUse && Self.matches(#"\bне (?:использую|применяю|пользуюсь|играю)\b"#, span) { return false }
+            }
+            if relation == .eventLocation || relation == .objectLocation {
+                // Refuse negated and hypothetical places, even when they
+                // contain an otherwise valid location noun.
+                if Self.matches(#"\b(?:если|возможно|наверное|может быть|не (?:в|во|на|у|под|возле|хран\w*|держ\w*|леж\w*|стои\w*|стоят|наход\w*|располож\w*|будет|состоится|проходит))\b"#, span) { return false }
+            }
+            if relation == .eventLocation {
+                // Refuse ambiguous subordinate events and hypothetical venues.
+                let events = (try? NSRegularExpression(pattern: Self.event))?.numberOfMatches(
+                    in: span, range: NSRange(span.startIndex..., in: span)) ?? 0
+                if events != 1 || Self.matches(#"\b(?:если|возможно|наверное|может быть|не (?:будет|состоится|проходит)|после|перед|вместо)\b"#, span) { return false }
+            }
             if relation == .donor && !SearchTerms.Requirements.hasNamedDonor(words) { return false }
+            if relation == .provenance {
+                if Self.matches(#"\b(?:если|возможно|наверное|планиру\w*|собираюсь|не (?:получил[аи]?|купил[аи]?|достал[аи]?ся))\b"#, span) { return false }
+                let person = #"(?!(?:кого|кого-то|кого-нибудь|неизвест\w*|него|нее|них|тебя|меня|этого|этой)\b)[а-яa-z][а-яa-z-]+\b"#
+                let receipt = #"\b(?:мне достал(?:ся|ась|ось|ись)|достал(?:ся|ась|ось|ись) мне|я (?:получил[аи]?|унаследовал[аи]?))\b[^.!?;]{0,80}\bот\s+"# + person
+                let purchase = #"\b(?:я купил[аи]?|купил[аи]? я)\b[^.!?;]{0,80}\bу\s+"# + person
+                if !SearchTerms.Requirements.hasNamedDonor(words) &&
+                    !Self.matches(receipt, span) && !Self.matches(purchase, span) { return false }
+            }
             if relation == .ownerTransaction {
                 // Refuse a negated transaction and require the relation and
                 // requested object in the same factual span.
