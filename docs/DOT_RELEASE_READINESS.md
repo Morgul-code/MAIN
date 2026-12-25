@@ -48,6 +48,17 @@ A further [payload-safety correction](DOT_PAYLOAD_SAFETY.md) avoids sending
 incomplete selected records to the generator. 45/45 portable tests pass;
 native Dialogue and real embedding recovery verification pending.
 
+The two native attempts for 71dabf8 ([run 51758417069](https://github.com/Morgul-code/MAIN/actions/runs/51758417069))
+both ended before runner allocation (jobs 160007610607 and 160019526764).
+No build, tests or native inference from those attempts are claimed.
+The latest candidate adds [local search coverage](DOT_SEARCH_COVERAGE.md)
+and [explicit unconfirmed-memory handling](DOT_EXPLICIT_RECALL.md).
+Offline production-dialogue regression passed 5/5, including the
+corrected source-card count assertion and new no-result guard.
+A new free native run is needed for this combined candidate; the previously
+verified source and metrics above are still the most recent macOS result.
+
+
 
 ## Quality gates
 

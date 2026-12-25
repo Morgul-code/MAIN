@@ -87,6 +87,17 @@ import MainDomain
                           !ws.connected else { throw DomainError.damaged }
                 }
                 print("PASS local operation status after process restart · no model or new write")
+                // No provider is running in this process. Explicit memory
+                // recall remains local instead of inventing a stored fact.
+                client.chat.draft = "Что ты помнишь о моей глиняной вазе?"
+                guard client.canSubmit else { throw DomainError.unavailable }
+                client.submit()
+                guard let recall = client.chat.exchanges.last, recall.localOperation,
+                      recall.answer == PersonalContext.unconfirmedRecall, recall.receipt == nil,
+                      recall.sources.isEmpty, !client.chat.streaming,
+                      ws.journal.count == count, ws.cursor == cursor, ws.queue.isEmpty, ws.approval == nil
+                else { throw DomainError.damaged }
+                print("PASS explicit unconfirmed memory after restart · no model or new write")
             }
             if !create && SecItemDelete(query as CFDictionary) != errSecSuccess { throw DomainError.storage }
             print("PASS M1 + M2 process \(arguments[2]) · Keychain, task, memory, preferences, cancellation, four modules")

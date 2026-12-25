@@ -233,6 +233,12 @@ enum Persona {
             localReply(trimmed, message, sources: personal.sources, searchCoverage: personal.searchCoverage)
             return nil
         }
+        if PersonalContext.explicitRecall(trimmed), personal.ids.isEmpty, personal.payload.isEmpty {
+            // No verified evidence was delivered. A local no-result response
+            // cannot invent a personal fact or be archived/replayed as one.
+            localReply(trimmed, PersonalContext.unconfirmedRecall)
+            return nil
+        }
         let owner = registration, currentSession = session
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
         exchanges.removeAll { $0.registration != nil && ($0.registration != owner || $0.session != currentSession) }

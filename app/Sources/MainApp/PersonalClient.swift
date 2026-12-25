@@ -66,7 +66,8 @@ import Observation
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
-        if Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil { return !chat.streaming }
+        if Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+            PersonalContext.explicitRecall(chat.draft) { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
         if case .chat = check.interpret(chat.draft, records: workspace?.records ?? [], confidential: confidential) { return false }
@@ -98,12 +99,25 @@ import Observation
             chat.localReply(question, reply.answer, sources: reply.sources)
             return
         }
+        let recall = PersonalContext.explicitRecall(question)
+        if recall {
+            // A read-only recall must not enter candidate extraction or turn
+            // into a pending task edit. Without a usable model/session, make
+            // no claim that a search was performed; exact cards stay local.
+            conversation = Conversation()
+            guard mode != .demo, workspace != nil, chat.canSend,
+                  !confidential || mode == .local else {
+                chat.localReply(question, PersonalContext.unconfirmedRecall)
+                return
+            }
+        }
         let records = workspace?.records ?? []
-        if CandidateReader.likely(question), mode != .demo, chat.canSend, workspace != nil {
+        if !recall, CandidateReader.likely(question), mode != .demo, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
-        switch conversation.interpret(question, records: records, confidential: confidential) {
+        let intent: Intent = recall ? .chat : conversation.interpret(question, records: records, confidential: confidential)
+        switch intent {
         case .chat:
             guard !confidential || mode == .local else { return }
             if let workspace, mode != .demo {

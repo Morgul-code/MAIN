@@ -93,6 +93,19 @@ package struct PersonalContext: Equatable, Sendable {
         }
     }
 
+    // Narrow explicit read-only memory requests. Do not match quotation,
+    // hypotheticals, mixed advice/actions, or arbitrary first-person questions.
+    package static func explicitRecall(_ input: String) -> Bool {
+        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.contains(where: \.isNewline), q.count <= 200,
+              let subject = Intent.capture(#"^(?:что ты помнишь|что записано в памяти) (?:о|об|обо) ([\p{L}\p{N}-]+(?: [\p{L}\p{N}-]+){0,11})\??$"#, q)?.first else { return false }
+        let mixed = Set("и а или но если чтобы что кто где как когда почему зачем сколько посоветуй предложи расскажи скажи ответь придумай помоги сравни напиши проверь запомни забудь сделай".split(separator: " "))
+        return mixed.isDisjoint(with: subject.normalized.split(separator: " "))
+    }
+
+    package static let unconfirmedRecall =
+        "Не могу подтвердить ответ по доступной памяти. Это не означает, что записи нет. Уточните предмет запроса или откройте нужную карточку через /сверить."
+
     package static func exactQuery(_ input: String) -> String? {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if let match = Intent.capture(#"^(?:/сверить|сверь запись)(?:[ :]+([^\r\n]+))?$"#, q) {
