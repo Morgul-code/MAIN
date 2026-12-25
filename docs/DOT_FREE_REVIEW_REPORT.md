@@ -80,7 +80,7 @@ both missing-value refusal and positive evidence. Original frozen candidate
 failed eight assertions; the revised implementation passes 38/38 portable
 tests across nine suites using signed Swift 6.4.2, with previous 100
 lexical queries unchanged (86/86 correct records, 20/20 empty).
-Native and real hybrid verification of the follow-up are pending.
+Native verification completed at source commit (see below).
 
 ## Opened regression after the fix
 
@@ -93,4 +93,37 @@ remaining missing question selects two topically related but unsupported
 rows. Missing group 9/10, unseen 10/10. Median 472 ms on Linux.
 This is not a new independent corpus or native acceptance. Recall is
 still far below 90%; retrieval must not be certified on this result.
-Native workflow 51743642197 is pending at the source commit.
+## Native confirmation and regression
+
+[Run 51743642197](https://github.com/Morgul-code/MAIN/actions/runs/51743642197)
+at c3603c16 passed 221 tests / 51 suites, signed bundle and synthetic
+restart, pinned local model and 12/12 opened format smoke. Historical
+108-case benchmark: 63/108 exact, 62/90 recall (68.89%),
+62/70 positive precision (88.57%), 62/85 overall precision (72.94%),
+21/36 correctly empty (58.33%). Developer corpora: 175/178 exact,
+142/145 recall, 68/68 empty; no false rows. Compared with prior native
+run, two historical expected answers are missed after requiring a stated
+cause: the underlying record says when/where an object was seen but
+does not state why it was remembered. Preserve the frozen score and
+do not restore unsupported causal inference merely to pass. One genuine
+development regression was count with an inflected noun and adjective.
+The 40-case diagnostic remains separate and opened; no independent
+gate passed.
+
+## Follow-up relation and inflection correction
+
+Three generic failures are reproduced with unrelated synthetic items:
+a named donor after the verb, an owner-specific count with an inflected
+noun and modifier, and topical fallback instead of a stated transaction.
+The predecessor failed seven assertions across the three tests.
+The candidate binds the named donor to the same assertion, restricts
+fleeting-vowel alternation to the count noun phrase, preserves its
+modifiers, and requires buy/sell direction, tense and owner evidence.
+It deliberately does not infer a past-tense actor from an arbitrary
+third-person name. Unknown donors remain unknown.
+
+Signed Swift 6.4.2 portable tests: 42/42 across nine suites, including
+four actual retrieval scenarios (single and compound) and unchanged
+100 legacy lexical questions (86/86 records, 20/20 empty).
+Native hybrid verification pending for this candidate; no acceptance
+claim and no changes to thresholds or frozen corpora.

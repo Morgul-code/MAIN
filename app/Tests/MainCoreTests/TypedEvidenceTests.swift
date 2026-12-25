@@ -121,3 +121,72 @@ extension TypedEvidenceTests {
         #expect(q.permits(SearchTerms(Draft("Другой набор монет я собираю для коллекции."))))
     }
 }
+
+extension TypedEvidenceTests {
+    @Test func donorCanFollowVerbButMustIdentifyAnActor() {
+        let q = EvidenceSufficiency("Кто подарил мне походный фонарь?")
+        let requirements = SearchTerms.Requirements("Кто подарил мне походный фонарь?", typedRelation: q.relation)
+        func supported(_ text: String) -> Bool {
+            let item = SearchTerms(Draft(text))
+            return q.permits(item) && requirements.permits(item)
+        }
+        #expect(supported("Походный фонарь мне подарила тетя Вера."))
+        #expect(supported("Походный фонарь мне подарил мой коллега."))
+        #expect(supported("Мой отец мне подарил походный фонарь."))
+        #expect(!supported("Походный фонарь мне подарили на выставке."))
+        #expect(!supported("Моей сестре подарил походный фонарь дедушка."))
+        #expect(!supported("Походный фонарь мне подарили. Бабушка мне подарила кружку."))
+    }
+
+    @Test func requestedTransactionMustBeStatedInMatchingAssertion() {
+        let q = EvidenceSufficiency("Какие плакаты я продаю?")
+        #expect(q.permits(SearchTerms(Draft("Я продаю плакаты с кораблями."))))
+        #expect(q.permits(SearchTerms(Draft("Плакаты с птицами я продаю."))))
+        #expect(!q.permits(SearchTerms(Draft("Я коллекционирую плакаты с кораблями."))))
+        #expect(!q.permits(SearchTerms(Draft("Я посещаю клуб любителей плакатов."))))
+        #expect(!q.permits(SearchTerms(Draft("Моя сестра продает плакаты."))))
+        #expect(!q.permits(SearchTerms(Draft("Я продаю книги. Коллекция плакатов находится дома."))))
+        let buy = EvidenceSufficiency("Какие пластинки я покупаю?")
+        #expect(buy.permits(SearchTerms(Draft("Я покупаю джазовые пластинки."))))
+        #expect(!buy.permits(SearchTerms(Draft("Я продаю джазовые пластинки."))))
+        #expect(!buy.permits(SearchTerms(Draft("Я не покупаю джазовые пластинки."))))
+        #expect(!buy.permits(SearchTerms(Draft("Я купил джазовые пластинки."))))
+        let past = EvidenceSufficiency("Какие пластинки я купил?")
+        #expect(past.permits(SearchTerms(Draft("Пластинки я купил на рынке."))))
+        #expect(!past.permits(SearchTerms(Draft("Сергей купил джазовые пластинки."))))
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func countAcceptsInflectedNounWithRequestedModifier() {
+        let q = EvidenceSufficiency("Сколько у меня деревянных ложек?")
+        #expect(q.permits(SearchTerms(Draft("У меня есть четыре деревянные ложки."))))
+        #expect(!q.permits(SearchTerms(Draft("У меня четыре металлические ложки."))))
+        #expect(!q.permits(SearchTerms(Draft("У меня четыре коробки с деревянными ложками."))))
+        #expect(!q.permits(SearchTerms(Draft("У сестры четыре деревянные ложки."))))
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func retrievalDoesNotReturnTopicalFallbackForMissingTransaction() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Я коллекционирую плакаты с кораблями."),
+            Draft("Друг Павел продает плакаты с птицами."),
+            Draft("Я продаю книги на ярмарке."),
+            Draft("У меня есть четыре деревянные ложки."),
+            Draft("Походный фонарь мне подарила тетя Вера."),
+            Draft("Я купил походный рюкзак.")
+        ]).records
+        let examples: [(String, [Int])] = [
+            ("Какие плакаты я продаю?", []),
+            ("Сколько у меня деревянных ложек?", [3]),
+            ("Кто подарил мне походный фонарь?", [4]),
+            ("Кто подарил мне походный фонарь и сколько у меня деревянных ложек?", [3, 4])
+        ]
+        for (question, expected) in examples {
+            let result = PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now)
+            #expect(Set(result.ids) == Set(expected.map { rows[$0].id }), Comment(rawValue: question))
+        }
+    }
+}

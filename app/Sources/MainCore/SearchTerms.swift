@@ -164,7 +164,7 @@ struct SearchTerms: Sendable {
             required = Set(constraints.compactMap { Intent.capture($0, q)?.first }.flatMap { SearchTerms.tokens($0) })
                 .union(subjectPatterns.compactMap { Intent.capture($0, question)?.first }.flatMap { SearchTerms.tokens($0) })
             ownerPredicate = Intent.capture(#"\b(?:что|кого|чем|как|где) я ([а-я]+(?:у|ю))\b"#, question)?.first.map(RussianInflection.verbKey)
-            asksDonor = Intent.capture(#"\b(?:кто (?:мне |нам )?подарил|от кого подарок)\b"#, question) != nil
+            asksDonor = typedRelation == .donor || Intent.capture(#"\b(?:кто (?:мне |нам )?(?:подарил|вручил)|от кого подарок)\b"#, question) != nil
             let range = NSRange(q.startIndex..., in: q)
             // Typed values own their slot. Keep the independent subject,
             // owner and donor constraints; avoid inconsistent duplicate value
@@ -175,13 +175,24 @@ struct SearchTerms: Sendable {
             }
         }
 
+        // A recipient and identified donor must belong to one assertion.
+        // Permit subject–verb inversion when a human role follows the singular
+        // verb, but not indefinite plurals or arbitrary object nouns.
+        static func hasNamedDonor(_ span: String) -> Bool {
+            let direct = #"^(?!(?:на|в|во|к|ко|по|после|перед|за|из|от|для|с|со|у|мне|нам|ему|ей|им|накануне|однажды|вчера|сегодня|недавно|я|он|она|они|кто-то)\b)(?:[а-яa-z-]+|(?:мой|моя|наш|наша|мои|наши) (?:[а-яa-z-]+ ){0,1}[а-яa-z-]+) (?:мне |нам )(?:подарил|подарила|подарили|вручил|вручила|вручили)\b"#
+            let reversed = #"\b(?:мне|нам) (?:подарил|подарила|вручил|вручила) (?:(?:мой|моя|наш|наша) )?(?:друг|подруга|брат|сестра|дедушка|бабушка|тетя|дядя|отец|мать|папа|мама|коллега|сосед|соседка|учитель|учительница|тренер|наставник|близнец|сын|дочь|муж|жена)\b"#
+            let gift = #"\bподарок от (?!кого|кого-то|неизвестного)[а-яa-z-]+"#
+            return [direct, reversed, gift].contains { Intent.capture($0, span) != nil }
+        }
+
         func permits(_ entry: SearchTerms) -> Bool {
             let text = entry.evidence
             guard required.isSubset(of: entry.all), checks.allSatisfy({ $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }) else { return false }
             // A gift statement with an indefinite actor does not name its donor.
             if asksDonor {
-                let explicit = #"(?:^|[.!?;]\s*)(?!(?:на|в|во|к|ко|по|после|перед|за|из|от|для|с|со|у|мне|нам|ему|ей|им|накануне|однажды|вчера|сегодня|недавно)\b)(?:[а-яa-z-]+|(?:мой|моя|наш|наша|мои|наши) (?:[а-яa-z-]+ ){0,1}[а-яa-z-]+) (?:мне |нам )(?:подарил|подарила|подарили|вручил|вручила|вручили)\b|\bподарок от [а-яa-z-]+|\b(?:мне|нам) (?:подарил|подарила|вручил|вручила) (?:мой|моя|наш|наша) [а-яa-z-]+"#
-                guard Intent.capture(explicit, text) != nil else { return false }
+                guard entry.raw.components(separatedBy: CharacterSet(charactersIn: ".!?;\n")).contains(where: {
+                    Self.hasNamedDonor($0.trimmingCharacters(in: .whitespaces))
+                }) else { return false }
             }
             // Do not attribute an explicitly different person's matching
             // action to the owner. Other wordings remain eligible for ranking.

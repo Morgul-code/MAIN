@@ -3,18 +3,18 @@
 2026-12-25. This branch is a synthetic-data local alpha, **not approved for
 personal data, real external operations, or M4**. Branch is separate
 from main. Latest completed native run as of this report:
-[51719673396](https://github.com/Morgul-code/MAIN/actions/runs/51719673396),
-commit da69c7153bead31fceeb65f3bd9b829c59d9cc9f.
+[51743642197](https://github.com/Morgul-code/MAIN/actions/runs/51743642197),
+commit c3603c16cfa8d65c43daded627cc174ccc7ed232.
 
 ## Verified technical advances
 
-- 216 tests in 51 suites vs baseline 159 tests/4 failures, same native
+- 221 tests in 51 suites vs baseline 159 tests/4 failures, same native
   macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
   and restart with synthetic state passed; no physical MacBook test.
 - Retrieval: deterministic Russian inflection, subject/predicate/typed
   value checks, atomic alias packing, overload clarification, safe
   source inspection. Three open synthetic development corpora:
-  176/178 exact, 143/145 relevant records, 68/68 correctly empty, no false
+  175/178 exact, 142/145 relevant records, 68/68 correctly empty, no false
   rows. Pinned real local embedding; these are not independent acceptance.
 - Independent arithmetic oracle matched Planner.place in 250 varied
   synthetic cases. Read-only conversational calculations now share travel,
@@ -33,11 +33,18 @@ commit da69c7153bead31fceeb65f3bd9b829c59d9cc9f.
   evidence-selection experiment, multilingual cross-encoder ranking
   36 × 4 pairs. None established practical, safe, independently verified entailment.
 
+The model-assisted 40-case opened Linux diagnostic improved correct-empty
+70% → 95% while retaining 71.43% recall; native historical recall decreased
+because two expected causal answers are not explicitly stated in the facts.
+One additional inflection/count failure was identified on native development
+data. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
+do not infer independent acceptance from test count.
+
 ## Quality gates
 
 | Gate | Actual state | Next validation |
 |---|---|---|
-| M3.3 frozen historical retrieval | FAIL: 88.89% positive precision, 71.11% recall, 58.33% correct empty; overall precision 73.56% | Preserve corpus and its scoring. Investigate broader evidence architecture; do not lower target or optimize for known labels. |
+| M3.3 frozen historical retrieval | FAIL: 88.57% positive precision, 68.89% recall, 58.33% correct empty; overall precision 72.94% | Preserve corpus and its scoring. Investigate broader evidence architecture; do not lower target or optimize for known labels. |
 | New independent unseen retrieval | NOT RUN | Freeze candidate commit, have a separate human reviewer or separately authorized evaluator author/verify synthetic records and queries; preserve manifest hashes before scoring. Include compound, roles/ownership, contradictory and unknown values, paraphrases, missing data, hypothetical/obsolete information. |
 | Trustworthy action/status | Synthetic PASS for tested operations | Recheck actual UI, user comprehension, and external receipts before real services. |
 | Character, planning, usefulness | Planner oracle and typed flows PASS | Owner playtest with synthetic profile and realistic longer dialogues; model response quality is not covered by algorithm tests. |
@@ -95,4 +102,4 @@ MacBook installation, battery/latency, security or production readiness.
 
 ## Handoff state
 
-All bounded native technical regressions above succeeded. The branch can be used to test a synthetic profile, but **do not merge or enter production**. The principal failed acceptance metrics remain recall 71.11% vs 90% and correct empty 58.33% vs 90%, with 73.56% overall precision vs 85%. Independent closed questions, actual physical device, real account authorization and independent deletion freshness anchor remain necessary. None of the failed experimental models are deployed. MAIN is not ready for unrestricted daily personal use.
+All bounded native technical regressions above succeeded. The branch can be used to test a synthetic profile, but **do not merge or enter production**. The principal failed acceptance metrics remain recall 68.89% vs 90% and correct empty 58.33% vs 90%, with 72.94% overall precision vs 85%. Independent closed questions, actual physical device, real account authorization and independent deletion freshness anchor remain necessary. None of the failed experimental models are deployed. MAIN is not ready for unrestricted daily personal use.

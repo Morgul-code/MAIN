@@ -7,7 +7,7 @@ import Foundation
 struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, location, capability, storage
-        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count
+        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction
     }
     let relation: Relation?
     let subject: Set<String>
@@ -75,7 +75,8 @@ struct EvidenceSufficiency {
         let countObject = Self.first(#"^сколько у (?:меня|нас) ([^?!,;]+)"#, q)
         let cause = Self.matches(#"^(?:почему|по какой причине|из-за чего)\b"#, q)
         let categoryQuery = Intent.capture(#"^что (?:я )?(выращива\w*|готовл\w*|ем|покупа\w*|собира\w*) из ([а-я-]+)"#, q)
-        var phrase = countObject ?? Self.first(Self.possessive, q)
+        let transaction = Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
+        var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q)
         if phrase == nil, let measure, [.mass, .volume, .price, .temperature, .dimension].contains(measure.0) {
             phrase = Self.first(measure.1 + #"\s*(?:у |в |за |моего |моей )?([^?!,;]+)"#, q)
         }
@@ -121,9 +122,33 @@ struct EvidenceSufficiency {
             }
         } else if let countObject, let noun = countObject.split(separator: " ").last {
             r = .count
-            let root = NSRegularExpression.escapedPattern(for: RussianInflection.key(String(noun)))
-            patterns = [Self.quantity(root + #"\w*"#),
-                        #"\b"# + root + #"\w*\s+(?:у меня |у нас |всего |— |: )?"# + Self.number + #"\b"#]
+            let root = RussianInflection.key(String(noun))
+            // Genitive plural -ек/-ок may contain a fleeting vowel (ложек /
+            // ложки). Keep this local to a numeric noun phrase, not retrieval.
+            var forms = [root]
+            if root.count >= 5 && (root.hasSuffix("ек") || root.hasSuffix("ок")) {
+                forms.append(String(root.dropLast(2)) + "к")
+            }
+            let nounPattern = "(?:" + forms.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + #")\w*"#
+            let modifiers = countObject.split(separator: " ").dropLast().map {
+                NSRegularExpression.escapedPattern(for: RussianInflection.key(String($0))) + #"\w*\s+"#
+            }.joined()
+            let unit = modifiers + nounPattern
+            patterns = [Self.quantity(unit),
+                        #"\b"# + unit + #"\s+(?:у меня |у нас |всего |— |: )?"# + Self.number + #"\b"#]
+        } else if let transaction, transaction.count == 2 {
+            r = .ownerTransaction
+            // A familiar product or venue is not proof of buying/selling it.
+            // These are direction-sensitive verbs; never treat sell as buy.
+            switch transaction[1] {
+            case "продаю": predicate = #"\bпродаю\b"#
+            case "покупаю": predicate = #"\bпокупаю\b"#
+            default:
+                // Past tense does not encode first person. Require owner
+                // pronoun with the predicate (possibly after the verb).
+                let verb = transaction[1].hasPrefix("прод") ? "продал[аи]?" : "(?:купил[аи]?|приобрел[аи]?)"
+                predicate = #"\b(?:я "# + verb + "|" + verb + #" я)\b"#
+            }
         } else if cause {
             r = .cause
             patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
@@ -180,8 +205,15 @@ struct EvidenceSufficiency {
             }
             guard let relation else { return true }
             let terms = SearchTerms.tokens(span)
-            if !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
+            if relation != .count && !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
+            if relation == .donor && !SearchTerms.Requirements.hasNamedDonor(words) { return false }
+            if relation == .ownerTransaction {
+                // Refuse a negated transaction and require the relation and
+                // requested object in the same factual span.
+                if Self.matches(#"\bне (?:продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, span) { return false }
+                if !needed.isSubset(of: terms) { return false }
+            }
             if let relationPattern, !Self.matches(relationPattern, span) { return false }
             if valuePatterns.isEmpty { return true }
             let evidence = (relation == .eventTime || relation == .duration) ? span + " " + entry.evidence.dropFirst(entry.raw.count) : span
