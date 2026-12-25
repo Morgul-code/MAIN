@@ -164,10 +164,15 @@ package final class Repository {
         _ = try recovery.cipher.open(Backup.self, sealed, context: owner + "/backup.v3")
         if let previousArchive, FileManager.default.fileExists(atPath: archive.path) {
             // A damaged newest copy must never replace a known-good previous generation.
-            let prior = try readBackupBytes()
-            if let checked = try? decodeBackup(prior), checked.stamp?.family == stamp.family,
-               checked.snapshot.cursor != pack.snapshot.cursor {
-                try ProtectedFiles.write(prior, to: previousArchive)
+            // An oversized regular archive is damaged, just like undecodable ciphertext.
+            // Only a verified live store can reach this rotation path. Unsafe file types
+            // and unexpected filesystem failures still abort rather than being ignored.
+            if try backupFileSize() <= Self.backupLimit {
+                let prior = try readBackupBytes()
+                if let checked = try? decodeBackup(prior), checked.stamp?.family == stamp.family,
+                   checked.snapshot.cursor != pack.snapshot.cursor {
+                    try ProtectedFiles.write(prior, to: previousArchive)
+                }
             }
         }
         try ProtectedFiles.write(sealed, to: archive)
@@ -254,11 +259,25 @@ package final class Repository {
         return restored
     }
 
-    private func readBackupBytes() throws -> Data {
+    private func backupFileSize() throws -> Int {
         let attrs = try FileManager.default.attributesOfItem(atPath: archive.path)
-        guard attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? Int,
-              size <= Self.backupLimit else { throw DomainError.damaged }
-        return try Data(contentsOf: archive)
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? Int, size >= 0 else { throw DomainError.damaged }
+        return size
+    }
+
+    private func readBackupBytes() throws -> Data {
+        guard try backupFileSize() <= Self.backupLimit else { throw DomainError.damaged }
+        let file = try FileHandle(forReadingFrom: archive)
+        defer { try? file.close() }
+        // Keep the bound even if the file grows between the metadata check and read.
+        var data = Data()
+        while let chunk = try file.read(upToCount: min(1024 * 1024, Self.backupLimit + 1 - data.count)),
+              !chunk.isEmpty {
+            data.append(chunk)
+            guard data.count <= Self.backupLimit else { throw DomainError.damaged }
+        }
+        return data
     }
 
     private func readBackup() throws -> Backup { try decodeBackup(readBackupBytes()) }

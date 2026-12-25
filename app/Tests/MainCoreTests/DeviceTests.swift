@@ -225,6 +225,53 @@ struct DeviceTests {
         #expect(db.handle(Request(.previewBackup, access: access)).snapshot?.cursor == 3)
     }
 
+    @Test func oversizedLatestCanBeRepairedOnlyWithVerifiedLiveHistory() throws {
+        let lab = Lab()
+        defer { lab.clean() }
+        let dir = lab.dir.appendingPathComponent("backups")
+        let access = lab.access
+        let db = try Repository(directory: lab.data, access: access, backupDirectory: dir)
+        func call(_ route: Request.Route) -> Response { db.handle(Request(route, access: access)) }
+        let first = Mutation(.remember, data: Draft("Синтетическая запись для удаления"))
+        try #require(try call(.commit(lab.sign(first))).committed == true)
+        try #require(call(.backup).committed == true)
+        let second = Mutation(.remember, data: Draft("Сохранённая запись"))
+        try #require(try call(.commit(lab.sign(second))).committed == true)
+        try #require(call(.backup).committed == true)
+        let base = lab.keys.owner.uuidString
+        let prior = dir.appendingPathComponent(base + ".previous.mainbackup")
+        let current = dir.appendingPathComponent(base + ".mainbackup")
+        let previousBytes = try Data(contentsOf: prior)
+        let state = try #require(call(.changes(since: 0)).snapshot)
+        let original = try #require(state.record(first.target))
+        let deletion = try lab.sign(.init(.forget, existing: original), state: state)
+        try #require(call(.commit(deletion)).committed == true)
+
+        // A sparse file exercises the actual size limit without allocating 64 MiB.
+        let oversized: UInt64 = 64 * 1024 * 1024 + 1
+        let file = try FileHandle(forWritingTo: current)
+        try file.truncate(atOffset: oversized)
+        try file.close()
+        #expect(call(.previewBackup).issue == .damaged)
+        let witness = lab.dir.appendingPathComponent("deletions/" + base + ".sealed")
+        let saved = lab.dir.appendingPathComponent("saved-deletion-journal")
+        try FileManager.default.moveItem(at: witness, to: saved)
+        #expect(call(.backup).issue == .damaged)
+        #expect((try FileManager.default.attributesOfItem(atPath: current.path)[.size] as? NSNumber)?.uint64Value == oversized)
+        #expect(try Data(contentsOf: prior) == previousBytes)
+        try FileManager.default.moveItem(at: saved, to: witness)
+
+        // With the authentic witness restored, replace only the damaged newest copy.
+        try #require(call(.backup).committed == true)
+        #expect(try Data(contentsOf: prior) == previousBytes)
+        let reopened = try Repository(directory: lab.dir.appendingPathComponent("restored"),
+                                      access: access, backupDirectory: dir)
+        let restored = try #require(reopened.handle(Request(.restore, access: access)).snapshot)
+        #expect(restored.cursor == 3)
+        #expect(restored.record(first.target)?.deleted == true)
+        #expect(restored.record(second.target)?.current?.text == "Сохранённая запись")
+    }
+
     @MainActor @Test func privateWindowRemainsLocalWithExplicitPlanningConflict() async throws {
         let lab = Lab()
         defer { lab.clean() }
