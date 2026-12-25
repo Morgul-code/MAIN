@@ -35,3 +35,18 @@ duplicate IDs. Actual native workspace test verifies receipt/journal
 unchanged, source revocation and no saved chat history or generator;
 signed restart smoke invokes the exact chat command with no loaded model.
 Native verification pending.
+
+## First native attempt
+
+[Run 51709703811](https://github.com/Morgul-code/MAIN/actions/runs/51709703811),
+commit e98491f80531393751e6dbb7a3496a3421ded0aa:
+208 tests, one fixture error. Actual workspace test passed; bundled
+application built/signed, and two-process restart printed "PASS exact saved
+card in actual chat · no generator" and "PASS local source navigation".
+A native test attempted to create two identical active fact records;
+the real policy correctly rejects that duplicate. Portable fixtures did
+not exercise that persistence restriction. Change only the second
+fixture's kind (preference) to create a legitimate same-title collision
+between different record kinds. The same collision and permission assertions
+remain. Native hybrid evaluation was skipped because of the fixture error.
+A new native run is required before marking the whole suite green.

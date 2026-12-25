@@ -61,3 +61,26 @@ commit 00fb7d7d21bf506918efbd5d47ace4174d0116d8.
 The independent branch can be a useful synthetic testing build before these
 gates close. Actual personal data/real accounts/hosting are separate owner
 decisions. Do not merge main, deploy, or enable operations based on this report.
+
+## Reproduce the synthetic build independently
+
+On a Mac with the same tested Xcode 27.2 / Swift 6.4.2 toolchain, use a
+separate checkout rather than switching an existing working tree:
+
+```sh
+git clone --branch dot/m33-independent --single-branch https://github.com/Morgul-code/MAIN.git MAIN-independent
+cd MAIN-independent
+git rev-parse HEAD
+python3 -B scripts/check_privacy.py
+scripts/test.sh --no-parallel
+scripts/build.sh
+scripts/check_restart.sh
+```
+
+Record the exact checkout commit. The last three commands use local tests
+and a synthetic two-process profile; they do not require a cloud model
+account or paid API. The CI runner additionally uses pinned EmbeddingGemma
+for the isolated hybrid experiment. Do not copy in another checkout's
+private directory or personal profile; do not authorize actual services.
+No result from the supplied synthetic runner proves the owner's own
+MacBook installation, battery/latency, security or production readiness.

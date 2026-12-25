@@ -29,7 +29,11 @@ import Testing
         let f = Examples()
         var draft = Draft("Синтетическое место")
         draft.review = f.now.addingTimeInterval(30)
-        let rows = try f.snapshot([draft, draft]).records
+        // The real store forbids identical active records of one kind.
+        // Two different kinds may legitimately have the same title.
+        var other = draft
+        other.kind = .preference
+        let rows = try f.snapshot([draft, other]).records
         func reply(_ name: String, _ records: [Record], _ usable: [Record], _ mode: Mode = .local,
                    _ audience: String? = nil, _ time: Date = f.now) -> PersonalContext.ExactReply {
             PersonalContext.exactReply(name, records: records, usable: usable, mode: mode, audience: audience, now: time)

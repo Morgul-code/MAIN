@@ -77,21 +77,23 @@ private struct Replica: Codable {
     }
 
     package func hasIndexableEvidence(_ question: String, mode: Mode, audience: String?) -> Bool {
-        PersonalContext.allowed(question, records: usableRecords, mode: mode, audience: audience, now: Date())
+        guard !busy, approval == nil else { return false }
+        return PersonalContext.allowed(question, records: usableRecords, mode: mode, audience: audience, now: Date())
             .contains { $0.1.localContext }
     }
 
     package func evidence(_ question: String, mode: Mode, audience: String?, session: UUID?,
                           useVectors: Bool, isCurrent: () -> Bool) async -> PersonalContext? {
+        guard !busy, approval == nil else { return nil }
         let version = generation
         let rows = usableRecords
         guard rows.allSatisfy({ $0.owner == keys.owner }) else { search.clear(); return nil }
         let context = await search.context(question, records: rows, mode: mode, audience: audience,
                                            session: session, useVectors: useVectors) {
-            self.generation == version && isCurrent()
+            self.generation == version && !self.busy && self.approval == nil && isCurrent()
         }
         // Derived evidence may have expired while encoding even without a write.
-        guard let context, version == generation, isCurrent(), !Task.isCancelled,
+        guard let context, version == generation, !busy, approval == nil, isCurrent(), !Task.isCancelled,
               rows == usableRecords else { search.clear(); return nil }
         let fresh = PersonalContext.allowed(question, records: rows, mode: mode, audience: audience, now: Date())
         guard Set(context.ids).isSubset(of: Set(fresh.map { $0.0.id })) else { search.clear(); return nil }
@@ -186,25 +188,8 @@ private struct Replica: Codable {
 
     // Only confirmed, fresh server data or device records can personalize an inference.
     package var usableRecords: [Record] {
-        let unavailable = Set(queue.map { $0.operation.target })
-        let current = records
-        let index = Dictionary(grouping: current, by: \.id)
-        func allowed(_ item: Record, seen: Set<UUID>) -> Bool {
-            guard let d = item.current, !seen.contains(item.id), !unavailable.contains(item.id),
-                  !grants.blockedContext.contains(d.category), connected || d.sensitivity == .device else { return false }
-            if let sourceID = d.booking?.related {
-                guard let source = index[sourceID]?.first, let prior = source.current, prior.localContext,
-                      prior.active, prior.sensitivity == d.sensitivity, source.revision == d.booking?.relatedRevision,
-                      prior.review.map({ $0 > Date() }) ?? true, !unavailable.contains(sourceID),
-                      allowed(source, seen: seen.union([item.id])) else { return false }
-            }
-            return d.derivedFrom.allSatisfy { id in
-                guard let parent = index[id]?.first, let prior = parent.current,
-                      prior.active, prior.localContext, prior.review.map({ $0 > Date() }) ?? true else { return false }
-                return allowed(parent, seen: seen.union([item.id]))
-            }
-        }
-        return current.filter { allowed($0, seen: []) }
+        UsableEvidence.rows(records, owner: keys.owner, queued: Set(queue.map { $0.operation.target }),
+                            grants: grants, connected: connected, now: Date())
     }
 
     private func state(for op: Mutation) -> Snapshot {

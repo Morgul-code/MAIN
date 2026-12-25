@@ -36,7 +36,7 @@ package extension Record {
     }
 }
 ''')
-    for name in ('RussianInflection', 'SearchTerms', 'MemoryRanker', 'EvidenceSufficiency', 'OperationStatus'):
+    for name in ('RussianInflection', 'SearchTerms', 'MemoryRanker', 'EvidenceSufficiency', 'OperationStatus', 'UsableEvidence'):
         shutil.copyfile(CORE / (name + '.swift'), work / 'core' / (name + '.swift'))
     # Deliberately exclude platform-bound provider and command routing. Keep the
     # actual authorization rules and selection implementation; not a security test.
@@ -94,6 +94,7 @@ struct Examples {
     shutil.copyfile(TESTS / 'OperationStatusTests.swift', work / 'tests/OperationStatusTests.swift')
     shutil.copyfile(TESTS / 'DotCompoundBudgetTests.swift', work / 'tests/DotCompoundBudgetTests.swift')
     shutil.copyfile(TESTS / 'DotExactMemoryTests.swift', work / 'tests/DotExactMemoryTests.swift')
+    shutil.copyfile(TESTS / 'DotEvidenceGraphTests.swift', work / 'tests/DotEvidenceGraphTests.swift')
     source_tests = (TESTS / 'DotSourceNavigationTests.swift').read_text()
     source_tests = source_tests[:source_tests.index('    @MainActor @Test func workspaceSourceCannotBeReusedAfterRevocationOrReconnect')] + '}\n'
     (work / 'tests/DotSourceNavigationTests.swift').write_text(source_tests)
