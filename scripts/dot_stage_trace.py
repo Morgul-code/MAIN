@@ -47,7 +47,7 @@ def instrument_ranker(source):
 '''                tracePrefilter.append(i)
                 let match = anchors.intersection(entry.all)
                 let vector = dense[record.id] ?? 0''')
-    replace_one('''            guard !candidates.isEmpty || !directFallback.isEmpty else { continue }''',
+    replace_one('''            guard !candidates.isEmpty || !directFallback.isEmpty else {''',
 '''            let traceCandidate = candidates.compactMap { traceRow[$0.record.id] }
             let traceProof = candidates.filter { hit in
                 guard let terms = termsByID[hit.record.id] else { return false }
@@ -61,7 +61,7 @@ def instrument_ranker(source):
             if let bytes = try? JSONSerialization.data(withJSONObject: stages, options: [.sortedKeys]) {
                 print("DOTSTAGE", traceClause, String(decoding: bytes, as: UTF8.self))
             }
-            guard !candidates.isEmpty || !directFallback.isEmpty else { continue }''')
+            guard !candidates.isEmpty || !directFallback.isEmpty else {''')
     replace_one('''        return (pack(groups), ambiguous, exceedsBudget)''',
 '''        let packed = pack(groups)
         let observation: [String: [Int]] = [

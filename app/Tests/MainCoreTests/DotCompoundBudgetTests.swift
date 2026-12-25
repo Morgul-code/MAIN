@@ -63,3 +63,81 @@ import Testing
         #expect(Set(actual.ids) == Set(rows.map(\.id)) && actual.clarification == nil)
     }
 }
+
+extension DotCompoundBudgetTests {
+    @Test func explicitFunctionBindingIsAtomicAndScopeBounded() throws {
+        let f = Examples()
+        let q = "Где я храню инструмент для измерения температуры?"
+        let rows = try f.snapshot([
+            Draft("Для измерения температуры я использую термометр."),
+            Draft("Свой термометр я храню в футляре."),
+            Draft("Для измерения длины я использую рулетку."),
+            Draft("Свою рулетку я храню в коробке."),
+            Draft("Мой рюкзак весит 800 г.")
+        ]).records
+        let good = PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now)
+        #expect(Set(good.ids) == Set(rows.prefix(2).map(\.id)))
+        #expect(good.payload.contains("термометр") && good.payload.contains("футляре"))
+        #expect(PersonalContext.retrieve(q, records: Array(rows.dropFirst()), mode: .local, now: f.now) == .empty)
+        #expect(PersonalContext.retrieve(q, records: [rows[0]] + Array(rows.dropFirst(2)), mode: .local, now: f.now) == .empty)
+        var revoked = rows
+        revoked[0].clearRestoredPermissions()
+        #expect(PersonalContext.retrieve(q, records: revoked, mode: .local, now: f.now) == .empty)
+        let combined = PersonalContext.retrieve(String(q.dropLast()) + " и сколько весит мой рюкзак?", records: rows, mode: .local, now: f.now)
+        #expect(Set(combined.ids) == Set([rows[0].id, rows[1].id, rows[4].id]))
+        let conflict = try f.snapshot([
+            Draft("Для измерения температуры я использую термометр."),
+            Draft("Для измерения температуры я использую пирометр."),
+            Draft("Свой термометр я храню в футляре.")
+        ]).records
+        #expect(PersonalContext.retrieve(q, records: conflict, mode: .local, now: f.now) == .empty)
+        let denied = try f.snapshot([
+            Draft("Для измерения температуры я не использую термометр."),
+            Draft("Свой термометр я храню в футляре.")
+        ]).records
+        #expect(PersonalContext.retrieve(q, records: denied, mode: .local, now: f.now) == .empty)
+        let otherOwner = try f.snapshot([
+            Draft("Для измерения температуры я использую термометр."),
+            Draft("Мой брат хранит термометр в футляре.")
+        ]).records
+        #expect(PersonalContext.retrieve(q, records: otherOwner, mode: .local, now: f.now) == .empty)
+        for falseProperty in ["Я храню футляр для термометра в ящике.",
+                              "В футляре брат хранит свой термометр.",
+                              "Свой термометр я храню не в футляре."] {
+            let mismatch = try f.snapshot([
+                Draft("Для измерения температуры я использую термометр."),
+                Draft(falseProperty)
+            ]).records
+            #expect(PersonalContext.retrieve(q, records: mismatch, mode: .local, now: f.now) == .empty)
+        }
+        let negativeBinding = try f.snapshot([
+            Draft("Для измерения температуры я использую не термометр."),
+            Draft("Свой термометр я храню в футляре.")
+        ]).records
+        #expect(PersonalContext.retrieve(q, records: negativeBinding, mode: .local, now: f.now) == .empty)
+    }
+}
+
+extension DotCompoundBudgetTests {
+    @Test func carriedSubjectProofCanSurviveWeakPronounVector() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Дедушка мне подарил шахматы."),
+            Draft("Я убираю шахматы в шкаф.")
+        ] + (1...22).map { Draft("Коробка №\($0) хранится в архиве.") }).records
+        let q = "Кто мне подарил шахматы и где храню их?"
+        let clauses = MemoryRanker.clauses(q)
+        #expect(clauses.count == 2)
+        let dense = Dictionary(uniqueKeysWithValues: rows.enumerated().map { i,r in
+            (r.id, i == 1 ? 0.1 : 0.8 - Double(i)/1000)
+        })
+        let actual = PersonalContext.select(q, PersonalContext.authorizedRows(rows, mode: .local, audience: nil, now: f.now),
+            .local, nil, f.now, cached: [:], similarities: [clauses[1]:dense])
+        #expect(Set(actual.ids) == Set(rows.prefix(2).map(\.id)))
+        var revoked = rows
+        revoked[1].clearRestoredPermissions()
+        let absent = PersonalContext.select(q, PersonalContext.authorizedRows(revoked, mode: .local, audience: nil, now: f.now),
+            .local, nil, f.now, cached: [:], similarities: [clauses[1]:dense])
+        #expect(absent.ids == [rows[0].id])
+    }
+}

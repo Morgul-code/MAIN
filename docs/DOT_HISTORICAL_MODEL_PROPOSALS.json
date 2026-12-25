@@ -1,0 +1,449 @@
+{
+  "fixture_sha256": "4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b",
+  "model": "qwen3.5:4b-q4_K_M",
+  "digest": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+  "blocks": [
+    {
+      "offset": 0,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          4
+        ],
+        [],
+        [
+          12
+        ],
+        [],
+        [
+          18,
+          52,
+          36,
+          40
+        ]
+      ],
+      "seconds": 126.91708265699981,
+      "eval_count": 51,
+      "prompt_eval_count": 1847
+    },
+    {
+      "offset": 6,
+      "valid": true,
+      "answers": [
+        [
+          8
+        ],
+        [
+          4,
+          11,
+          30
+        ],
+        [
+          17,
+          45,
+          48
+        ],
+        [
+          23
+        ],
+        [
+          16,
+          42
+        ],
+        [
+          14
+        ]
+      ],
+      "seconds": 48.14650953099999,
+      "eval_count": 67,
+      "prompt_eval_count": 1858
+    },
+    {
+      "offset": 12,
+      "valid": true,
+      "answers": [
+        [],
+        [],
+        [],
+        [
+          9,
+          23
+        ],
+        [
+          21
+        ],
+        [
+          40
+        ]
+      ],
+      "seconds": 32.98015835199976,
+      "eval_count": 43,
+      "prompt_eval_count": 1850
+    },
+    {
+      "offset": 18,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          52
+        ],
+        [
+          49
+        ],
+        [
+          14,
+          24
+        ],
+        [
+          36
+        ],
+        [
+          6,
+          37
+        ]
+      ],
+      "seconds": 35.300102099000014,
+      "eval_count": 53,
+      "prompt_eval_count": 1869
+    },
+    {
+      "offset": 24,
+      "valid": true,
+      "answers": [
+        [
+          45,
+          48
+        ],
+        [
+          39
+        ],
+        [
+          40,
+          22
+        ],
+        [
+          50
+        ],
+        [
+          2
+        ],
+        []
+      ],
+      "seconds": 50.433292445000006,
+      "eval_count": 53,
+      "prompt_eval_count": 1840
+    },
+    {
+      "offset": 30,
+      "valid": true,
+      "answers": [
+        [
+          0
+        ],
+        [
+          6
+        ],
+        [
+          2,
+          38
+        ],
+        [
+          19
+        ],
+        [],
+        []
+      ],
+      "seconds": 35.72331287999987,
+      "eval_count": 44,
+      "prompt_eval_count": 1857
+    },
+    {
+      "offset": 36,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          9
+        ],
+        [],
+        [],
+        [],
+        []
+      ],
+      "seconds": 31.250986221999938,
+      "eval_count": 33,
+      "prompt_eval_count": 1825
+    },
+    {
+      "offset": 42,
+      "valid": true,
+      "answers": [
+        [
+          13,
+          11
+        ],
+        [
+          33
+        ],
+        [],
+        [],
+        [
+          27
+        ],
+        []
+      ],
+      "seconds": 40.52159608699958,
+      "eval_count": 44,
+      "prompt_eval_count": 1851
+    },
+    {
+      "offset": 48,
+      "valid": true,
+      "answers": [
+        [
+          16
+        ],
+        [
+          1,
+          21
+        ],
+        [
+          15
+        ],
+        [
+          28
+        ],
+        [],
+        [
+          47
+        ]
+      ],
+      "seconds": 40.8524507369998,
+      "eval_count": 49,
+      "prompt_eval_count": 1836
+    },
+    {
+      "offset": 54,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          38
+        ],
+        [
+          5
+        ],
+        [],
+        [],
+        []
+      ],
+      "seconds": 43.646813415,
+      "eval_count": 36,
+      "prompt_eval_count": 1825
+    },
+    {
+      "offset": 60,
+      "valid": true,
+      "answers": [
+        [
+          19
+        ],
+        [
+          4,
+          30
+        ],
+        [
+          8,
+          28
+        ],
+        [
+          35
+        ],
+        [
+          4,
+          30
+        ],
+        [
+          33
+        ]
+      ],
+      "seconds": 40.996831438999834,
+      "eval_count": 58,
+      "prompt_eval_count": 1832
+    },
+    {
+      "offset": 66,
+      "valid": true,
+      "answers": [
+        [
+          13
+        ],
+        [],
+        [
+          3
+        ],
+        [],
+        [
+          45,
+          33
+        ],
+        [
+          24
+        ]
+      ],
+      "seconds": 36.31298228600008,
+      "eval_count": 46,
+      "prompt_eval_count": 1837
+    },
+    {
+      "offset": 72,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          7
+        ],
+        [
+          27,
+          31
+        ],
+        [],
+        [
+          26
+        ],
+        []
+      ],
+      "seconds": 35.852084238000316,
+      "eval_count": 43,
+      "prompt_eval_count": 1862
+    },
+    {
+      "offset": 78,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          22
+        ],
+        [],
+        [
+          30
+        ],
+        [
+          11
+        ],
+        []
+      ],
+      "seconds": 30.05282724100016,
+      "eval_count": 40,
+      "prompt_eval_count": 1834
+    },
+    {
+      "offset": 84,
+      "valid": true,
+      "answers": [
+        [
+          9
+        ],
+        [
+          31
+        ],
+        [],
+        [],
+        [
+          7
+        ],
+        [
+          50
+        ]
+      ],
+      "seconds": 33.17538531199989,
+      "eval_count": 41,
+      "prompt_eval_count": 1835
+    },
+    {
+      "offset": 90,
+      "valid": true,
+      "answers": [
+        [
+          17
+        ],
+        [
+          52
+        ],
+        [
+          43
+        ],
+        [
+          28,
+          34
+        ],
+        [
+          53
+        ],
+        [
+          48
+        ]
+      ],
+      "seconds": 39.11980615499988,
+      "eval_count": 53,
+      "prompt_eval_count": 1818
+    },
+    {
+      "offset": 96,
+      "valid": true,
+      "answers": [
+        [],
+        [
+          1
+        ],
+        [
+          19
+        ],
+        [
+          42
+        ],
+        [],
+        []
+      ],
+      "seconds": 27.53250131799996,
+      "eval_count": 39,
+      "prompt_eval_count": 1814
+    },
+    {
+      "offset": 102,
+      "valid": true,
+      "answers": [
+        [
+          37
+        ],
+        [],
+        [
+          6,
+          10
+        ],
+        [],
+        [],
+        []
+      ],
+      "seconds": 28.916091316000347,
+      "eval_count": 40,
+      "prompt_eval_count": 1860
+    }
+  ],
+  "complete": true,
+  "metrics": {
+    "exact": 73,
+    "queries": 108,
+    "tp": 65,
+    "expected": 90,
+    "returned": 91,
+    "false_rows": 26,
+    "precision": 0.7142857142857143,
+    "recall": 0.7222222222222222,
+    "correct_empty": 28,
+    "negatives": 36
+  }
+}

@@ -166,3 +166,13 @@ candidate to 92.86%, with correct empty 5/11 to 11/11 and unchanged
 filtering them with current rules removed those two but achieved only
 13/17 recall. No production model integration or fresh independent
 acceptance. Native confirmation of the new code is pending.
+
+A further independent candidate extends [explicit function binding](DOT_FUNCTION_BINDING.md)
+and [historical Qwen candidate analysis](DOT_HISTORICAL_CANDIDATE_FUSION.md):
+the model plus native candidate discovery reaches 81/90 (90%) but only
+64.29% overall precision and 19/36 correct empty. This is unverified
+candidate coverage, **not** accepted retrieval. The original strict
+rule supplement adds no record. Candidate path remains synthetic
+and model proposals remain outside production. 64 portable tests,
+100 legacy lexical questions, 160/160 variation probes pass;
+final real hybrid/native validation pending.

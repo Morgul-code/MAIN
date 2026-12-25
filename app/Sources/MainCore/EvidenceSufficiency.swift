@@ -7,7 +7,7 @@ import Foundation
 struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, eventLocation, location, capability, storage, objectLocation
-        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance
+        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance, databaseUse
     }
     let relation: Relation?
     let subject: Set<String>
@@ -33,7 +33,7 @@ struct EvidenceSufficiency {
     // A named event needs its own explicit venue, not a weekday or a
     // topical preposition ("на репетиции"). Prefer an unambiguous venue
     // noun or a literal location/address marker; unknown venues abstain.
-    private static let venueValue = #"\b(?:в|во|на|у|около|рядом с|возле)\s+(?:(?:[а-яa-z-]+(?:ом|ем|ой|ых|их)|[а-яa-z-]+й)\s+){0,2}(?:зал\w*|спортзал\w*|театр\w*|клуб\w*|библиотек\w*|аудитори\w*|кабинет\w*|школ\w*|стадио\w*|площад\w*|сцен\w*|музе\w*|парк\w*|офис\w*|ресторан\w*|кафе|студи\w*|центре|помещени\w*|дом\w*|корпус\w*)\b"#
+    private static let venueValue = #"\b(?:в|во|на|у|около|рядом с|возле)\s+(?:(?:[а-яa-z-]+(?:ом|ем|ой|ых|их)|[а-яa-z-]+й)\s+){0,2}(?:(?:зал|спортзал|театр|клуб|кабинет|стадион|парк|офис|ресторан|центр|дом|корпус)(?:е|ах|у|а|ом)|библиотек(?:е|ах|у|и|ой)|аудитори(?:и|ях|ю|ей)|школ(?:е|ах|у|ы|ой)|площад(?:и|ях|ь|ью)|сцен(?:е|ах|у|ы|ой)|музе(?:е|ях|й|я)|кафе|студи(?:и|ях|ю|ей)|помещени(?:и|ях|е|я))\b"#
     private static let onset = #"\b(?:начал[аи]?|начина\w*|приступил[аи]?|стал[аи]? заниматься|впервые|с тех пор)\b"#
     private static let explicitlyOther = #"^(?:у )?(?:(?:мой|моя|мои|моего|моей|наш|наша|наши|нашего|нашей)\s+)?(?:друг(?:а|у|ом|е|и|ов)?|подруг(?:а|и|е|у|ой)?|знаком(?:ый|ая|ого|ой|ому)|(?:сосед|коллег|отец|мать|брат|сестр|дед|бабуш|тет|дяд|родител)\w*)\b"#
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
@@ -57,7 +57,12 @@ struct EvidenceSufficiency {
         let using = Intent.capture(#"^как(?:ой|ая|ое|ую|ие|им)\s+([^?!,;]+?)\s+я\s+(?:уже )?(использую|применяю|пользуюсь)\b(?:\s+([^?!,;]+))?"#, q)
         let playing = Intent.capture(#"^на как(?:ом|ой|их)\s+([^?!,;]+?)\s+я\s+уже\s+(играю)\b(?:\s+([^?!,;]+))?"#, q)
         let currentUse = using ?? playing
-        let variety = Self.first(#"^как(?:ой|ого) сорт(?:а)?\s+([^?!,;]+?)(?:\s+я\s+(?:выращиваю|сажаю|развожу)|\s+у меня(?:\s+растет)?|\??$)"#, q)
+        let varietyQuery = Intent.capture(#"^как(?:ой|ого) сорт(?:а)?\s+([^?!,;]+?)(?:\s+я\s+(выращиваю|сажаю|развожу|люблю|предпочитаю)|\s+у меня(?:\s+растет)?)?\??$"#, q)
+        let variety = varietyQuery?.first
+        let databaseUse = currentUse.map { $0[1] == "использую" &&
+            Self.matches(#"^(?:субд|базу данных|систему управления базами данных)$"#, $0[0]) &&
+            !SearchTerms.tokens($0[2]).isEmpty } ?? false
+        let sweetsPreference = Self.matches(#"^какие (?:сладости|десерты) (?:мне нравятся|я люблю|я предпочитаю)\b"#, q)
         let provenance = Self.first(#"^от кого у (?:меня|нас) ([^?!,;]+)"#, q)
         let objectPlace = Self.first(#"^где (?:находится|находятся) (?:мой |моя |мое |мои )?([^?!,;]+)"#, q)
         // A past action asks for its own time, not any topical date.
@@ -99,7 +104,7 @@ struct EvidenceSufficiency {
             ?? Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
         var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
         if let completed { phrase = completed.last }
-        if let currentUse { phrase = currentUse[0] + " " + currentUse[2] }
+        if let currentUse { phrase = databaseUse ? currentUse[2] : currentUse[0] + " " + currentUse[2] }
         if let variety { phrase = variety }
         if let provenance { phrase = provenance }
         if phrase == nil, let measure, [.mass, .volume, .price, .temperature, .dimension].contains(measure.0) {
@@ -220,16 +225,38 @@ struct EvidenceSufficiency {
             r = .completedAction
             let action = NSRegularExpression.escapedPattern(for: completed[0]) + #"(?:ла|ли|л)\b"#
             predicate = #"\b(?:я (?:(?:уже|еще|пока|не) )*"# + action + "|" + action + #" я)\b"#
+        } else if databaseUse {
+            r = .databaseUse
+            // A named DBMS can instantiate the class without spelling
+            // out its generic noun. Require an actual use assertion in
+            // the named project and an explicit database product name.
+            predicate = #"\b(?:использую|используется|применяю|применяется)\b"#
+            patterns = [#"\b(?:postgresql|postgres|mysql|mariadb|sqlite|oracle database|sql server|mongodb|redis|cockroachdb|mssql|clickhouse|firebird|duckdb|cassandra|couchdb)\b"#]
         } else if let currentUse {
             r = .currentUse
             let action = NSRegularExpression.escapedPattern(for: currentUse[1])
             predicate = "\\b" + action + #"\b"#
+            // Actual first-person work in a named digital tool is a
+            // direct use assertion, not a derivational topic guess.
+            if currentUse[1] == "использую",
+               Self.matches(#"\b(?:редактор\w*|программ\w*|приложени\w*|браузер\w*|сред[ау] разработки)\b"#, currentUse[0]) {
+                predicate = (predicate ?? "") + #"|\bработаю (?:в|на|с)\b"#
+            }
         } else if let variety, let plant = variety.split(separator: " ").last {
             r = .variety
+            if let action = varietyQuery?.last, ["люблю", "предпочитаю"].contains(action) {
+                predicate = #"\b(?:любим\w*|люблю|предпочитаю|нравится|нравятся)\b"#
+            } else if let action = varietyQuery?.last, !action.isEmpty {
+                predicate = #"\b(?:выращиваю|сажаю|развожу|у меня раст\w*)\b"#
+            }
             let root = NSRegularExpression.escapedPattern(for: RussianInflection.key(String(plant)))
             let value = #"(?!(?:не|неизвест\w*|неопредел\w*|какой|указан\w*|записан\w*|выбран\w*|будет)\b)[а-яa-z][а-яa-z-]+\b"#
             patterns = [#"\b"# + root + #"\w*\s+сорта\s+"# + value,
                         #"\bсорт\s+"# + root + #"\w*\s*(?:—|:)\s*"# + value]
+        } else if sweetsPreference {
+            r = .restrictedCategory
+            predicate = #"\b(?:мне нрав[ия]тся|я люблю|я предпочитаю|мой любимый|мои любимые|моя любимая|мое любимое)\b"#
+            patterns = [#"\b(?:десерт\w*|сладост\w*|пирог\w*|торт\w*|пирож\w*|морожен\w*|булоч\w*|печень\w*|цукат\w*|шоколад\w*|конфет\w*|мармелад\w*|зефир\w*|пастил\w*|леденц\w*|пахлав\w*|халв\w*)\b"#]
         } else if cause {
             r = .cause
             patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
@@ -281,7 +308,7 @@ struct EvidenceSufficiency {
         return spans.contains { span in
             let words = span.trimmingCharacters(in: .whitespaces)
             if Self.matches(Self.explicitlyOther, words) {
-                if relation == .count || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income { return false }
+                if relation == .count || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income || relation == .databaseUse { return false }
                 if let ownerAction, relation != .donor {
                     let actual = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, span).map(RussianInflection.verbKey)
                     if actual != ownerAction { return false }
@@ -291,12 +318,16 @@ struct EvidenceSufficiency {
             let terms = SearchTerms.tokens(span)
             if relation != .count && !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
+            if relation == .databaseUse {
+                if Self.matches(#"\b(?:не (?:использу\w*|применя\w*)|если|возможно|планиру\w*|собираюсь|но)\b|,\s*а\s+"#, span) { return false }
+            }
+            if relation == .restrictedCategory && Self.matches(#"\bне (?:нрав\w*|люблю|предпочитаю|выращиваю|готовлю|ем|покупаю|собираю)\b"#, span) { return false }
             if relation == .completedAction || relation == .currentUse {
                 // A mere intention or hypothetical is not proof of actual
                 // action. For explicit completion questions a factual negative
                 // ("я еще не ...") may answer the yes/no question.
                 if Self.matches(#"\b(?:если|хочу|планиру\w*|попробую|собираюсь|намерен\w*|мог\w* бы|возможно|наверное)\b"#, span) { return false }
-                if relation == .currentUse && Self.matches(#"\bне (?:использую|применяю|пользуюсь|играю)\b"#, span) { return false }
+                if relation == .currentUse && Self.matches(#"\bне (?:использую|применяю|пользуюсь|играю|работаю)\b"#, span) { return false }
             }
             if relation == .eventLocation || relation == .objectLocation {
                 // Refuse negated and hypothetical places, even when they

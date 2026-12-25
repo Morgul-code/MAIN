@@ -300,6 +300,8 @@ extension TypedEvidenceTests {
                      "Репетиция оркестра после концерта в зале.",
                      "Репетиция оркестра возможно в зале.",
                      "Репетиция оркестра не в зале.",
+                     "Репетиция оркестра в домашнем расписании.",
+                     "Репетиция оркестра в клубном расписании.",
                      "Место репетиции оркестра неизвестно."] {
             #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
         }
@@ -360,6 +362,11 @@ extension TypedEvidenceTests {
                      "Я планирую использовать кисть для лакировки дерева."] {
             #expect(!use.permits(SearchTerms(Draft(text))), "\(text)")
         }
+        let software = EvidenceSufficiency("Какой редактор я использую?")
+        #expect(software.permits(SearchTerms(Draft("Я работаю в редакторе Inkscape."))))
+        #expect(!software.permits(SearchTerms(Draft("Мой друг работает в редакторе Gimp."))))
+        #expect(!software.permits(SearchTerms(Draft("Я не работаю в редакторе Inkscape."))))
+        #expect(!software.permits(SearchTerms(Draft("Я работаю в мастерской."))))
         let playing = EvidenceSufficiency("На какой гитаре я уже играю?")
         #expect(playing.relation == .currentUse)
         #expect(playing.permits(SearchTerms(Draft("Я играю на классической гитаре."))))
@@ -375,7 +382,13 @@ extension TypedEvidenceTests {
         #expect(!proof.permits(SearchTerms(Draft("Я выращиваю малину сорта Арбат."))))
         #expect(!proof.permits(SearchTerms(Draft("Я поливаю смородину."))))
         #expect(!proof.permits(SearchTerms(Draft("Сорт смородины я пока выбираю."))))
-        #expect(proof.permits(SearchTerms(Draft("Сорт смородины: Селеченская."))))
+        #expect(!proof.permits(SearchTerms(Draft("Сорт смородины: Селеченская."))))
+        let bare = EvidenceSufficiency("Какой сорт смородины?")
+        #expect(bare.permits(SearchTerms(Draft("Сорт смородины: Селеченская."))))
+        let favorite = EvidenceSufficiency("Какой сорт яблок я люблю?")
+        #expect(favorite.permits(SearchTerms(Draft("Мой любимый сорт яблок — Антоновка."))))
+        #expect(!favorite.permits(SearchTerms(Draft("Я выращиваю яблоки сорта Антоновка."))))
+        #expect(!proof.permits(SearchTerms(Draft("Мой любимый сорт смородины — Селеченская."))))
         let f = Examples()
         let rows = try f.snapshot([Draft("Сорт смородины не записан."),
                                    Draft("Я выращиваю малину сорта Арбат.")]).records
@@ -419,5 +432,27 @@ extension TypedEvidenceTests {
         }
         let gift = EvidenceSufficiency("Кто подарил мне настольную лампу?")
         #expect(!gift.permits(SearchTerms(Draft("Я купил настольную лампу у соседа."))))
+    }
+}
+
+extension TypedEvidenceTests {
+    @Test func namedDatabaseClassAndFavoriteSweetHaveDirectEvidence() throws {
+        let q = "Какую СУБД я использую в Орионе?"
+        let proof = EvidenceSufficiency(q)
+        #expect(proof.relation == .databaseUse)
+        #expect(proof.permits(SearchTerms(Draft("В моем проекте Орион используется SQLite."))))
+        for text in ["В моем проекте Вектор используется SQLite.",
+                     "В Орионе не используется SQLite.",
+                     "В Орионе используется Krita.",
+                     "Мой брат использует SQLite в Орионе.",
+                     "В Орионе используется SQL."] {
+            #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        let sweets = EvidenceSufficiency("Какие сладости мне нравятся?")
+        #expect(sweets.relation == .restrictedCategory)
+        #expect(sweets.permits(SearchTerms(Draft("Мне нравится фруктовый мармелад."))))
+        #expect(!sweets.permits(SearchTerms(Draft("Мне не нравится мармелад."))))
+        #expect(!sweets.permits(SearchTerms(Draft("Моему другу нравится мармелад."))))
+        #expect(!sweets.permits(SearchTerms(Draft("Мне нравится луковый суп."))))
     }
 }

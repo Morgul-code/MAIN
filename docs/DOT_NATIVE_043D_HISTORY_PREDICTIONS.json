@@ -1,0 +1,829 @@
+{
+  "commit": "043d351ff84c28a5a1c3a38a45dfa1fe42547af8",
+  "run": 51777099489,
+  "job": 160073744260,
+  "fixture_sha256": "4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b",
+  "predictions": [
+    {
+      "i": 0,
+      "us": 72436345,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 1,
+      "us": 2361164,
+      "clarification": false,
+      "ids": [
+        4
+      ]
+    },
+    {
+      "i": 2,
+      "us": 4114064,
+      "clarification": false,
+      "ids": [
+        49
+      ]
+    },
+    {
+      "i": 3,
+      "us": 3949373,
+      "clarification": false,
+      "ids": [
+        12
+      ]
+    },
+    {
+      "i": 4,
+      "us": 1379324,
+      "clarification": false,
+      "ids": [
+        18
+      ]
+    },
+    {
+      "i": 5,
+      "us": 1451924,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 6,
+      "us": 1405814,
+      "clarification": false,
+      "ids": [
+        8
+      ]
+    },
+    {
+      "i": 7,
+      "us": 1708198,
+      "clarification": false,
+      "ids": [
+        4
+      ]
+    },
+    {
+      "i": 8,
+      "us": 3000876,
+      "clarification": false,
+      "ids": [
+        17,
+        48
+      ]
+    },
+    {
+      "i": 9,
+      "us": 1580202,
+      "clarification": false,
+      "ids": [
+        23
+      ]
+    },
+    {
+      "i": 10,
+      "us": 2374165,
+      "clarification": false,
+      "ids": [
+        15,
+        42
+      ]
+    },
+    {
+      "i": 11,
+      "us": 1286589,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 12,
+      "us": 538,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 13,
+      "us": 71553256,
+      "clarification": false,
+      "ids": [
+        44
+      ]
+    },
+    {
+      "i": 14,
+      "us": 1428250,
+      "clarification": false,
+      "ids": [
+        38
+      ]
+    },
+    {
+      "i": 15,
+      "us": 3376468,
+      "clarification": false,
+      "ids": [
+        23
+      ]
+    },
+    {
+      "i": 16,
+      "us": 1484183,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 17,
+      "us": 1538834,
+      "clarification": false,
+      "ids": [
+        40
+      ]
+    },
+    {
+      "i": 18,
+      "us": 1948943,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 19,
+      "us": 3436847,
+      "clarification": false,
+      "ids": [
+        52,
+        51
+      ]
+    },
+    {
+      "i": 20,
+      "us": 1367586,
+      "clarification": false,
+      "ids": [
+        43
+      ]
+    },
+    {
+      "i": 21,
+      "us": 2398108,
+      "clarification": false,
+      "ids": [
+        24
+      ]
+    },
+    {
+      "i": 22,
+      "us": 1470340,
+      "clarification": false,
+      "ids": [
+        36,
+        42
+      ]
+    },
+    {
+      "i": 23,
+      "us": 2734927,
+      "clarification": false,
+      "ids": [
+        10,
+        51
+      ]
+    },
+    {
+      "i": 24,
+      "us": 2085304,
+      "clarification": false,
+      "ids": [
+        45
+      ]
+    },
+    {
+      "i": 25,
+      "us": 1371,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 26,
+      "us": 70405426,
+      "clarification": false,
+      "ids": [
+        22,
+        40
+      ]
+    },
+    {
+      "i": 27,
+      "us": 1274525,
+      "clarification": false,
+      "ids": [
+        50
+      ]
+    },
+    {
+      "i": 28,
+      "us": 1182832,
+      "clarification": false,
+      "ids": [
+        2
+      ]
+    },
+    {
+      "i": 29,
+      "us": 1545129,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 30,
+      "us": 1764677,
+      "clarification": false,
+      "ids": [
+        15
+      ]
+    },
+    {
+      "i": 31,
+      "us": 1469724,
+      "clarification": false,
+      "ids": [
+        6,
+        40
+      ]
+    },
+    {
+      "i": 32,
+      "us": 2549014,
+      "clarification": false,
+      "ids": [
+        2,
+        38
+      ]
+    },
+    {
+      "i": 33,
+      "us": 2155712,
+      "clarification": false,
+      "ids": [
+        34,
+        19
+      ]
+    },
+    {
+      "i": 34,
+      "us": 1943713,
+      "clarification": false,
+      "ids": [
+        7
+      ]
+    },
+    {
+      "i": 35,
+      "us": 1475604,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 36,
+      "us": 1502944,
+      "clarification": false,
+      "ids": [
+        10
+      ]
+    },
+    {
+      "i": 37,
+      "us": 2221713,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 38,
+      "us": 1235726,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 39,
+      "us": 1815466,
+      "clarification": false,
+      "ids": [
+        43
+      ]
+    },
+    {
+      "i": 40,
+      "us": 1228327,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 41,
+      "us": 1462429,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 42,
+      "us": 8311056,
+      "clarification": false,
+      "ids": [
+        13,
+        11
+      ]
+    },
+    {
+      "i": 43,
+      "us": 1524824,
+      "clarification": false,
+      "ids": [
+        33
+      ]
+    },
+    {
+      "i": 44,
+      "us": 2753459,
+      "clarification": false,
+      "ids": [
+        3,
+        44
+      ]
+    },
+    {
+      "i": 45,
+      "us": 1300575,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 46,
+      "us": 1386903,
+      "clarification": false,
+      "ids": [
+        27
+      ]
+    },
+    {
+      "i": 47,
+      "us": 1063120,
+      "clarification": false,
+      "ids": [
+        35
+      ]
+    },
+    {
+      "i": 48,
+      "us": 1869494,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 49,
+      "us": 2815946,
+      "clarification": false,
+      "ids": [
+        1
+      ]
+    },
+    {
+      "i": 50,
+      "us": 1197121,
+      "clarification": false,
+      "ids": [
+        15
+      ]
+    },
+    {
+      "i": 51,
+      "us": 1210058,
+      "clarification": false,
+      "ids": [
+        28
+      ]
+    },
+    {
+      "i": 52,
+      "us": 1481260,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 53,
+      "us": 1306350,
+      "clarification": false,
+      "ids": [
+        47
+      ]
+    },
+    {
+      "i": 54,
+      "us": 1184177,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 55,
+      "us": 1306398,
+      "clarification": false,
+      "ids": [
+        38
+      ]
+    },
+    {
+      "i": 56,
+      "us": 1857203,
+      "clarification": false,
+      "ids": [
+        27
+      ]
+    },
+    {
+      "i": 57,
+      "us": 1800077,
+      "clarification": false,
+      "ids": [
+        34
+      ]
+    },
+    {
+      "i": 58,
+      "us": 1240232,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 59,
+      "us": 1827913,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 60,
+      "us": 1178997,
+      "clarification": false,
+      "ids": [
+        19
+      ]
+    },
+    {
+      "i": 61,
+      "us": 1335447,
+      "clarification": false,
+      "ids": [
+        45
+      ]
+    },
+    {
+      "i": 62,
+      "us": 2390702,
+      "clarification": false,
+      "ids": [
+        28,
+        8
+      ]
+    },
+    {
+      "i": 63,
+      "us": 1282058,
+      "clarification": false,
+      "ids": [
+        35
+      ]
+    },
+    {
+      "i": 64,
+      "us": 1571198,
+      "clarification": false,
+      "ids": [
+        30
+      ]
+    },
+    {
+      "i": 65,
+      "us": 1931850,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 66,
+      "us": 1791901,
+      "clarification": false,
+      "ids": [
+        13
+      ]
+    },
+    {
+      "i": 67,
+      "us": 1241484,
+      "clarification": false,
+      "ids": [
+        25
+      ]
+    },
+    {
+      "i": 68,
+      "us": 1275330,
+      "clarification": false,
+      "ids": [
+        3
+      ]
+    },
+    {
+      "i": 69,
+      "us": 1396602,
+      "clarification": false,
+      "ids": [
+        29
+      ]
+    },
+    {
+      "i": 70,
+      "us": 2305733,
+      "clarification": false,
+      "ids": [
+        45,
+        33
+      ]
+    },
+    {
+      "i": 71,
+      "us": 1458450,
+      "clarification": false,
+      "ids": [
+        24
+      ]
+    },
+    {
+      "i": 72,
+      "us": 3350626,
+      "clarification": false,
+      "ids": [
+        49
+      ]
+    },
+    {
+      "i": 73,
+      "us": 1381315,
+      "clarification": false,
+      "ids": [
+        26
+      ]
+    },
+    {
+      "i": 74,
+      "us": 2516834,
+      "clarification": false,
+      "ids": [
+        27,
+        31
+      ]
+    },
+    {
+      "i": 75,
+      "us": 955,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 76,
+      "us": 75198833,
+      "clarification": false,
+      "ids": [
+        26
+      ]
+    },
+    {
+      "i": 77,
+      "us": 1782799,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 78,
+      "us": 1403811,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 79,
+      "us": 1162422,
+      "clarification": false,
+      "ids": [
+        22
+      ]
+    },
+    {
+      "i": 80,
+      "us": 2056465,
+      "clarification": false,
+      "ids": [
+        12
+      ]
+    },
+    {
+      "i": 81,
+      "us": 4977982,
+      "clarification": false,
+      "ids": [
+        30
+      ]
+    },
+    {
+      "i": 82,
+      "us": 1349301,
+      "clarification": false,
+      "ids": [
+        11
+      ]
+    },
+    {
+      "i": 83,
+      "us": 1884704,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 84,
+      "us": 1206699,
+      "clarification": false,
+      "ids": [
+        51
+      ]
+    },
+    {
+      "i": 85,
+      "us": 1399836,
+      "clarification": false,
+      "ids": [
+        31
+      ]
+    },
+    {
+      "i": 86,
+      "us": 1375235,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 87,
+      "us": 1488614,
+      "clarification": false,
+      "ids": [
+        8
+      ]
+    },
+    {
+      "i": 88,
+      "us": 1715970,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 89,
+      "us": 2304463,
+      "clarification": false,
+      "ids": [
+        50
+      ]
+    },
+    {
+      "i": 90,
+      "us": 1196108,
+      "clarification": false,
+      "ids": [
+        17
+      ]
+    },
+    {
+      "i": 91,
+      "us": 1234510,
+      "clarification": false,
+      "ids": [
+        52
+      ]
+    },
+    {
+      "i": 92,
+      "us": 1151244,
+      "clarification": false,
+      "ids": [
+        43
+      ]
+    },
+    {
+      "i": 93,
+      "us": 1162220,
+      "clarification": false,
+      "ids": [
+        34
+      ]
+    },
+    {
+      "i": 94,
+      "us": 1549006,
+      "clarification": false,
+      "ids": [
+        53
+      ]
+    },
+    {
+      "i": 95,
+      "us": 1338279,
+      "clarification": false,
+      "ids": [
+        48
+      ]
+    },
+    {
+      "i": 96,
+      "us": 1483274,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 97,
+      "us": 1912023,
+      "clarification": false,
+      "ids": [
+        1
+      ]
+    },
+    {
+      "i": 98,
+      "us": 1228156,
+      "clarification": false,
+      "ids": [
+        19
+      ]
+    },
+    {
+      "i": 99,
+      "us": 1217299,
+      "clarification": false,
+      "ids": [
+        42
+      ]
+    },
+    {
+      "i": 100,
+      "us": 1156861,
+      "clarification": false,
+      "ids": [
+        14
+      ]
+    },
+    {
+      "i": 101,
+      "us": 1087433,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 102,
+      "us": 1227168,
+      "clarification": false,
+      "ids": [
+        51
+      ]
+    },
+    {
+      "i": 103,
+      "us": 1793557,
+      "clarification": false,
+      "ids": []
+    },
+    {
+      "i": 104,
+      "us": 1283709,
+      "clarification": false,
+      "ids": [
+        10
+      ]
+    },
+    {
+      "i": 105,
+      "us": 5001748,
+      "clarification": false,
+      "ids": [
+        7,
+        50
+      ]
+    },
+    {
+      "i": 106,
+      "us": 1805237,
+      "clarification": false,
+      "ids": [
+        27
+      ]
+    },
+    {
+      "i": 107,
+      "us": 1998702,
+      "clarification": false,
+      "ids": [
+        12
+      ]
+    }
+  ]
+}

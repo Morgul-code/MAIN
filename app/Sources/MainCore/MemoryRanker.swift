@@ -73,6 +73,61 @@ enum MemoryRanker {
         Array(allClauses(question).prefix(clauseLimit))
     }
 
+    // A description can identify an object through an explicit function
+    // statement. This limited two-record bridge does not treat arbitrary
+    // semantic similarity or a model-suggested object name as identity.
+    // The full authorized scope is inspected so ambiguous bindings or
+    // properties cannot be resolved by ranking only a convenient subset.
+    private static func describedStorage(_ clause: String, _ rows: [(Record, Draft)]) -> EvidenceGroup? {
+        let pattern = #"^где (?:я )?(?:храню|хранится|хранятся|лежит|лежат|держу) (?:свой |мой )?(?:инструмент|устройство|приспособление|предмет|вещь) для ([^?!,;]+)\??$"#
+        guard let description = Intent.capture(pattern, clause)?.first else { return nil }
+        let purpose = SearchTerms.tokens(description)
+        guard purpose.count >= 2 else { return nil }
+        var bindings: [(Int, String, Set<String>)] = []
+        let function = #"^для ([^.!?;]+?) (?:я )?(?:использую|применяю) ([^.!?;]+?)[.!]?$"#
+        let uncertain = #"\b(?:не|никогда|если|возможно|наверное|хочу|планиру\w*|собираюсь|или)\b"#
+        for (i, row) in rows.enumerated() where row.1.kind == .fact {
+            let text = row.1.text.normalized
+            guard Intent.capture(uncertain, text) == nil,
+                  let match = Intent.capture(function, text), match.count == 2,
+                  purpose.isSubset(of: SearchTerms.tokens(match[0])),
+                  Intent.capture(#"\b(?:и|или|что-то|какой-то|инструмент|устройство|предмет|вещь)\b"#, match[1]) == nil else { continue }
+            let entity = SearchTerms.tokens(match[1])
+            guard !entity.isEmpty, entity.count <= 4 else { continue }
+            bindings.append((i, match[1], entity))
+        }
+        guard bindings.count == 1, let binding = bindings.first else { return nil }
+        let question = "Где находится " + binding.1
+        let evidence = EvidenceSufficiency(question)
+        let checks = SearchTerms.Requirements(question, typedRelation: evidence.relation)
+        guard evidence.relation == .objectLocation, evidence.subject == binding.2 else { return nil }
+        let properties = rows.indices.filter { j in
+            let draft = rows[j].1
+            guard j != binding.0, draft.kind == .fact else { return false }
+            let text = draft.text.normalized
+            let terms = SearchTerms(draft)
+            // Match the actual grammatical storage object, not just a
+            // topical token ("футляр для термометра" is not the thermometer).
+            // Restrict indirect proof to compact, explicit owner assertions.
+            let place = #"(?:в|во|на|у|под|около|возле|между|рядом с)\s+"#
+            let reversed = Intent.capture(#"^([^.!?;]+?) я (?:храню|держу)\s+"# + place, text)?.first
+            let forward = Intent.capture(#"^я (?:храню|держу)\s+([^.!?;]+?)\s+"# + place, text)?.first
+            let possessed = Intent.capture(#"^((?:мой|моя|мое|мои) [^.!?;]+?) (?:лежит|хранится|находится)\s+"# + place, text)?.first
+            guard let object = reversed ?? forward ?? possessed,
+                  Intent.capture(#"^[^.!?;]+[.!]?$"#, text) != nil,
+                  Intent.capture(uncertain, text) == nil else { return false }
+            let name = object.replacingOccurrences(of: #"^(?:мой|моя|мое|мои|свой|своя|свое|свои) "#, with: "", options: .regularExpression)
+            return SearchTerms.tokens(name) == binding.2 &&
+                binding.2.isSubset(of: terms.words) && checks.permits(terms) && evidence.permits(terms)
+        }
+        guard properties.count == 1, let property = properties.first else { return nil }
+        let link = rows[binding.0], value = rows[property]
+        return EvidenceGroup(required: [
+            Hit(record: link.0, data: link.1, score: 0, matched: purpose),
+            Hit(record: value.0, data: value.1, score: 0, matched: binding.2)
+        ], optional: [])
+    }
+
     static func rank(_ question: String, _ rows: [(Record, Draft)], _ now: Date,
                      cached: [UUID: SearchTerms], similarities: [String: [UUID: Double]]) -> (hits: [Hit], ambiguous: Bool, exceedsBudget: Bool) {
         let generic = SearchTerms.tokens("предпочитать день место делать первый второй дом брать нравиться часто любимый получать")
@@ -132,7 +187,12 @@ enum MemoryRanker {
                     entry.topic.isDisjoint(with: match) && entry.metadata.isDisjoint(with: match)
                 let ordinary = !genericOnly && (!match.isEmpty || dated || semantic) && !weakVector
                 if !ordinary {
-                    guard semanticWindow.contains(record.id), draft.kind == .fact,
+                    // A referential typed clause already has an explicit
+                    // subject carried from the previous request. Its unique
+                    // exact direct proof may be missed by the dense window
+                    // because the current clause contains only a pronoun.
+                    let carried = proof.refersBack && !proof.subject.isEmpty && proof.subject.isSubset(of: entry.words)
+                    guard semanticWindow.contains(record.id) || carried, draft.kind == .fact,
                           proof.relation != nil, !proof.subject.isEmpty,
                           proof.subject.isSubset(of: entry.words), proof.permits(entry) else { continue }
                 }
@@ -158,7 +218,10 @@ enum MemoryRanker {
                 if $0.record.updated != $1.record.updated { return $0.record.updated > $1.record.updated }
                 return $0.record.id.uuidString < $1.record.id.uuidString
             }
-            guard !candidates.isEmpty || !directFallback.isEmpty else { continue }
+            guard !candidates.isEmpty || !directFallback.isEmpty else {
+                if let group = describedStorage(clause, rows) { groups.append(group) }
+                continue
+            }
             var linkedAnswer = false
             // Follow at most one explicit name binding inside this permission scope.
             // A lookup by nickname may need both the name and a property of the object.
@@ -191,6 +254,10 @@ enum MemoryRanker {
                 return proof.permits(terms)
             }
             guard let first = sufficient.first else {
+                if directFallback.isEmpty, let group = describedStorage(clause, rows) {
+                    groups.append(group)
+                    continue
+                }
                 // One directly proven record may rescue a failed discovery.
                 // Multiple fallback facts are not silently treated as a
                 // single verified answer; preserve the ordinary no-result path.

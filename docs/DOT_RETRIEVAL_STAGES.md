@@ -129,7 +129,7 @@ passed (one live opt-in skipped; separately actual live suite 7/7),
 signed release bundle, synthetic app restart and isolated embedding
 recovery passed. The frozen historical corpus scored 70/108 exact,
 69/90 recall (76.67%), 69/79 positive precision (87.34%), 69/94 overall
-precision (73.40%), 15 false rows, 21/36 correct empty (58.33%).
+precision (73.40%), 15 false rows on empty questions (25 false rows overall), 21/36 correct empty (58.33%).
 The portable and native corpus metrics differ by one negative case;
 no rounding or platform substitution. First development 72/72 exact,
 second 56/58, third 48/48, totaling 176/178 exact, 143/145 relevant

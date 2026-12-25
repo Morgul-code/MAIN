@@ -1,7 +1,17 @@
 import unittest
-from dot_stage_trace import stage_report
+from pathlib import Path
+from dot_stage_trace import stage_report, instrument_ranker
 
 class StageReportTests(unittest.TestCase):
+    def test_trace_anchor_preserves_function_fallback(self):
+        path = Path(__file__).resolve().parents[1] / "app/Sources/MainCore/MemoryRanker.swift"
+        source = path.read_text()
+        trace = instrument_ranker(source)
+        self.assertIn('print("DOTSTAGE"', trace)
+        self.assertIn('print("DOTPACK"', trace)
+        self.assertEqual(source.count('if let group = describedStorage(clause, rows)'), trace.count('if let group = describedStorage(clause, rows)'))
+        self.assertIn('guard !candidates.isEmpty || !directFallback.isEmpty else {', trace)
+
     def test_loss_accounting_and_gated(self):
         data = {"facts": ["a", "b", "c", "d", "e", "f", "g"],
                 "cases": [{"ids": list(range(7)), "group": "pair"}, {"ids": [0], "group": "single"}]}
