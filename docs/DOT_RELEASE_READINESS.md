@@ -3,12 +3,12 @@
 2026-12-25. This branch is a synthetic-data local alpha, **not approved for
 personal data, real external operations, or M4**. Branch is separate
 from main. Latest completed native run as of this report:
-[51713193732](https://github.com/Morgul-code/MAIN/actions/runs/51713193732),
-commit 95c4ccd4c981854cd1c59d7414bf24b9cbc720bf.
+[51719673396](https://github.com/Morgul-code/MAIN/actions/runs/51719673396),
+commit da69c7153bead31fceeb65f3bd9b829c59d9cc9f.
 
 ## Verified technical advances
 
-- 212 tests in 49 suites vs baseline 159 tests/4 failures, same native
+- 216 tests in 51 suites vs baseline 159 tests/4 failures, same native
   macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
   and restart with synthetic state passed; no physical MacBook test.
 - Retrieval: deterministic Russian inflection, subject/predicate/typed
@@ -24,9 +24,14 @@ commit 95c4ccd4c981854cd1c59d7414bf24b9cbc720bf.
   on CI Mac); pending deletion suspends personalization.
 - Local operation status, source permission/revocation, oversize backup
   recovery and explicit omitted plan items tested on native Mac runner.
-- Two experimental verification methods rejected: Qwen3 1.7B partial
+- Clarification candidates shown locally (no generation), source opening and
+  cloud-session revocation tests passed. An independent reviewer-run harness
+  is available: [instructions](DOT_INDEPENDENT_REVIEW.md). Actual 12/12 opened
+  native format smoke passes, not independent evidence.
+- Three experimental verification methods investigated: OCC-RAG-2B exceeded
+  70s deadline on first CPU query (accuracy unmeasured); Qwen3 1.7B partial
   evidence-selection experiment, multilingual cross-encoder ranking
-  36 × 4 pairs. Neither established entailment or safe abstention.
+  36 × 4 pairs. None established practical, safe, independently verified entailment.
 
 ## Quality gates
 
@@ -87,3 +92,7 @@ for the isolated hybrid experiment. Do not copy in another checkout's
 private directory or personal profile; do not authorize actual services.
 No result from the supplied synthetic runner proves the owner's own
 MacBook installation, battery/latency, security or production readiness.
+
+## Handoff state
+
+All bounded native technical regressions above succeeded. The branch can be used to test a synthetic profile, but **do not merge or enter production**. The principal failed acceptance metrics remain recall 71.11% vs 90% and correct empty 58.33% vs 90%, with 73.56% overall precision vs 85%. Independent closed questions, actual physical device, real account authorization and independent deletion freshness anchor remain necessary. None of the failed experimental models are deployed. MAIN is not ready for unrestricted daily personal use.

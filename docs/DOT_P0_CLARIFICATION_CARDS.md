@@ -35,3 +35,7 @@ This is a user-controlled clarification path, not an improvement claim
 for automatic historical retrieval. No acceptance label/threshold changed.
 
 First native [run 51717346387](https://github.com/Morgul-code/MAIN/actions/runs/51717346387) was cancelled by the runner pool before any Mac was allocated; no test result. Superseded by next candidate including the reviewer harness; no overlapping runner request.
+
+## Native confirmation
+
+[Run 51719673396](https://github.com/Morgul-code/MAIN/actions/runs/51719673396), commit da69c7153bead31fceeb65f3bd9b829c59d9cc9f: 216 tests in 51 suites PASS, DotClarificationCardsTests and DotClarificationWorkspaceTests PASS, signed build and two-process restart PASS. Historical and development corpus metrics unchanged; no claim of historical acceptance.

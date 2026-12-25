@@ -81,3 +81,5 @@ before claiming end-to-end harness confirmation. No independently authored
 corpus has yet been supplied or scored.
 
 Clean checkout at 7ae1a86231944ceaa14d9ba2b2a377655e0d350a: reviewer CLI `--validate-only` accepted synthetic 30-fact/40-case fixture with SHA256 `84fd7cfc2048d20bbcabb7b9edec229b77809492f17f3c2ec7e79d5bd728e3d4`. All four unit groups passed again. This is format validation, not native inference or independent labels.
+
+Native external-file smoke [run 51719673396](https://github.com/Morgul-code/MAIN/actions/runs/51719673396), commit da69c7153bead31fceeb65f3bd9b829c59d9cc9f: 12/12 exact, 6/6 relevant, 6/6 empty, real pinned EmbeddingGemma. Query-only staging worked; output reported `gate_passed: false` and `independence_verified_by_runner: false` as intended for an opened corpus. Median 0.928 s/query, initial indexing 40.680 s in this native CI test; not a physical MacBook measurement. Actual reviewer CLI validation remains verified, but a newly independently authored corpus has not yet been run.
