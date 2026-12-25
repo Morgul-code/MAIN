@@ -60,3 +60,20 @@ No historical expected row entered the new direct fallback (trace
 coverage zero), so do not claim a historical recall gain. The synthetic
 weak-vector case demonstrates actual improvement for an explicit typed
 fact; the broader remaining paraphrases require a better verifier.
+
+## Why a wider window alone cannot be the acceptance gate
+
+A direct source audit of the frozen historical corpus has additional
+annotation ambiguity. Under the corpus's implied interpretation of
+second-person questions as questions about the record owner, case 27
+asks about cleaning glass fragments after a celebration; stored record
+50 explicitly describes helping clean broken glass at Christmas. Case 60
+asks why particular cabinets were chosen; record 19 explicitly says the
+modular cabinets were bought to save space and simplify storage. Both
+are labeled empty. Case 76 is a general advice question about protection
+from the sun and record 26 describes that very experience; its intended
+personal-memory relevance is ambiguous. Conversely the repeated vase
+cause labels do not contain a stated cause. These are developer audit
+observations, not relabeling or independent adjudication. Keep original
+scores unchanged and obtain a fresh separately authored and reviewed
+corpus with mutually clear owner roles and answerability rules.
