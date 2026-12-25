@@ -798,3 +798,61 @@ extension TypedEvidenceTests {
         #expect(PersonalContext.retrieve(question, records: missing, mode: .local, now: f.now).ids.isEmpty)
     }
 }
+
+
+extension TypedEvidenceTests {
+    @Test func scopedCareNeedsActualMethodAndRequestedObject() {
+        let q = EvidenceSufficiency("Как я ухаживаю за кожаным ремнем?")
+        #expect(q.relation == .scopedActivity)
+        #expect(q.permits(SearchTerms(Draft("Я протираю кожаный ремень мягкой тканью."))))
+        #expect(!q.permits(SearchTerms(Draft("Я купил кожаный ремень вчера."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат протирает кожаный ремень."))))
+        let capability = EvidenceSufficiency("Ты умеешь ухаживать за комнатными растениями, чтобы они не высыхали?")
+        #expect(capability.relation == .scopedActivity)
+        #expect(!capability.permits(SearchTerms(Draft("Я купил комнатные растения."))))
+        let reflected = EvidenceSufficiency("Ты часто думаешь о том, как ухаживать за посудой?")
+        #expect(reflected.relation == .scopedActivity)
+        #expect(!reflected.permits(SearchTerms(Draft("Я планирую купить посуду."))))
+        #expect(MemoryRanker.clauses("Ты часто думаешь о том, как ухаживать за посудой?").count == 1)
+    }
+    @Test func scopedLearningNeedsExactTopicAndMethod() {
+        let q = EvidenceSufficiency("Как я учусь читать греческие буквы в свободное время?")
+        #expect(q.relation == .scopedActivity)
+        #expect(q.permits(SearchTerms(Draft("Я учусь читать греческие буквы по карточкам."))))
+        #expect(!q.permits(SearchTerms(Draft("При чтении учебников я подчеркиваю формулы."))))
+    }
+    @Test func scopedEventExperienceDoesNotEraseActivityOrRelativeClause() {
+        let q = EvidenceSufficiency("Я когда-то участвовал в чемпионате по шахматам?")
+        #expect(q.relation == .scopedActivity)
+        #expect(q.permits(SearchTerms(Draft("Я принимал участие в чемпионате по шахматам."))))
+        #expect(!q.permits(SearchTerms(Draft("Я участвовал в спектакле."))))
+        let viewing = "Ты когда-нибудь смотрел музыкальный спектакль, где выступали дети?"
+        #expect(MemoryRanker.clauses(viewing).count == 1)
+        let event = EvidenceSufficiency(MemoryRanker.clauses(viewing)[0])
+        #expect(event.relation == .scopedActivity)
+        #expect(!event.permits(SearchTerms(Draft("Я участвовал в спектакле."))))
+    }
+    @Test func appearanceAndPreservationDiscriminateEvidenceScope() {
+        let appearance = "Ты не помнишь, как выглядела та самая ваза?"
+        #expect(MemoryRanker.clauses(appearance).count == 1)
+        let q = EvidenceSufficiency(MemoryRanker.clauses(appearance)[0])
+        #expect(q.relation == .scopedActivity)
+        #expect(q.permits(SearchTerms(Draft("Ваза была круглая и синяя."))))
+        #expect(!q.permits(SearchTerms(Draft("Вазу я купил вчера."))))
+        let fruit = EvidenceSufficiency("Как я сохранял ягоды, чтобы они не испортились?")
+        #expect(fruit.relation == .scopedActivity)
+        #expect(fruit.permits(SearchTerms(Draft("Я заморозил клубнику в контейнере."))))
+        #expect(!fruit.permits(SearchTerms(Draft("Я хранил лук в ящике."))))
+        let vegetables = EvidenceSufficiency("Как ты хранил овощи, чтобы они не портились до весны?")
+        #expect(vegetables.permits(SearchTerms(Draft("Я поместил лук в ящики, чтобы он дольше хранился."))))
+        #expect(vegetables.permits(SearchTerms(Draft("Я собрал морковь и поместил ее в контейнер, чтобы дольше хранилась."))))
+    }
+    @Test func explicitFieldAndPostHolidayContextCannotBeReplacedByTopic() {
+        let field = EvidenceSufficiency("Как я изучаю растения в полевых условиях?")
+        #expect(!field.permits(SearchTerms(Draft("Я изучаю растения в лаборатории."))))
+        #expect(field.permits(SearchTerms(Draft("Я изучаю растения на местности."))))
+        let holiday = EvidenceSufficiency("Ты когда-нибудь убирал украшения после праздника?")
+        #expect(!holiday.permits(SearchTerms(Draft("Я убирал украшения перед праздником."))))
+        #expect(holiday.permits(SearchTerms(Draft("Я убирал украшения после торжества."))))
+    }
+}

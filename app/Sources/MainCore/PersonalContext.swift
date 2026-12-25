@@ -263,6 +263,12 @@ package struct PersonalContext: Equatable, Sendable {
         if Intent.capture(#"\b(?:тебе (?:самому )?(?:нрав[ия]тся|удобнее)|ты (?:любишь|предпочитаешь))\b"#, question) != nil {
             return []
         }
+        // Ordinary general-purpose material advice does not ask what the
+        // owner stored or previously did, even if a related memory exists.
+        if Intent.capture(#"^какой материал можно использовать\b"#, question.normalized) != nil,
+           Intent.capture(#"\b(?:я|мне|меня|мой|моя|мое|мои|моего|моей|наше|наш)\b"#, question.normalized) == nil {
+            return []
+        }
         return authorizedRows(records, mode: mode, audience: audience, now: now)
     }
 

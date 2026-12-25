@@ -317,3 +317,59 @@ hypotheses must not establish these claims. Native and historical
 results remain pending for this experiment. Historical disputed labels
 remain intact; a separately independent adjudication is required, not
 retuning the labels or suppressing the owner-versus-assistant guard.
+
+### Restored reproducible local evaluations and scope proof (25 December)
+
+The cloud computer was reset; the public Swift 6.4.2 release signature,
+Ollama 0.40.25 archive SHA, and pinned EmbeddingGemma:300m manifest and
+all weight layers were verified again. Original external corpora were
+reconstructed privately and their immutable SHA256 values checked. On the
+exact clean native-verified candidate `6703f15`, only the candidate field
+was changed in private regression copies. Actual Linux replays (all 80
+predictions independently rescored): first set 64/64 relevant, 64/64
+precision, 30/30 correctly empty, 80/80 exact; second set 62/64 relevant
+(96.88%), 62/63 overall/positive precision (98.41%), 30/30 correctly empty,
+78/80 exact. Both numerical thresholds pass, but **native acceptance and
+fresh independent gate remain false**. No raw external sources or results
+are published. Native `6703f15` had already passed 286 tests, signed bundle,
+restart, seven real-model tests and all 178 development regression questions.
+
+The explicit activity proof experiment `97d993d` passed 96/96 isolated
+portable tests. Real pinned-model historical diagnostic: 77/90 relevant
+(85.56%), 77/83 positive precision, 77/96 overall precision (80.21%),
+23/36 correct empty, 80/108 exact. All 178 developer questions stayed exact.
+Eight formerly missed necessary records were recovered without losing
+previous correct records. Native CI was cancelled before allocation; one
+bounded rerun is still pending. No new native pass is claimed.
+
+The next scoped-activity/local-context candidate was tested as exact clean
+local commit `70778dd7d2c927dc5975e4f97c1ace8653bc3ab6`. The code introduces
+literal subject/action proof for caretaking, learning, event participation,
+viewing, appearance, preservation, speaking and denied storage; preserves
+relative/content clauses and distinguishes required field/post-event scope.
+Generic non-personal material advice does not attach personal memory.
+Actual 101/101 portable tests, privacy/diff checks, real pinned-model
+results:
+
+| Opened set | Relevant | Overall precision | Correct empty | Exact |
+|---|---:|---:|---:|---:|
+| Original 108 historical | 77/90 (85.56%) | 77/80 (96.25%) | 35/36 (97.22%) | 93/108 |
+| First-person development | 65/65 | 100% | 24/24 | 72/72 |
+| Second development | 44/44 | 100% | 24/24 | 58/58 |
+| Third development | 36/36 | 100% | 20/20 | 48/48 |
+| External opened first | 64/64 | 100% | 30/30 | 80/80 |
+| External opened second | 62/64 | 62/63 (98.41%) | 30/30 | 78/80 |
+
+Historical positive precision 77/79 (97.47%). Compared with the prior
+activity candidate: all 77 true records retained, 12 additional correct
+empty decisions, no known-developer/external regression. Four historical
+necessary records still needed to meet 81/90; original labels remain
+unchanged. Several remaining mismatches ask for a reason, time, venue,
+negative action, or relationship not actually asserted in the expected
+source. Some second-person questions also conflict with the live assistant
+versus owner distinction. These are candidates for independent adjudication,
+not an excuse to edit labels or silently weaken proof. An unlabeled copy of
+the public historical corpus has been prepared separately for independent
+review, with original source SHA and no old IDs/predictions. No acceptance
+or readiness claim until fresh independently reviewed native evaluation and
+an explicit decision on the historical audit.

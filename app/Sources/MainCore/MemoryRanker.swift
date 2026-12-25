@@ -59,7 +59,15 @@ enum MemoryRanker {
         // ("а ты ...?") or an inverted yes/no question ("а мог ли я ...?"),
         // not just an interrogative word. Do not split ordinary contrast
         // ("а не ...") or an unpunctuated subject/object list.
-        let coordinated = question.replacingOccurrences(
+        // A relative or content clause belongs to its governing request;
+        // a comma is not automatically a new independent retrieval slot.
+        let embedded = question.replacingOccurrences(
+            of: #"(о том|не помнишь|не помню),\s+(?=(?:как|что|где|когда)\b)"#,
+            with: "$1 ", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(
+                of: #"((?:смотрел[аи]?|видел[аи]?|посмотрел[аи]?)\s+[^,;?!]+),\s+(?=где\s+[а-яе-]+(?:ли|ла|л)\b)"#,
+                with: "$1 ", options: [.regularExpression, .caseInsensitive])
+        let coordinated = embedded.replacingOccurrences(
             of: #"[,;?]\s*(?:а|и)\s+(?=(?:(?:ты|вы|я|мы)\s+(?!нет\b)|(?:мог|могла|могли|можешь|можете|можно|был|была|были|приходилось|доводилось)\s+ли\s+(?:ты|вы|я|мы|мне|тебе|нам|вам)\b))"#,
             with: "\n", options: [.regularExpression, .caseInsensitive])
         let inverted = coordinated.replacingOccurrences(

@@ -8,7 +8,7 @@ struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, eventLocation, location, capability, storage, objectLocation
         case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance, databaseUse
-        case size, breed, containedCount, material, negativeCause, servicePrice, purchasePrice, clubSupport, documentedActivity
+        case size, breed, containedCount, material, negativeCause, servicePrice, purchasePrice, clubSupport, documentedActivity, scopedActivity
     }
     let relation: Relation?
     let subject: Set<String>
@@ -25,6 +25,9 @@ struct EvidenceSufficiency {
     private let servicePredicate: String?
     private let sportRoot: String?
     private let documentedActivity: ActivityProof?
+    private let scopedActivity: ScopeProof?
+    private let requiresFieldContext: Bool
+    private let requiresPostHoliday: Bool
 
     private static let possessive = #"\b(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших)\s+([^?!,;]+)"#
     private static let possessivePrefix = #"^(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших|нашему|нашим|нашими|нашем|нашу)\s+"#
@@ -156,6 +159,9 @@ struct EvidenceSufficiency {
     func hasDirectSubject(_ entry: SearchTerms) -> Bool {
         if relation == .documentedActivity, let documentedActivity {
             return Self.hasDocumentedActivity(entry.statement, kind: documentedActivity)
+        }
+        if relation == .scopedActivity, let scopedActivity {
+            return Self.matchesScopedSubject(entry.statement, subject: subject, kind: scopedActivity.kind)
         }
         if relation == .servicePrice {
             return Self.serviceObjectKeys(subject).isSubset(of: Self.serviceObjectKeys(entry.words))
@@ -334,6 +340,91 @@ struct EvidenceSufficiency {
         }
         return false
     }
+    // Named scopes are mandatory evidence, rather than a ranking hint.
+    // Distinguish an activity, its object, and the requested kind of proof.
+    private enum ScopeKind: Equatable { case careMethod, careCapability, careReflection, learningMethod, participation, viewing, appearance, preservation, speaking, deniedStorage }
+    private struct ScopeProof { let kind: ScopeKind; let target: String }
+    private static func scopeRule(_ q: String) -> ScopeProof? {
+        let rules: [(ScopeKind, String)] = [
+            (.careMethod, #"^как (?:я|ты|вы) ухажива(?:ю|ешь|ете) за\s+([^?!;]+)\??$"#),
+            (.careCapability, #"^(?:я|ты|вы) уме(?:ю|ешь|ете) ухаживать за\s+([^?!,;]+?)(?:,?\s+чтобы[^?!;]+)?\??$"#),
+            (.careReflection, #"^(?:я|ты|вы) часто дума(?:ю|ешь|ете) о том,?\s+как ухаживать за\s+([^?!;]+)\??$"#),
+            (.learningMethod, #"^как (?:я|ты|вы) уч(?:усь|ишься|итесь) (?:читать|писать|говорить|распознавать)\s+([^?!,;]+?)(?:\s+в свободное время)?\??$"#),
+            (.participation, #"^(?:я|ты|вы) (?:когда-нибудь |когда-то |когда либо )?(?:участвовал[аи]?|принимал[аи]? участие) в\s+((?:турнир\w*|соревнован\w*|чемпионат\w*|матч\w*)\s+[^?!,;]+)\??$"#),
+            (.viewing, #"^(?:я|ты|вы) (?:когда-нибудь |когда-то )?(?:смотрел[аи]?|видел[аи]?|посмотрел[аи]?)\s+((?:[а-я-]+\s+)?(?:спектакль|фильм|представление|концерт)\b[^?!;]*)\??$"#),
+            (.appearance, #"^(?:(?:ты не помнишь|я не помню),?\s+)?как выглядел[аио]?\s+(?:(?:та самая|тот самый|то самое)\s+)?([^?!;]+)\??$"#),
+            (.preservation, #"^как (?:я|ты|вы) (?:сохранял[аи]?|хранил[аи]?|заготавливал[аи]?)\s+([^?!,;]+?)(?:,?\s+чтобы[^?!;]+)?\??$"#),
+            (.speaking, #"^(?:я|ты|вы) (?:рассказывал[аи]?|выступал[аи]?) на\s+((?:заседани\w*|собрани\w*)\s+[^?!,;]+?)(?:\s+о[^?!;]+)?\??$"#),
+            (.deniedStorage, #"^(?:я|ты|вы) не (?:хранил[аи]?|сохранял[аи]?)\s+([^?!,;]+?)\s+(?:из-за|по причине)[^?!;]+\??$"#)
+        ]
+        for (kind, pattern) in rules {
+            if let target = first(pattern, q) {
+                // Strip only explicit pronoun/determiners, not substantive scope.
+                let cleaned = target.replacingOccurrences(of: #"^(?:какой-то|какую-то|какое-то|мой|моя|моего|моей|свой|своего|своей)\s+"#, with: "", options: .regularExpression)
+                if !SearchTerms.tokens(cleaned).isEmpty { return ScopeProof(kind: kind, target: cleaned) }
+            }
+        }
+        return nil
+    }
+    private static func matchesScopedSubject(_ words: String, subject: Set<String>, kind: ScopeKind) -> Bool {
+        // A few standard Russian nouns have a fleeting vowel in the
+        // oblique case. Keep this explicit and relation-local, not a global
+        // derivational synonym capable of merging unrelated objects.
+        func keys(_ values: Set<String>) -> Set<String> {
+            Self.serviceObjectKeys(Set(values.map { value in
+                switch value {
+                case "ремень", "ремен", "ремн": return "ремн"
+                case "камень", "камен", "камн": return "камн"
+                default: return value
+                }
+            }))
+        }
+        if keys(subject).isSubset(of: keys(SearchTerms.tokens(words))) { return true }
+        // A preservation activity can be about a recorded member of an
+        // explicit food class. Distinct classes are never interchangeable.
+        guard kind == .preservation else { return false }
+        let classes: [(String, String)] = [
+            ("овощи", #"\b(?:овощ\w*|лук\w*|морков\w*|огур\w*|помидор\w*|капуст\w*|картоф\w*|редис\w*)\b"#),
+            ("ягоды", #"\b(?:ягод\w*|клубник\w*|малин\w*|черник\w*|смородин\w*|крыжовник\w*)\b"#),
+            ("фрукты", #"\b(?:фрукт\w*|яблок\w*|груш\w*|персик\w*|абрикос\w*|слив[ауы]|апельсин\w*|мандарин\w*|банан\w*)\b"#)
+        ]
+        return classes.contains { subject == SearchTerms.tokens($0.0) && matches($0.1, words) }
+    }
+    private static func hasScopedActivity(_ span: String, kind: ScopeKind) -> Bool {
+        let actualOwner = #"\b(?:я|мы)\s+(?:(?:часто|регулярно|иногда|обычно|каждый день|когда-то|вчера|недавно)\s+)?"#
+        let care = #"(?:ухаживаю|ухаживал[аи]?|чищу|чистил[аи]?|очищаю|очищал[аи]?|мою|мыл[аи]?|протираю|протирал[аи]?|обрабатываю|обрабатывал[аи]?|смазываю|смазывал[аи]?|подстригаю|подстригал[аи]?|расчесываю|расчесывал[аи]?)"#
+        let implicitCare = #"(?:чищу|очищаю|мою|протираю|обрабатываю|смазываю|подстригаю|расчесываю)"#
+        let explicitMethod = #"(?:чищу|чистил[аи]?|очищаю|очищал[аи]?|мою|мыл[аи]?|протираю|протирал[аи]?|обрабатываю|обрабатывал[аи]?|смазываю|смазывал[аи]?|подстригаю|подстригал[аи]?|расчесываю|расчесывал[аи]?)"#
+        if matches(explicitlyOther, span.trimmingCharacters(in: .whitespaces)) || matches(unknown, span) ||
+            matches(#"\b(?:если|возможно|наверное|планиру\w*|собираюсь|не (?:уме\w*|уч\w*|смотр\w*|вид\w*|участв\w*|ухажива\w*|чищ\w*|мою|протира\w*|рассказы\w*|выступа\w*))\b"#, span) { return false }
+        switch kind {
+        case .careMethod:
+            // Naming care alone is not a method; require the actual operation.
+            return matches(actualOwner + explicitMethod + #"\b|\b"# + implicitCare + #"\b"#, span) ||
+                matches(actualOwner + #"ухажива\w*[^.!?;]{0,80}(?:чищ\w*|мою|протира\w*|обрабатыва\w*|смазыва\w*|подстрига\w*|расчесыва\w*)\b"#, span)
+        case .careCapability:
+            return matches(actualOwner + care + #"\b|\b"# + implicitCare + #"\b|\b(?:я\s+)?умею\s+ухаживать\b"#, span)
+        case .careReflection:
+            return matches(#"\b(?:я\s+)?(?:часто|регулярно|каждый день)\s+(?:думаю|задумываюсь)\b"#, span) && matches(#"\b(?:уход\w*|ухажива\w*)\b"#, span)
+        case .learningMethod:
+            return matches(actualOwner + #"(?:учусь|изучаю|осваиваю|тренируюсь|учил[аи]?)\b|\b(?:учусь|изучаю|осваиваю|тренируюсь)\b"#, span) &&
+                matches(#"\b(?:по учебник\w*|по карточк\w*|с преподавател\w*|на курс\w*|упражнен\w*|повторя\w*|практику\w*|трениру\w*|ежедневно)\b"#, span)
+        case .participation:
+            return matches(actualOwner + #"(?:участвовал[аи]?|принимал[аи]? участие|был[аи]? участником)\b"#, span)
+        case .viewing:
+            return matches(actualOwner + #"(?:смотрел[аи]?|посмотрел[аи]?|видел[аи]?)\b"#, span)
+        case .appearance:
+            return matches(#"\b(?:выглядел[аио]?|внешний вид|цвет|окрас\w*|обложк\w*|рисунок|узор|форм\w*|размер\w*|красн\w*|син\w*|черн\w*|бел\w*|зелен\w*|кругл\w*|квадратн\w*)\b"#, span)
+        case .preservation:
+            let direct = matches(actualOwner + #"(?:сохранял[аи]?|хранил[аи]?|заготовил[аи]?|заморозил[аи]?|поместил[аи]?|делал[аи]?)\b"#, span)
+            let coordinated = matches(actualOwner + #"(?:выкопал[аи]?|собрал[аи]?|сорвал[аи]?|нарезал[аи]?|вымыл[аи]?|перебрал[аи]?)\s+[^,;.!?]{1,60}\s+и\s+(?:поместил[аи]?|заморозил[аи]?|заготовил[аи]?)\s+(?:его|ее|их)\b"#, span)
+            return (direct || coordinated) && matches(#"\b(?:замороз\w*|хран\w*|заготов\w*|суш\w*|консерв\w*|в банках|в контейнер\w*|в холодильник\w*|в ящик\w*)\b"#, span)
+        case .speaking:
+            return matches(actualOwner + #"(?:рассказывал[аи]?|выступал[аи]?|говорил[аи]?)\b|\bмне пришлось выступать\b"#, span)
+        case .deniedStorage:
+            return matches(actualOwner + #"не (?:хранил[аи]?|сохранял[аи]?)\b"#, span) && matches(#"\b(?:потому что|так как|из-за|по причине|поскольку)\b"#, span)
+        }
+    }
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
@@ -346,6 +437,9 @@ struct EvidenceSufficiency {
     init(_ raw: String, inherited: Set<String> = []) {
         let q = raw.normalized
         documentedActivity = Self.activityRule(q)
+        scopedActivity = Self.scopeRule(q)
+        requiresFieldContext = Self.matches(#"\bв полевых условиях\b"#, q)
+        requiresPostHoliday = Self.matches(#"\bпосле праздника\b"#, q)
         refersBack = Self.matches(Self.reference, q)
         ownerAction = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, q).map(RussianInflection.verbKey)
         // Extract syntactic objects, not arbitrary top-ranked tokens. Only
@@ -416,6 +510,7 @@ struct EvidenceSufficiency {
         // person questions. Ambiguous second-person historical labels remain
         // on the legacy route, rather than silently re-identifying the owner.
         let negativeCause = Intent.capture(#"^почему (?:я|мы) не ([а-я-]+)\s+([^?!,;]+)\??$"#, q)
+            ?? Intent.capture(#"^почему (?:ты|вы) не (хочешь|хотите|использовал[аи]?|используешь|используете|пользовался|пользовалась)\s+([^?!,;]+)\??$"#, q)
         negativeCauseVerb = negativeCause?.first.map(Self.deniedVerbKey)
         let materialObject = Self.first(#"^из (?:чего|какого материала) (?:сделан[аоы]?|изготовлен[аоы]?|создан[аоы]?|сшит[аоы]?|собран[аоы]?)\s+([^?!,;]+)\??$"#, q)
             ?? Self.first(#"^какой материал у\s+([^?!,;]+)\??$"#, q)
@@ -440,7 +535,7 @@ struct EvidenceSufficiency {
         let propertySubject: String? = priceSubject ?? materialSubject ?? sizeObject ?? breedObject
         let objectSubject: String? = contained?.last ?? countObject ?? transaction?.first
         let fallbackSubject: String? = Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
-        var phrase: String? = recipientObject ?? negativeCause?.last ?? propertySubject ?? objectSubject ?? fallbackSubject
+        var phrase: String? = scopedActivity?.target ?? recipientObject ?? negativeCause?.last ?? propertySubject ?? objectSubject ?? fallbackSubject
         if let sportRoot { phrase = sportRoot }
         if let completed { phrase = completed.last }
         if let currentUse { phrase = databaseUse ? currentUse[2] : currentUse[0] + " " + currentUse[2] }
@@ -477,7 +572,7 @@ struct EvidenceSufficiency {
         // Possessive adjectives describe ownership, not a second subject.
         // Normalize them only for the new literal slots before tokenization,
         // where a genitive (e.g. "моей") otherwise survives as a noun key.
-        if purchasedObject != nil || serviceRule != nil || negativeCause != nil || materialObject != nil || materialActor != nil || sizeObject != nil || breedObject != nil || contained != nil {
+        if scopedActivity != nil || purchasedObject != nil || serviceRule != nil || negativeCause != nil || materialObject != nil || materialActor != nil || sizeObject != nil || breedObject != nil || contained != nil {
             phrase = phrase?.replacingOccurrences(of: Self.possessivePrefix, with: "", options: .regularExpression)
         }
         let words = SearchTerms.tokens(phrase ?? "").subtracting(Self.stop)
@@ -652,6 +747,8 @@ struct EvidenceSufficiency {
         } else if cause {
             r = .cause
             patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
+        } else if scopedActivity != nil {
+            r = .scopedActivity
         } else if documentedActivity != nil {
             r = .documentedActivity
         } else if let categoryQuery, categoryQuery.count == 2 {
@@ -710,8 +807,8 @@ struct EvidenceSufficiency {
         // unrelated sentences. Exact metadata dates belong to the same entry.
         // Newly strict value slots require literal source text. A topic tag
         // or other metadata must never supply a missing property or relation.
-        let literalOnly = relation == .size || relation == .breed || relation == .containedCount || relation == .location || relation == .material || relation == .negativeCause || relation == .servicePrice || relation == .purchasePrice || relation == .clubSupport || (relation == .completedAction && invertedCompletion)
-        if literalOnly && needed.isEmpty { return false }
+        let literalOnly = relation == .size || relation == .breed || relation == .containedCount || relation == .location || relation == .material || relation == .negativeCause || relation == .servicePrice || relation == .purchasePrice || relation == .clubSupport || relation == .scopedActivity || (relation == .completedAction && invertedCompletion) || requiresFieldContext || requiresPostHoliday
+        if literalOnly && needed.isEmpty && !requiresFieldContext && !requiresPostHoliday { return false }
         var text = literalOnly ? entry.statement : entry.raw
         if literalOnly {
             // Contrastive clauses can describe a different item and value.
@@ -720,6 +817,8 @@ struct EvidenceSufficiency {
         let spans = text.replacingOccurrences(of: #"[.!?;]\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
         return spans.contains { span in
             let words = span.trimmingCharacters(in: .whitespaces)
+            if requiresFieldContext && !Self.matches(#"\b(?:в полевых условиях|на местности|в поле)\b"#, span) { return false }
+            if requiresPostHoliday && !Self.matches(#"\b(?:после (?:праздника|торжества)|по (?:окончании|завершении) (?:праздника|торжества))\b"#, span) { return false }
             if Self.matches(Self.explicitlyOther, words) {
                 if (relation == .completedAction && invertedCompletion) || relation == .purchasePrice || relation == .clubSupport || relation == .count || relation == .containedCount || relation == .breed || relation == .size || relation == .location || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income || relation == .databaseUse { return false }
                 if let ownerAction, relation != .donor {
@@ -729,7 +828,7 @@ struct EvidenceSufficiency {
             }
             guard let relation else { return true }
             let terms = SearchTerms.tokens(span)
-            if relation != .count && relation != .servicePrice && relation != .clubSupport && !needed.isEmpty && !needed.isSubset(of: literalOnly ? terms : terms.union(entry.topic)) { return false }
+            if relation != .count && relation != .servicePrice && relation != .clubSupport && relation != .scopedActivity && !needed.isEmpty && !needed.isSubset(of: literalOnly ? terms : terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
             if relation == .breed || relation == .size || relation == .location || relation == .containedCount {
                 if Self.matches(#"\b(?:если|хочу|планиру\w*|собираюсь|подбира\w*|выбира\w*|примеря\w*|возможно|наверное|может быть|не (?:купил[аи]?|приобрел[аи]?|выбрал[аи]?|определил[аи]?))\b"#, span) { return false }
@@ -772,6 +871,7 @@ struct EvidenceSufficiency {
                 if !needed.isSubset(of: terms) { return false }
             }
             if let relationPattern, !Self.matches(relationPattern, span) { return false }
+            if relation == .scopedActivity, let scopedActivity { return Self.matchesScopedSubject(span, subject: needed, kind: scopedActivity.kind) && Self.hasScopedActivity(span, kind: scopedActivity.kind) }
             if relation == .material { return Self.hasMaterial(span, subject: needed, actor: materialActorSubject) }
             if relation == .servicePrice, let servicePredicate {
                 return Self.hasServiceQuote(span, subject: needed, service: servicePredicate)
