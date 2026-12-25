@@ -211,3 +211,39 @@ much faster but also insufficient as evidence authority. No paid
 requests or data disclosure. Fresh independent reviewer route now works
 in both native and portable formats; [review prompt](DOT_REVIEWER_PROMPT_RU.md)
 can be used externally without supplying code or personal information.
+
+## External synthetic review and literal property assertions
+
+The subsequent source-claim shadow candidate `c9b5e043eb22c2f8161fd6c6a74573b7f11b5e52`
+passed native [run 51791075535](https://github.com/Morgul-code/MAIN/actions/runs/51791075535),
+job 160118505383: 262 tests in 54 suites, signed release, restart and
+isolated real model recovery. All three opened developer corpora stayed
+178/178 exact, 145/145 relevant, 68/68 empty; historical unchanged
+69/90 recall, 21/36 empty and 69/94 overall precision.
+
+An external model authored a new 50-fact, 80-question synthetic dataset
+outside the repository; the owner ran the exact frozen candidate natively
+with local Ollama 0.40.25 and EmbeddingGemma:300m, then supplied the
+two artifacts privately. The dataset SHA256 and all 80 prediction-based
+aggregates were independently recomputed from the supplied files. Results:
+59/64 relevant (92.19%), 59/59 positive precision (100%), 59/63 overall
+precision (93.65%), 26/30 correct empties (86.67%), 72/80 exact. Three
+numeric thresholds passed; the empty gate **did not pass**. All four
+false rows were in known-topic / missing-property questions; all 15
+unseen questions abstained. Runner independence flag remains false;
+model-authored labels are not certified independent human labels.
+The supplied corpus is now opened for diagnosis; no original questions,
+records, or result file are committed to this public repository.
+
+The four false positives point to general assertion types: choice versus
+intention, size versus payment, purchase venue versus date/payment,
+cardinal quantity of a particular unit/container versus an unrelated
+number. The next candidate introduces literal-statement-only proof for
+those typed slots, with distinct synthetic regression cases; new proof
+cannot rely on a topic tag. It also retains the separately verified
+portable local candidate browser. **Native tests and actual external
+regression replay are pending**, not a preclaimed gate pass.
+The cloud computer could not be attached for the preliminary run, so
+the public standard native CI is the next actual compilation/test.
+A fresh, independently checked unseen corpus is required after changes.
+Historical gate and physical-user-data readiness remain unpassed.

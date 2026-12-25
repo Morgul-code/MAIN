@@ -456,3 +456,69 @@ extension TypedEvidenceTests {
         #expect(!sweets.permits(SearchTerms(Draft("Мне нравится луковый суп."))))
     }
 }
+
+
+extension TypedEvidenceTests {
+    @Test func literalSizeDoesNotTreatPriceOrDistanceAsDimension() {
+        let q = EvidenceSufficiency("Какой размер моей толстовки?")
+        #expect(q.relation == .size)
+        #expect(!q.permits(SearchTerms(Draft("Толстовку я купил за 6300 рублей."))))
+        #expect(!q.permits(SearchTerms(Draft("В толстовке я пробежал 20 м."))))
+        #expect(!q.permits(SearchTerms(Draft("Размер скидки на толстовку 35%."))))
+        var tagged = Draft("Толстовку я купил вчера.")
+        tagged.topic = "Размер L"
+        #expect(!q.permits(SearchTerms(tagged)))
+        #expect(q.permits(SearchTerms(Draft("Моя толстовка размера L."))))
+        #expect(q.permits(SearchTerms(Draft("Моя толстовка 48 размера."))))
+    }
+
+    @Test func actualSelectedBreedNeedsAStatedBreed() {
+        let q = EvidenceSufficiency("Какой породы собаку я в итоге выбрал?")
+        #expect(q.relation == .breed)
+        #expect(!q.permits(SearchTerms(Draft("Я хочу завести собаку, но пока выбираю породу."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат выбрал собаку породы корги."))))
+        #expect(!q.permits(SearchTerms(Draft("Я планирую завести собаку породы корги."))))
+        #expect(q.permits(SearchTerms(Draft("Я выбрал собаку породы корги."))))
+    }
+
+    @Test func purchaseVenueIsNotDateDiscountOrPayment() {
+        let q = EvidenceSufficiency("Где я купил рояль?")
+        #expect(q.relation == .location)
+        #expect(!q.permits(SearchTerms(Draft("Рояль я купил в феврале за 90000 рублей."))))
+        #expect(!q.permits(SearchTerms(Draft("Рояль я купил на распродаже в кредит."))))
+        #expect(!q.permits(SearchTerms(Draft("Я хочу купить рояль в магазине Нота."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат купил рояль в магазине Нота."))))
+        #expect(q.permits(SearchTerms(Draft("Рояль я купил в магазине Нота."))))
+        #expect(q.permits(SearchTerms(Draft("Я купил рояль в мае у знакомого."))))
+    }
+
+    @Test func containedCountNeedsNamedUnitsInActualContainer() {
+        let q = EvidenceSufficiency("Сколько страниц в дневнике?")
+        #expect(q.relation == .containedCount)
+        #expect(!q.permits(SearchTerms(Draft("Дневник я начал вести 12 мая."))))
+        #expect(!q.permits(SearchTerms(Draft("Дневник открыт на 20 странице."))))
+        #expect(!q.permits(SearchTerms(Draft("В учебнике 120 страниц, а дневник лежит рядом."))))
+        #expect(!q.permits(SearchTerms(Draft("Я планирую записать 120 страниц в дневнике."))))
+        #expect(q.permits(SearchTerms(Draft("В дневнике 120 страниц."))))
+        #expect(q.permits(SearchTerms(Draft("В дневнике две страницы."))))
+    }
+
+    @Test func missingRequestedFieldsStayEmptyDuringLexicalRetrieval() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Я хочу взять попугая, но пока выбираю породу."),
+            Draft("Я купил жилет за 4300 рублей."),
+            Draft("Гитару я купил в октябре за 25000 рублей."),
+            Draft("В пятницу в 8:00 у меня урок по геологии."),
+            Draft("Конспект по геологии лежит в зелёной папке.")
+        ]).records
+        for question in [
+            "Какой породы попугая я в итоге выбрал?",
+            "Какого размера жилет?",
+            "Где я купил гитару?",
+            "Сколько листов в зелёной папке с конспектом по геологии?"
+        ] {
+            #expect(PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now).ids.isEmpty)
+        }
+    }
+}

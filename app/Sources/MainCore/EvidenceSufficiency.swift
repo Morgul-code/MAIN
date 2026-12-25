@@ -8,6 +8,7 @@ struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, eventLocation, location, capability, storage, objectLocation
         case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance, databaseUse
+        case size, breed, containedCount
     }
     let relation: Relation?
     let subject: Set<String>
@@ -36,6 +37,8 @@ struct EvidenceSufficiency {
     private static let venueValue = #"\b(?:в|во|на|у|около|рядом с|возле)\s+(?:(?:[а-яa-z-]+(?:ом|ем|ой|ых|их)|[а-яa-z-]+й)\s+){0,2}(?:(?:зал|спортзал|театр|клуб|кабинет|стадион|парк|офис|ресторан|центр|дом|корпус)(?:е|ах|у|а|ом)|библиотек(?:е|ах|у|и|ой)|аудитори(?:и|ях|ю|ей)|школ(?:е|ах|у|ы|ой)|площад(?:и|ях|ь|ью)|сцен(?:е|ах|у|ы|ой)|музе(?:е|ях|й|я)|кафе|студи(?:и|ях|ю|ей)|помещени(?:и|ях|е|я))\b"#
     private static let onset = #"\b(?:начал[аи]?|начина\w*|приступил[аи]?|стал[аи]? заниматься|впервые|с тех пор)\b"#
     private static let explicitlyOther = #"^(?:у )?(?:(?:мой|моя|мои|моего|моей|наш|наша|наши|нашего|нашей)\s+)?(?:друг(?:а|у|ом|е|и|ов)?|подруг(?:а|и|е|у|ой)?|знаком(?:ый|ая|ого|ой|ому)|(?:сосед|коллег|отец|мать|брат|сестр|дед|бабуш|тет|дяд|родител)\w*)\b"#
+    // A transaction's venue is not its time, price, discount or payment method.
+    private static let purchasePlace = #"\b(?:в|во|на|у|через)\s+(?!(?:понедель\w*|вторник\w*|сред[уе]|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*|прошл\w*|будущ\w*|следующ\w*|прошедш\w*|день|дня|недел\w*|месяц\w*|году|сезон\w*|летом|зимой|осенью|весной|утром|вечером|ночью|час\w*|распродаж\w*|акци\w*|скидк\w*|рассроч\w*|кредит\w*|обмен\w*|долг\w*|рубл\w*|евро|доллар\w*)\b)[а-яa-z][а-яa-z-]+"#
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
@@ -93,6 +96,11 @@ struct EvidenceSufficiency {
             (.price, #"^(?:сколько (?:я )?(?:сто(?:и|я)\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
         ]
         let measure = measured.first { Self.matches($0.1, q) }
+        let sizeObject = Self.first(#"^(?:какого размера|какой размер)\s+([^?!,;]+?)(?:\s+я\s+(?:ношу|выбрал[аи]?|купил[аи]?))?\??$"#, q)
+        let breedObject = Self.first(#"^(?:какой породы|какую породу)\s+([^?!,;]+?)(?:\s+я\s+(?:(?:в итоге|уже) )?(?:выбрал[аи]?|завел[аи]?|купил[аи]?))?\??$"#, q)
+        // When the quantity is a count of physical units inside something,
+        // require the counted noun AND the requested container/subject.
+        let contained = measure == nil ? Intent.capture(#"^сколько ([\p{L}-]+) (?:в|на) ([^?!,;]+)\??$"#, q) : nil
         let countObject = Self.first(#"^сколько у (?:меня|нас) ([^?!,;]+)"#, q)
             ?? Self.first(#"^сколько ([^?!,;]+?) у (?:меня|нас)\??$"#, q)
         let cause = Self.matches(#"^(?:почему|по какой причине|из-за чего)\b"#, q)
@@ -102,7 +110,7 @@ struct EvidenceSufficiency {
         let broadTransaction = Intent.capture(#"^(?:что|какие (?:товары|вещи|предметы)|какую продукцию) я (продаю|покупаю)(?: (?:на|в|через) ([^?!,;]+))?\??$"#, q)
         let transaction = broadTransaction.map { [$0[1], $0[0]] }
             ?? Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
-        var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
+        var phrase = sizeObject ?? breedObject ?? contained?.last ?? countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
         if let completed { phrase = completed.last }
         if let currentUse { phrase = databaseUse ? currentUse[2] : currentUse[0] + " " + currentUse[2] }
         if let variety { phrase = variety }
@@ -182,6 +190,28 @@ struct EvidenceSufficiency {
                 predicate = #"мне плат\w*|мне заплат\w*|заработ\w*|зарплат\w*|оклад\w*|доход\w*|гонорар\w*|оплата за|без оплаты|волонтер\w*|\bя получал[аи]?\b|\bполучаю\b"#
                 patterns.append(#"\b(?:бесплат\w*|без оплаты|не платят)\b"#)
             }
+        } else if let contained, let noun = contained.first, !subject.isEmpty {
+            r = .containedCount
+            let root = NSRegularExpression.escapedPattern(for: RussianInflection.key(noun))
+            // A cardinal count is not a page index ("на 20 странице",
+            // "страница 20"). Allow common count noun inflections and require
+            // an explicit total marker when the numeral follows the noun.
+            let unit = "(?:" + NSRegularExpression.escapedPattern(for: noun) + "|" + root + #"(?:а|я|ы|и|о|ов|ев|ей|ьев|ек|ок)?)"#
+            patterns = [Self.quantity(unit), #"\b"# + unit + #"\s+всего\s+"# + Self.number + #"\b"#]
+        } else if sizeObject != nil {
+            r = .size
+            // Explicit standard size, not an arbitrary number such as a
+            // price, date or stock count. Dimensions need physical units.
+            let value = #"(?:\d{1,3}|(?:xxs|xs|s|m|l|xl|xxl|xxxl|хс|с|м|л|хл|ххл))"#
+            let end = #"(?![\p{L}\d]|[.,]\d|\s*(?:руб\w*|евро|доллар\w*|₽|%|час\w*|минут\w*|дне\w*|год\w*))"#
+            patterns = [#"\bразмер(?:а)?\s*(?:—|:|=)?\s*"# + value + end,
+                        #"\b"# + value + #"(?:-го)?\s+размер(?:а)?\b"#,
+                        #"\bразмер(?:а)?\s*(?:—|:)?\s*(?:маленьк\w*|больш\w*|средн\w*|крупн\w*|огромн\w*)\b"#,
+                        #"\b(?:длин\w*|ширин\w*|высот\w*|толщин\w*|габарит\w*|размер\w*)\s*(?:—|:|составляет)?\s*"# + Self.quantity(#"мм|см|м|миллиметр\w*|сантиметр\w*|метр\w*|дюйм\w*"#)]
+        } else if breedObject != nil {
+            r = .breed
+            let named = #"(?!(?:не|неизвест\w*|неопредел\w*|какой|указан\w*|записан\w*|выбран\w*|будет|пока|еще|выбира\w*|планир\w*)\b)[а-яa-z][а-яa-z-]+\b"#
+            patterns = [#"\bпороды\s+"# + named, #"\bпорода(?:\s+[а-яa-z-]+){0,3}\s*(?:—|:)\s*"# + named]
         } else if let countObject, let noun = countObject.split(separator: " ").last {
             r = .count
             let root = RussianInflection.key(String(noun))
@@ -293,7 +323,9 @@ struct EvidenceSufficiency {
         } else if Self.matches(#"\bгде\b.*(?:хран|леж|держ|убира)"#, q) {
             r = .storage; predicate = #"хран|леж|держ|убира|полож"#; patterns = [Self.whereValue]
         } else if Self.matches(#"\bгде\b.*(?:купил|купила|покупаю|приобрел|приобрела)"#, q) {
-            r = .location; predicate = #"куп|покуп|приобр"#; patterns = [Self.whereValue]
+            r = .location
+            predicate = #"\b(?:я (?:уже )?(?:купил[аи]?|приобрел[аи]?)|(?:купил[аи]?|приобрел[аи]?) я|покупаю)\b"#
+            patterns = [Self.purchasePlace]
         } else if Self.matches(#"\b(?:умеет|способен|способна|поддерживает|может делать)\b"#, q) {
             r = .capability; predicate = #"уме|способ|поддерж|позвол|может|выполня"#
         }
@@ -304,11 +336,20 @@ struct EvidenceSufficiency {
         let needed = aliasSubject.isEmpty ? subject : aliasSubject
         // Require value and subject in a common assertion span, not separate
         // unrelated sentences. Exact metadata dates belong to the same entry.
-        let spans = entry.raw.replacingOccurrences(of: #"[.!?;]\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
+        // Newly strict value slots require literal source text. A topic tag
+        // or other metadata must never supply a missing property or relation.
+        let literalOnly = relation == .size || relation == .breed || relation == .containedCount || relation == .location
+        if literalOnly && needed.isEmpty { return false }
+        var text = literalOnly ? entry.statement : entry.raw
+        if literalOnly {
+            // Contrastive clauses can describe a different item and value.
+            text = text.replacingOccurrences(of: #",\s*(?:а|но|зато|однако|тогда как)\s+"#, with: "\n", options: .regularExpression)
+        }
+        let spans = text.replacingOccurrences(of: #"[.!?;]\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
         return spans.contains { span in
             let words = span.trimmingCharacters(in: .whitespaces)
             if Self.matches(Self.explicitlyOther, words) {
-                if relation == .count || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income || relation == .databaseUse { return false }
+                if relation == .count || relation == .containedCount || relation == .breed || relation == .size || relation == .location || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income || relation == .databaseUse { return false }
                 if let ownerAction, relation != .donor {
                     let actual = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, span).map(RussianInflection.verbKey)
                     if actual != ownerAction { return false }
@@ -316,8 +357,11 @@ struct EvidenceSufficiency {
             }
             guard let relation else { return true }
             let terms = SearchTerms.tokens(span)
-            if relation != .count && !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
+            if relation != .count && !needed.isEmpty && !needed.isSubset(of: literalOnly ? terms : terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
+            if relation == .breed || relation == .size || relation == .location || relation == .containedCount {
+                if Self.matches(#"\b(?:если|хочу|планиру\w*|собираюсь|подбира\w*|выбира\w*|примеря\w*|возможно|наверное|может быть|не (?:купил[аи]?|приобрел[аи]?|выбрал[аи]?|определил[аи]?))\b"#, span) { return false }
+            }
             if relation == .databaseUse {
                 if Self.matches(#"\b(?:не (?:использу\w*|применя\w*)|если|возможно|планиру\w*|собираюсь|но)\b|,\s*а\s+"#, span) { return false }
             }

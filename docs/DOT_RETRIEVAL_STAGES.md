@@ -170,3 +170,17 @@ result on actual macOS/Apple Silicon CI. Original baseline on the same
 runner 159 tests with four issues; independent review still outstanding.
 The historical gate is not passed, and physical owner device, personal
 data and real services were not used.
+
+## Native source-claim shadow candidate
+
+[Run 51791075535](https://github.com/Morgul-code/MAIN/actions/runs/51791075535)
+on c9b5e04 finished successfully on the bounded second attempt,
+job 160118505383. First attempt was cancelled before allocation. 262
+tests in 54 suites, signed release, synthetic restart and actual
+isolated embedding tests passed. Historical 70/108 exact, 69/90 recall,
+69/79 positive precision, 69/94 overall precision, 21/36 correct empty.
+First developer 72/72 exact, second 58/58, third 48/48, total 178/178
+exact,145/145 relevant,68/68 empty, zero false. The source-claim shadow
+is not production admission. External private review later confirmed
+59/64 relevant, 59/63 overall precision, 26/30 correct empty, with
+gate=false. Original historical labels and acceptance threshold retained.
