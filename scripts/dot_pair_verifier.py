@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import time
 from dot_compact_verifier import ROOT, MODEL, DIGEST, request
+
+MODELS = {MODEL: DIGEST, "qwen3.5:9b-q4_K_M": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"}
 from dot_candidate_fusion import SHA, validate_ids
 
 SYSTEM = """Ты проверяешь пары из вымышленных личных записей и вопросов о владельце записей. В старом учебном наборе «ты» обращено к этому владельцу. Для каждой пары отдельно реши, подтверждает ли запись фактический ответ хотя бы на одну независимую часть вопроса. Факт должен относиться к тому же человеку, предмету, действию, времени, состоянию и запрошенному значению. Не додумывай причины, вид, цену, место, прошлое или планы. Тематическая похожесть сама по себе не подтверждает ответ. Условное намерение не доказывает, что действие выполнено. Прямое отрицание может ответить на вопрос да/нет, но отсутствие данных не является отрицанием. Для положительного решения выпиши короткий ТОЧНЫЙ непрерывный фрагмент записи, который подтверждает ответ; не перефразируй. Для отрицательного решения quote — пустая строка. Только JSON: verdicts по порядку пар, у каждого supported (true/false), quote (строка)."""
@@ -20,7 +22,10 @@ def main():
     parser.add_argument("--proposals",type=Path,required=True)
     parser.add_argument("--mode",choices=("additions","union"),default="additions")
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--model", choices=tuple(MODELS), default=MODEL)
     args = parser.parse_args()
+    model_name = args.model
+    digest = MODELS[model_name]
     raw = (ROOT/"docs/M3.3_MEMORY_BLIND.json").read_bytes()
     if hashlib.sha256(raw).hexdigest()!=SHA: raise ValueError("fixture changed")
     native_bytes=args.native.read_bytes()
@@ -35,8 +40,8 @@ def main():
     b=validate_ids([p for block in proposal["blocks"] for p in block["answers"]],n,len(facts))
     keys=[(i,j) for i,(left,right) in enumerate(zip(a,b)) for j in sorted(set(right)-set(left) if args.mode=="additions" else set(left)|set(right))]
     if request("version")["version"]!="0.40.25": raise ValueError("runtime changed")
-    model=[m for m in request("tags")["models"] if m["name"]==MODEL]
-    if len(model)!=1 or model[0]["digest"]!=DIGEST: raise ValueError("unpinned local model")
+    model=[m for m in request("tags")["models"] if m["name"]==model_name]
+    if len(model)!=1 or model[0]["digest"]!=digest: raise ValueError("unpinned local model")
     blocks=[]
     for offset in range(0,len(keys),6):
         group=keys[offset:offset+6]
@@ -46,7 +51,7 @@ def main():
             "type":"object","additionalProperties":False,"required":["supported","quote"],
             "properties":{"supported":{"type":"boolean"},"quote":{"type":"string","maxLength":240}}}}}}
         start=time.monotonic()
-        result=request("chat",{"model":MODEL,"stream":False,"think":False,"format":schema,
+        result=request("chat",{"model":model_name,"stream":False,"think":False,"format":schema,
           "messages":[{"role":"system","content":SYSTEM},{"role":"user","content":json.dumps({"pairs":pairs},ensure_ascii=False,separators=(",",":"))}],
           "options":{"temperature":0,"num_ctx":4096,"num_predict":384}},timeout=240)
         secs=time.monotonic()-start
@@ -68,7 +73,7 @@ def main():
         blocks.append({"offset":offset,"valid":valid,"seconds":secs,"eval_count":result.get("eval_count"),"rows":rows})
         print("BLOCK",offset//6+1,"/",(len(keys)+5)//6,"valid",valid,"seconds",round(secs,2),flush=True)
         report={"fixture_sha256":SHA,"native_sha256":hashlib.sha256(native_bytes).hexdigest(),
-                "proposal_sha256":hashlib.sha256(proposal_bytes).hexdigest(),"model":MODEL,"digest":DIGEST,
+                "proposal_sha256":hashlib.sha256(proposal_bytes).hexdigest(),"model":model_name,"digest":digest,
                 "mode":args.mode,"pairs":len(keys),"complete":offset+len(group)==len(keys) and all(b["valid"] for b in blocks),"blocks":blocks}
         if report["complete"]:
             rows=[r for block in blocks for r in block["rows"]]

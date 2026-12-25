@@ -1,0 +1,1513 @@
+{
+  "mode": "opened local-only claim shadow (not production or independent gate)",
+  "corpora": [
+    {
+      "claims": 0,
+      "name": "M3.3_MEMORY_BLIND.json",
+      "predictions": [
+        {
+          "i": 0,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 1,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 2,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 3,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 4,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 5,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 6,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 7,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 8,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 9,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 10,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 11,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 12,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 13,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 14,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 15,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 16,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 17,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 18,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 19,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 20,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 21,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 22,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 23,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 24,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 25,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 26,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 27,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 28,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 29,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 30,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 31,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 32,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 33,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 34,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 35,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 36,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 37,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 38,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 39,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 40,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 41,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 42,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 43,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 44,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 45,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 46,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 47,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 48,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 49,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 50,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 51,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 52,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 53,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 54,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 55,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 56,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 57,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 58,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 59,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 60,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 61,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 62,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 63,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 64,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 65,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 66,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 67,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 68,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 69,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 70,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 71,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 72,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 73,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 74,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 75,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 76,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 77,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 78,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 79,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 80,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 81,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 82,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 83,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 84,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 85,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 86,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 87,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 88,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 89,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 90,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 91,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 92,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 93,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 94,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 95,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 96,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 97,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 98,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 99,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 100,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 101,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 102,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 103,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 104,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 105,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 106,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 107,
+          "ids": [],
+          "status": "unsupported"
+        }
+      ],
+      "metrics": {
+        "unsupported": 108,
+        "absent": 0,
+        "conflict": 0,
+        "proof": 0,
+        "n": 108,
+        "trueProofRows": 0,
+        "falseProofRows": 0,
+        "exactProofCases": 0,
+        "correctExplicitEmpty": 0,
+        "totalRelevant": 90,
+        "corpus_sha256": "4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b"
+      }
+    },
+    {
+      "claims": 2,
+      "name": "DOT_M33_FIRST_PERSON_HOLDOUT.json",
+      "predictions": [
+        {
+          "i": 0,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 1,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 2,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 3,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 4,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 5,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 6,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 7,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 8,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 9,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 10,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 11,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 12,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 13,
+          "ids": [
+            13
+          ],
+          "status": "proof"
+        },
+        {
+          "i": 14,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 15,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 16,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 17,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 18,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 19,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 20,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 21,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 22,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 23,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 24,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 25,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 26,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 27,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 28,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 29,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 30,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 31,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 32,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 33,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 34,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 35,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 36,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 37,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 38,
+          "ids": [],
+          "status": "absent"
+        },
+        {
+          "i": 39,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 40,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 41,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 42,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 43,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 44,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 45,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 46,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 47,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 48,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 49,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 50,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 51,
+          "ids": [],
+          "status": "absent"
+        },
+        {
+          "i": 52,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 53,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 54,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 55,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 56,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 57,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 58,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 59,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 60,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 61,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 62,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 63,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 64,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 65,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 66,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 67,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 68,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 69,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 70,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 71,
+          "ids": [],
+          "status": "unsupported"
+        }
+      ],
+      "metrics": {
+        "unsupported": 69,
+        "absent": 2,
+        "conflict": 0,
+        "proof": 1,
+        "n": 72,
+        "trueProofRows": 1,
+        "falseProofRows": 0,
+        "exactProofCases": 1,
+        "correctExplicitEmpty": 2,
+        "totalRelevant": 65,
+        "corpus_sha256": "b57812fa6e5fa1c1e75e9bb41c9311f43c300bb5ce13e7b0b7fbed26c6720bfa"
+      }
+    },
+    {
+      "claims": 6,
+      "name": "DOT_M33_SECOND_HOLDOUT.json",
+      "predictions": [
+        {
+          "i": 0,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 1,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 2,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 3,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 4,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 5,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 6,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 7,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 8,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 9,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 10,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 11,
+          "ids": [],
+          "status": "absent"
+        },
+        {
+          "i": 12,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 13,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 14,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 15,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 16,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 17,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 18,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 19,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 20,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 21,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 22,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 23,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 24,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 25,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 26,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 27,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 28,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 29,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 30,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 31,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 32,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 33,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 34,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 35,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 36,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 37,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 38,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 39,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 40,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 41,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 42,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 43,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 44,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 45,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 46,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 47,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 48,
+          "ids": [],
+          "status": "absent"
+        },
+        {
+          "i": 49,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 50,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 51,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 52,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 53,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 54,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 55,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 56,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 57,
+          "ids": [],
+          "status": "unsupported"
+        }
+      ],
+      "metrics": {
+        "unsupported": 56,
+        "absent": 2,
+        "conflict": 0,
+        "proof": 0,
+        "n": 58,
+        "trueProofRows": 0,
+        "falseProofRows": 0,
+        "exactProofCases": 0,
+        "correctExplicitEmpty": 1,
+        "totalRelevant": 44,
+        "corpus_sha256": "a615e0c1ea5bc7449ca0a26f5998cd21e5a030ef5d4fdbd628e1b5b827f067e5"
+      }
+    },
+    {
+      "claims": 2,
+      "name": "DOT_M33_THIRD_HOLDOUT.json",
+      "predictions": [
+        {
+          "i": 0,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 1,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 2,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 3,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 4,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 5,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 6,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 7,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 8,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 9,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 10,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 11,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 12,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 13,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 14,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 15,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 16,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 17,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 18,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 19,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 20,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 21,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 22,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 23,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 24,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 25,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 26,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 27,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 28,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 29,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 30,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 31,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 32,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 33,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 34,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 35,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 36,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 37,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 38,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 39,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 40,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 41,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 42,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 43,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 44,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 45,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 46,
+          "ids": [],
+          "status": "unsupported"
+        },
+        {
+          "i": 47,
+          "ids": [],
+          "status": "unsupported"
+        }
+      ],
+      "metrics": {
+        "unsupported": 48,
+        "absent": 0,
+        "conflict": 0,
+        "proof": 0,
+        "n": 48,
+        "trueProofRows": 0,
+        "falseProofRows": 0,
+        "exactProofCases": 0,
+        "correctExplicitEmpty": 0,
+        "totalRelevant": 36,
+        "corpus_sha256": "45e2918d9a511bfe140c1c58a77da5ab35af9b77af359691d26247d9c32a1f2b"
+      }
+    }
+  ]
+}
