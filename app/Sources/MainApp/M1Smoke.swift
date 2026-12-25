@@ -36,6 +36,7 @@ import MainDomain
                 client.submit()
                 guard ws.approval?.operation.verb == .removeTask else { throw DomainError.invalid }
                 client.cancelProposal()
+                try FeatureSmoke.startProcessTimer(client, ws)
             }
             guard ws.queue.isEmpty, ws.records.count == 6, ws.preferred == .local,
                   ws.records.contains(where: { $0.current?.booking?.type == .fixed }),
@@ -66,7 +67,9 @@ import MainDomain
                       ws.cursor == cursor, ws.journal.count == journal, ws.queue.isEmpty, ws.approval == nil
                 else { throw DomainError.damaged }
                 client.libraryOpen = false
+                try FeatureSmoke.connected(client, ws)
                 await ws.offline()
+                try FeatureSmoke.offline(client, ws)
                 client.openMemorySource(source)
                 guard !client.libraryOpen, client.actionMessage != nil else { throw DomainError.damaged }
                 print("PASS local source navigation · matching live version only, no write, no model")

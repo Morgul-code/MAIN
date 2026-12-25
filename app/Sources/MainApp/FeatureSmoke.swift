@@ -1,0 +1,103 @@
+import Foundation
+import MainCore
+import MainDomain
+
+/// Executed only by the existing signed app --check-restart probe using
+/// its isolated synthetic workspace. Does not launch any model/provider
+/// or access any real profile. No UI click or pixel validation claimed.
+@MainActor enum FeatureSmoke {
+    private static func check(_ condition: Bool) throws {
+        if !condition { throw DomainError.damaged }
+    }
+
+    private static func local(_ client: Client, _ ws: Workspace, command: String,
+                              contains expected: [String], excludes forbidden: [String] = []) throws {
+        let before = ws.records, cursor = ws.cursor, journal = ws.journal.map(\.id)
+        let connected = ws.connected, grants = ws.grants
+        client.chat.draft = command
+        try check(client.canSubmit)
+        client.submit()
+        guard let reply = client.chat.exchanges.last else { throw DomainError.missing }
+        let safe = reply.localOperation && reply.state == .complete && reply.receipt == nil &&
+                  reply.sources.isEmpty && reply.contextCount == 0 &&
+                  expected.allSatisfy { reply.answer.contains($0) } &&
+                  forbidden.allSatisfy { !reply.answer.contains($0) } &&
+                  !client.chat.streaming && !client.busy &&
+                  ws.records == before && ws.cursor == cursor && ws.journal.map(\.id) == journal &&
+                  ws.grants == grants && ws.connected == connected &&
+                  ws.queue.isEmpty && ws.approval == nil
+        if !safe {
+            // Fixed diagnostic command only; never dump stored records.
+            print("FAIL FEATURE_LOCAL_COMMAND · " + command)
+            throw DomainError.damaged
+        }
+    }
+
+    static func startProcessTimer(_ client: Client, _ ws: Workspace) throws {
+        guard let row = ws.records.first(where: { $0.current?.isTask == true }) else { throw DomainError.missing }
+        let before = ws.records
+        try check(client.focus.start(minutes: 25, taskID: row.id, revision: row.revision))
+        try check(client.focus.snapshot().taskID == row.id && ws.records == before)
+    }
+
+    static func connected(_ client: Client, _ ws: Workspace) throws {
+        try check(ws.connected && client.focus.snapshot().state == .idle)
+        let before = ws.records, cursor = ws.cursor, saved = ws.journal.map(\.id)
+        // Explicit local commands still work if the local generator is not
+        // running; the fixture restart intentionally never starts Ollama.
+        try local(client, ws, command: "/неделя", contains: ["Недельная сводка", "открыто · 2", "45 мин"])
+        try local(client, ws, command: "/карьера", contains: ["Активных: 1", "Север", "Swift"])
+        try local(client, ws, command: "/тренировки", contains: ["7 дней: 1", "45 мин", "Нагрузка: 5"])
+        print("PASS FEATURE_COMMANDS · real Client.submit, local read-only, no provider")
+
+        guard let course = ws.records.compactMap({ $0.current?.course }).first,
+              let fixed = ws.records.first(where: { $0.current?.booking?.type == .fixed }),
+              let at = fixed.current?.booking?.start else { throw DomainError.missing }
+        var scenario = course
+        scenario.parts = [GradePart("Синтетический тест", "7", "40"), GradePart("Синтетический экзамен", "", "60")]
+        scenario.rounding = .whole
+        let forecast = scenario.forecast(target: "8")
+        try check(forecast.requiredCommonScore == Decimal(string: "7.84") && course.result.grade == 8)
+
+        let agenda = Planner.plan(ws.records, date: at, days: 1)
+        let load = PlanLoad.preview(agenda.items.map { .init($0.booking, proposed: $0.suggestion) },
+                                    date: agenda.date, days: agenda.days, rules: agenda.rules)
+        try check(load.count == 1 && (load.first?.savedMinutes ?? 0) >= 60)
+        let instant = ContinuousClock().now
+        try check(client.focus.start(minutes: 25, taskID: fixed.id, revision: fixed.revision, at: instant))
+        let after = instant.advanced(by: .seconds(60))
+        try check(client.focus.pause(at: after))
+        try check(client.focus.snapshot(at: after.advanced(by: .seconds(300))).seconds == 1440)
+        try check(client.focus.resume(at: after.advanced(by: .seconds(300))))
+        client.focus.reset()
+        try check(client.focus.snapshot().state == .idle && ws.records == before &&
+                  ws.cursor == cursor && ws.journal.map(\.id) == saved && ws.approval == nil)
+        print("PASS FEATURE_CALCULATIONS · grades, agenda coverage, timer, process reset, no writes")
+
+        let original = ws.grants
+        var limited = original
+        limited.blockedContext.formUnion([.career, .sport])
+        try ws.allow(limited)
+        try local(client, ws, command: "/карьера", contains: ["недоступна"], excludes: ["Север", "Swift"])
+        try local(client, ws, command: "/тренировки", contains: ["недоступна"], excludes: ["45 мин"])
+        try local(client, ws, command: "/неделя", contains: ["активных вакансий · 0", "записано тренировок · 0"],
+                  excludes: ["45 мин", "Север"])
+        try ws.allow(original)
+        client.confidential = true
+        try local(client, ws, command: "/карьера", contains: ["Активных: 0"], excludes: ["Север","Swift"])
+        try local(client, ws, command: "/тренировки", contains: ["7 дней: 0"], excludes: ["45 мин"])
+        try local(client, ws, command: "/неделя", contains: ["открыто · 0"], excludes: ["Проверить макет","Север","45 мин"])
+        client.confidential = false
+        try check(ws.grants == original && ws.records == before && ws.cursor == cursor &&
+                  ws.journal.map(\.id) == saved && ws.approval == nil)
+        print("PASS FEATURE_SCOPE · category denial, shield, restored synthetic grants")
+    }
+
+    static func offline(_ client: Client, _ ws: Workspace) throws {
+        try check(!ws.connected)
+        for command in ["/неделя", "/карьера", "/тренировки"] {
+            try local(client, ws, command: command, contains: ["недоступна"], excludes: ["Проверить макет","Север","45 мин"])
+        }
+        print("PASS FEATURE_OFFLINE · no cached personal rows in local summaries")
+    }
+}
