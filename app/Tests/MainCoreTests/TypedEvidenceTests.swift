@@ -254,4 +254,35 @@ extension TypedEvidenceTests {
         let session = EvidenceSufficiency("Когда мое заседание комиссии?")
         #expect(session.permits(SearchTerms(Draft("На заседании комиссии я буду в четверг."))))
     }
+    @Test func widerSemanticPoolRequiresDirectTypedProofAndIsBounded() throws {
+        let f = Examples()
+        let question = "Какова масса моего рюкзака?"
+        let rows = try f.snapshot([
+            Draft("Мой рюкзак весит 800 г."),
+            Draft("Мой рюкзак зелёный."),
+            Draft("Чемодан весит 4 кг.")
+        ]).records
+        let dense = [rows[0].id: 0.20, rows[1].id: 0.82, rows[2].id: 0.75]
+        func select(_ records: [Record], _ scores: [UUID: Double]) -> PersonalContext {
+            PersonalContext.select(question, PersonalContext.authorizedRows(records, mode: .local, audience: nil, now: f.now),
+                                   .local, nil, f.now, cached: [:], similarities: [question: scores])
+        }
+        let result = select(rows, dense)
+        #expect(result.ids == [rows[0].id] && result.payload.contains("800 г"))
+        #expect(select(Array(rows.dropFirst()), dense) == .empty)
+        var revoked = rows
+        revoked[0].clearRestoredPermissions()
+        #expect(select(revoked, dense) == .empty)
+        let many = try f.snapshot([Draft("Мой рюкзак весит 800 г.")] +
+            (1...20).map { Draft("Коробка №\($0) хранится в архиве.") }).records
+        var ranked = [many[0].id: 0.20]
+        for (i, row) in many.dropFirst().enumerated() { ranked[row.id] = 0.75 + Double(i)/1000 }
+        #expect(select(many, ranked) == .empty) // no expansion outside bounded pool
+        let conflict = try f.snapshot([Draft("Мой рюкзак весит 800 г."),
+                                       Draft("Мой рюкзак весит 600 г."),
+                                       Draft("Мой рюкзак зелёный.")]).records
+        let conflictScores = [conflict[0].id: 0.20, conflict[1].id: 0.21, conflict[2].id: 0.82]
+        #expect(select(conflict, conflictScores) == .empty) // cannot pick between proofs
+        #expect(PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now).ids == [rows[0].id])
+    }
 }

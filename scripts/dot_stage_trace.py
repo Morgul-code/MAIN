@@ -47,7 +47,7 @@ def instrument_ranker(source):
 '''                tracePrefilter.append(i)
                 let match = anchors.intersection(entry.all)
                 let vector = dense[record.id] ?? 0''')
-    replace_one('''            guard !candidates.isEmpty else { continue }''',
+    replace_one('''            guard !candidates.isEmpty || !directFallback.isEmpty else { continue }''',
 '''            let traceCandidate = candidates.compactMap { traceRow[$0.record.id] }
             let traceProof = candidates.filter { hit in
                 guard let terms = termsByID[hit.record.id] else { return false }
@@ -55,12 +55,13 @@ def instrument_ranker(source):
             }.compactMap { traceRow[$0.record.id] }
             let stages: [String: [Int]] = [
                 "raw": traceRaw, "prefilter": tracePrefilter, "candidates": traceCandidate,
-                "proof": traceProof, "top20": Array(Set(traceTopLex + traceTopDense)).sorted()
+                "proof": traceProof, "direct_fallback": directFallback.compactMap { traceRow[$0.record.id] },
+                "top20": Array(Set(traceTopLex + traceTopDense)).sorted()
             ]
             if let bytes = try? JSONSerialization.data(withJSONObject: stages, options: [.sortedKeys]) {
                 print("DOTSTAGE", traceClause, String(decoding: bytes, as: UTF8.self))
             }
-            guard !candidates.isEmpty else { continue }''')
+            guard !candidates.isEmpty || !directFallback.isEmpty else { continue }''')
     replace_one('''        return (pack(groups), ambiguous, exceedsBudget)''',
 '''        let packed = pack(groups)
         let observation: [String: [Int]] = [
@@ -121,6 +122,7 @@ def stage_report(dataset, output):
                     raise ValueError("proof outside candidate set")
             unions = {key: set().union(*(set(clause[key]) for clause in pending))
                       for key in ("raw", "prefilter", "candidates", "proof", "top20")}
+            unions["direct_fallback"] = set().union(*(set(clause.get("direct_fallback", [])) for clause in pending))
             unions["raw_and_prefilter"] = set().union(*(set(clause["raw"]) & set(clause["prefilter"])
                                                           for clause in pending))
             if any(not 0 <= j < len(dataset["facts"]) for j in actual | wanted | group | pack |
@@ -144,6 +146,8 @@ def stage_report(dataset, output):
                     reason = "packing"
                 elif j in unions["proof"]:
                     reason = "post_proof_ranking"
+                elif j in unions["direct_fallback"]:
+                    reason = "ambiguous_direct_fallback"
                 elif j in unions["candidates"]:
                     reason = "evidence_verification"
                 elif j in unions["raw"] and j not in unions["raw_and_prefilter"]:

@@ -106,7 +106,15 @@ enum MemoryRanker {
             let bestVector = bestVectors.first ?? 0
             let gap = bestVector - (bestVectors.dropFirst().first ?? 0)
             let conjunction = clause.contains(" и ")
+            // Discovery is allowed to be broad; evidence admission is not.
+            // Lexical candidates already scan all permitted rows. This bounded
+            // semantic fallback is considered only when the normal proof path
+            // found no answer, and never authorizes an untyped similarity hit.
+            let semanticWindow = Set(dense.filter { termsByID[$0.key] != nil }.sorted {
+                $0.value == $1.value ? $0.key.uuidString < $1.key.uuidString : $0.value > $1.value
+            }.prefix(20).map(\.key))
             var candidates: [Hit] = []
+            var directFallback: [Hit] = []
             for (i, pair) in rows.enumerated() {
                 let (record, draft) = pair, entry = index[i]
                 guard checks.permits(entry), numbers.isEmpty || numbers.isSubset(of: entry.all) else { continue }
@@ -116,13 +124,18 @@ enum MemoryRanker {
                 let match = anchors.intersection(entry.all)
                 let vector = dense[record.id] ?? 0
                 let dated = target != nil && draft.isTask
-                if !dated, !query.isSubset(of: generic), match.isSubset(of: generic), vector < 0.425 { continue }
+                let genericOnly = !dated && !query.isSubset(of: generic) && match.isSubset(of: generic) && vector < 0.425
                 let semantic = vector >= bestVector - 0.01 && (vector >= 0.50 || vector >= 0.425 && gap > 0.08)
-                guard !match.isEmpty || dated || semantic else { continue }
-                if !dense.isEmpty, dense[record.id] != nil, vector < 0.32,
-                   !dated, match.count < 2, !query.isSubset(of: match), !draft.isTask,
-                   draft.sensitivity != .device && draft.kind != .hypothesis,
-                   entry.topic.isDisjoint(with: match), entry.metadata.isDisjoint(with: match) { continue }
+                let weakVector = !dense.isEmpty && dense[record.id] != nil && vector < 0.32 &&
+                    !dated && match.count < 2 && !query.isSubset(of: match) && !draft.isTask &&
+                    draft.sensitivity != .device && draft.kind != .hypothesis &&
+                    entry.topic.isDisjoint(with: match) && entry.metadata.isDisjoint(with: match)
+                let ordinary = !genericOnly && (!match.isEmpty || dated || semantic) && !weakVector
+                if !ordinary {
+                    guard semanticWindow.contains(record.id), draft.kind == .fact,
+                          proof.relation != nil, !proof.subject.isEmpty,
+                          proof.subject.isSubset(of: entry.words), proof.permits(entry) else { continue }
+                }
                 let lexical = match.reduce(0.0) { partial, term in
                     partial + weights[term, default: 0] * (entry.topic.contains(term) ? 1.15 :
                         entry.words.contains(term) ? 1 : 0.82)
@@ -136,14 +149,16 @@ enum MemoryRanker {
                 if draft.confidence == .verified { score += 0.015 }
                 if draft.kind == .hypothesis { score -= 0.015 }
                 if dated && draft.priority == .high { score += 0.01 }
-                candidates.append(Hit(record: record, data: draft, score: score, matched: match))
+                let hit = Hit(record: record, data: draft, score: score, matched: match)
+                if ordinary { candidates.append(hit) }
+                else { directFallback.append(hit) }
             }
             candidates.sort {
                 if $0.score != $1.score { return $0.score > $1.score }
                 if $0.record.updated != $1.record.updated { return $0.record.updated > $1.record.updated }
                 return $0.record.id.uuidString < $1.record.id.uuidString
             }
-            guard !candidates.isEmpty else { continue }
+            guard !candidates.isEmpty || !directFallback.isEmpty else { continue }
             var linkedAnswer = false
             // Follow at most one explicit name binding inside this permission scope.
             // A lookup by nickname may need both the name and a property of the object.
@@ -175,7 +190,24 @@ enum MemoryRanker {
                 guard let terms = termsByID[hit.record.id] else { return false }
                 return proof.permits(terms)
             }
-            guard let first = sufficient.first else { continue }
+            guard let first = sufficient.first else {
+                // One directly proven record may rescue a failed discovery.
+                // Multiple fallback facts are not silently treated as a
+                // single verified answer; preserve the ordinary no-result path.
+                if directFallback.count == 1, let rescued = directFallback.first {
+                    // A second direct proof anywhere in the permitted scope,
+                    // including beyond the discovery window, blocks rescue.
+                    let otherProof = rows.enumerated().contains { i, pair in
+                        pair.0.id != rescued.record.id && pair.1.kind == .fact &&
+                        checks.permits(index[i]) && numbers.isSubset(of: index[i].all) &&
+                        proof.subject.isSubset(of: index[i].words) && proof.permits(index[i])
+                    }
+                    if !otherProof {
+                        groups.append(EvidenceGroup(required: [rescued], optional: []))
+                    }
+                }
+                continue
+            }
             let sufficientIDs = Set(sufficient.map { $0.record.id })
             var extra: [Hit] = []
             for other in candidates where other.record.id != first.record.id {
