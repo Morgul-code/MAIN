@@ -151,3 +151,22 @@ finished; its real portable hybrid reached 178/178. New native run
 required on the latest production code. Opened review-format smoke
 12/12 is not an independent review. Original baseline on same runner
 159 tests yielded four issues. No M4 or production approval.
+
+## Native c078 corrected candidate
+
+[Run 51788273600](https://github.com/Morgul-code/MAIN/actions/runs/51788273600),
+job 160103396722 at 5b59bf27b8d172484b76448219c544f25c6e153b (production
+source c078202) finished successfully. 257 tests in 53 suites, 160/160
+opened matrix (48 permission probes), signed release and synthetic
+restart including explicit unconfirmed memory/no write. Separate real
+isolated embedding recovery 7/7 in 3.917 seconds. All three opened
+native hybrid corpora passed **178/178 exact**, 145/145 relevant, 68/68
+correct empty, no false: first 72/72, second 58/58, third 48/48.
+Opened review format smoke 12/12 (gate=false). Historical native
+unchanged: 70/108 exact,69/90 recall,69/79 positive precision,69/94
+overall precision,21/36 empty; 25 overall false rows. This corrects
+all five opened misses in f8946ea, and reproduces the portable opened
+result on actual macOS/Apple Silicon CI. Original baseline on the same
+runner 159 tests with four issues; independent review still outstanding.
+The historical gate is not passed, and physical owner device, personal
+data and real services were not used.

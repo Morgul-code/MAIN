@@ -1,0 +1,300 @@
+{
+  "fixture_sha256": "4fab38fbd3e1baad0663f55d30273f87737e16b49dbea51c2f686efa9ddcbe4b",
+  "native_sha256": "ac14b7d0e88ebd3d16ace590ff515fb2bde83811d9ef023cb8afe9b65e217a6a",
+  "proposal_sha256": "d5f4d1f3a51ba878789de8efea92dfbe21286d8883f304d214be8ef1a7c44a4c",
+  "model": "qwen3.5:9b-q4_K_M",
+  "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+  "mode": "additions",
+  "pairs": 32,
+  "complete": true,
+  "blocks": [
+    {
+      "offset": 0,
+      "valid": true,
+      "seconds": 111.72536350800056,
+      "eval_count": 71,
+      "rows": [
+        {
+          "i": 5,
+          "row": 18,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 5,
+          "row": 36,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 5,
+          "row": 40,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 5,
+          "row": 52,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 7,
+          "row": 11,
+          "supported": true,
+          "quote": "Я помогал коллегам определять возраст горных пород по содержанию радиоактивных изотопов.",
+          "quote_matched": true
+        },
+        {
+          "i": 7,
+          "row": 30,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        }
+      ]
+    },
+    {
+      "offset": 6,
+      "valid": true,
+      "seconds": 142.18124563200035,
+      "eval_count": 173,
+      "rows": [
+        {
+          "i": 8,
+          "row": 45,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 10,
+          "row": 16,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 11,
+          "row": 14,
+          "supported": true,
+          "quote": "Попугай мой любит кормиться сухофруктами, поэтому я каждый день подготавливаю их в отдельной емкости.",
+          "quote_matched": true
+        },
+        {
+          "i": 15,
+          "row": 9,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 16,
+          "row": 21,
+          "supported": true,
+          "quote": "На тренировке я научился правильно поймать удар по шпаге с правой стороны.",
+          "quote_matched": true
+        },
+        {
+          "i": 20,
+          "row": 49,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        }
+      ]
+    },
+    {
+      "offset": 12,
+      "valid": true,
+      "seconds": 89.53429615500045,
+      "eval_count": 131,
+      "rows": [
+        {
+          "i": 21,
+          "row": 14,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 23,
+          "row": 6,
+          "supported": true,
+          "quote": "Я делал сок из свежих ягод и заморозил его в банках для использования в холодное время.",
+          "quote_matched": true
+        },
+        {
+          "i": 23,
+          "row": 37,
+          "supported": true,
+          "quote": "В свободное время увлекаюсь рисованием иллюстраций к рассказам.",
+          "quote_matched": true
+        },
+        {
+          "i": 24,
+          "row": 48,
+          "supported": true,
+          "quote": "На моей балконной площадке стоит мое собственное наблюдательное устройство с телескопом.",
+          "quote_matched": true
+        },
+        {
+          "i": 25,
+          "row": 39,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 30,
+          "row": 0,
+          "supported": true,
+          "quote": "В саду я увидел фонтан, который работал без воды, но всё равно имел видящую статую.",
+          "quote_matched": true
+        }
+      ]
+    },
+    {
+      "offset": 18,
+      "valid": true,
+      "seconds": 98.81553683899983,
+      "eval_count": 151,
+      "rows": [
+        {
+          "i": 37,
+          "row": 9,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 48,
+          "row": 16,
+          "supported": true,
+          "quote": "Каждый день я подаю в столовую свой бутерброд с сыром и колбасой.",
+          "quote_matched": true
+        },
+        {
+          "i": 49,
+          "row": 21,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 56,
+          "row": 5,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 61,
+          "row": 4,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 61,
+          "row": 30,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        }
+      ]
+    },
+    {
+      "offset": 24,
+      "valid": true,
+      "seconds": 55.49390560400025,
+      "eval_count": 66,
+      "rows": [
+        {
+          "i": 64,
+          "row": 4,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 65,
+          "row": 33,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 73,
+          "row": 7,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 84,
+          "row": 9,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 88,
+          "row": 7,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        },
+        {
+          "i": 93,
+          "row": 28,
+          "supported": true,
+          "quote": "В прошлом году работал в издательстве, оформлял книги для детей.",
+          "quote_matched": true
+        }
+      ]
+    },
+    {
+      "offset": 30,
+      "valid": true,
+      "seconds": 30.69709028699981,
+      "eval_count": 37,
+      "rows": [
+        {
+          "i": 102,
+          "row": 37,
+          "supported": true,
+          "quote": "В свободное время увлекаюсь рисованием иллюстраций к рассказам.",
+          "quote_matched": true
+        },
+        {
+          "i": 104,
+          "row": 6,
+          "supported": false,
+          "quote": "",
+          "quote_matched": false
+        }
+      ]
+    }
+  ],
+  "supported_metrics": {
+    "positive": 12,
+    "negative": 20,
+    "tp": 6,
+    "fp": 4,
+    "recall": 0.5,
+    "precision": 0.6
+  },
+  "quote_matched_metrics": {
+    "positive": 12,
+    "negative": 20,
+    "tp": 6,
+    "fp": 4,
+    "recall": 0.5,
+    "precision": 0.6
+  }
+}

@@ -110,5 +110,15 @@ python3 -B scripts/dot_portable_hybrid.py --review-dataset "$DATASET" \
 Only in an enclosing isolated sandbox may the existing
 `--disable-sandbox` adapter option be passed. Three portable input/clean
 checkout tests and four existing corpus/scoring tests pass. Actual
-opened-format private preflight is pending; a genuinely unseen external
-corpus remains outstanding. Do not copy real data to this runner.
+opened-format private preflight completed on exact clean candidate
+`76cf98d0148845a7b77f0a6dfbf2f51688b2dd38`. External temporary fixture
+repackages the already opened third corpus (42 facts,48 questions,
+20 single,8 compound,20 negative split into two format groups), SHA256
+`5718f8ad49a98b33fe8aa2e252ab66378a50eaabb8b252cb2a7685dacbc983a9`.
+Schema validation and real isolated pinned EmbeddingGemma passed: 48/48
+exact,36/36 relevant,20/20 empty,zero false. Private local result had
+only metrics/indices/latency/hashes (no question or source strings),
+mode `portable-review-preflight`, `gate_passed=false`,
+`native_acceptance=false`. This is not a fresh independent test. A
+genuinely unseen external corpus remains outstanding. Do not copy real
+data to this runner.

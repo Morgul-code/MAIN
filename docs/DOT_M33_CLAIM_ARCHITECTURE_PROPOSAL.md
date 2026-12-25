@@ -103,3 +103,39 @@ or personal-record disclosure are assumed. The user must approve a
 concrete maximum spend and legitimate account access before this option
 is attempted. It would test evidence adjudication on synthetic data,
 not automatically add a cloud model to daily MAIN memory.
+
+## Latency and incremental extraction
+
+Do not put a 4B/9B generative adjudicator in every interactive recall call
+just because it can run locally. The frozen 4B pair batches were already
+slow on CPU; model size and memory residency affect usability. Instead,
+if a stronger model proves useful, evaluate asynchronous, low-priority
+claim proposals when a user-approved revision is added or an explicitly
+requested re-index is performed. Keep normal lexical/dense retrieval
+available without the model. A proposal belongs to one source record and
+revision, is invalidated on revision/deletion/permission change, and is
+not a new durable fact. Validate exact source spans, typed relation,
+subject, owner, polarity, actuality and qualifier before accepting it;
+unsupported proposals only remain local tentative source cards. Never
+queue private memory to a cloud model or transmit a proposal without a
+live destination-specific grant. If the owner explicitly confirms a
+structured correction, use the normal approved-edit pipeline. A model
+may not silently rewrite facts, raise confidence, or bypass policy.
+
+The first executable shadow (`DOT_CLAIM_SHADOW.md`) confirms versioned
+provenance and safe conflict/revalidation mechanics but very narrow
+coverage (one correct proof across the opened developer corpora).
+This is not yet a useful universal extractor; no proposed claim is used
+by the current production ranker or sent to a generator. An external
+independent review prompt is available in `DOT_REVIEWER_PROMPT_RU.md`.
+
+A future memory editor may show a proposed structured claim alongside
+its exact user-entered sentence (e.g. actor/subject, relation, literal
+value, observed date). Confirming it in the existing explicit record
+approval step avoids a separate data-entry chore. A confirmed edit
+should revise the source atomically, not create a second independently
+authorized copy. This would improve the quality of new memory entries
+without claiming that a model can retroactively parse every old free-form
+statement. A durable schema change, if chosen, requires migration tests,
+backup compatibility, revision/grant/deletion tests and the normal review
+pipeline before deployment. This is a design option, not implemented.

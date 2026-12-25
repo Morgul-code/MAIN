@@ -73,4 +73,26 @@ import Testing
         let duplicate = rows + [rows[0]]
         #expect(SourceClaimIndex(records: duplicate, now: f.now).claims.isEmpty)
     }
+
+    @Test func untrustedProposalCannotAlterProofOrHideAnotherBinding() throws {
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Для измерения давления я использую манометр."),
+            Draft("Я храню манометр в футляре."), Draft("Для измерения давления я использую тонометр.")]).records
+        let q = "Где я храню инструмент для измерения давления?"
+        guard case let .proof(proof) = SourceClaimIndex(records:Array(rows.prefix(2)),now:f.now).examine(q) else {
+            Issue.record("Missing original proof"); return
+        }
+        let c = proof[1]
+        let forged = SourceClaimIndex.Claim(owner:c.owner,recordID:c.recordID,revision:c.revision,range:c.range,
+            quote:c.quote,subject:c.subject,value:"на полке",relation:c.relation,actor:c.actor,
+            polarity:c.polarity,actuality:c.actuality,temporal:c.temporal)
+        #expect(SourceClaimIndex.revalidatedProof([proof[0],forged],question:q,records:Array(rows.prefix(2)),now:f.now) == nil)
+        #expect(SourceClaimIndex.revalidatedProof([c],question:q,records:Array(rows.prefix(2)),now:f.now) == nil)
+        guard case let .conflict(options) = SourceClaimIndex(records:rows,now:f.now).examine(q) else {
+            Issue.record("Missing competing binding"); return
+        }
+        #expect(Set(options.map(\.recordID)) == Set([rows[0].id,rows[2].id]))
+        #expect(SourceClaimIndex.revalidatedProof(proof,question:q,records:rows,now:f.now) == nil)
+    }
+
 }

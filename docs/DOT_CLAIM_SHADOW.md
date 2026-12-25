@@ -17,10 +17,10 @@ schema migration, provider call, new authorization, or production use.
 
 ## Actual tests and coverage
 
-The four synthetic unit cases exercise exact original span and actor,
+The five synthetic unit cases exercise exact original span and actor,
 real mass versus payment and storage, negation and intention, one-source
 and two-source conflict, expiry, grants, duplicate IDs, mixed owners and
-revalidation. Full portable suite 68 tests across 12 suites; legacy
+revalidation. Forged values and incomplete or competing identity links are also refused. Full portable suite 69 tests across 12 suites; legacy
 100 lexical cases 86/86 records, 20/20 empty; 160/160 opened matrix.
 Native verification of this experimental source not yet run.
 

@@ -194,3 +194,20 @@ and restart successful. Native opened corpora 173/178 (five known
 misses corrected on c078202); historical still 69/90 and 21/36 empty.
 Latest production candidate awaits its own native check. Improved opened regressions
 do not establish a fresh independent acceptance gate.
+
+Current production-search candidate confirmed natively on c078-equivalent
+commit 5b59bf2: [run 51788273600](https://github.com/Morgul-code/MAIN/actions/runs/51788273600).
+257 unit/regression tests in 53 suites passed; 160/160 opened lexical
+matrix, signed MAIN.app and restart, separate real embedding recovery
+7/7. **178/178 opened native hybrid questions exact**, 145/145 relevant,
+68/68 correct empty, zero false. Historical remains 69/90 recall, 21/36
+empty, 69/94 overall precision. Actual native and portable opened metrics
+agree; they are not independent acceptance. The experimental [claim view](DOT_CLAIM_SHADOW.md)
+remains outside the production path (69 portable tests, only one correct
+shadow proof across opened developer corpora, five additional native
+shadow tests pending). [Larger Qwen](DOT_HISTORICAL_PAIR_ADJUDICATION_9B.md)
+performed worse than 4B, and [extractive QA](DOT_EXTRACTIVE_QA.md) is
+much faster but also insufficient as evidence authority. No paid
+requests or data disclosure. Fresh independent reviewer route now works
+in both native and portable formats; [review prompt](DOT_REVIEWER_PROMPT_RU.md)
+can be used externally without supplying code or personal information.
