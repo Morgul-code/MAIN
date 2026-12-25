@@ -50,3 +50,15 @@ The native tests include the full Conversation.interpret entry point in
 addition to the read-only calculator and oracle. Their native execution,
 SwiftUI and signed state are not proved by the portable test. No real
 profile, provider, paid service or main-branch change was used.
+
+## Native confirmation
+
+[Run 51701858292](https://github.com/Morgul-code/MAIN/actions/runs/51701858292),
+commit b4587cc067a57497ca8132277aa36b89d60211b1, passed 199 tests in 42 suites.
+Both DotWindowSafetyTests and DotPlannerOracleTests (250 scenarios) passed.
+The signed release build and synthetic two-process create/verify also passed.
+The real isolated retrieval results were unchanged: historical 65/108 exact,
+64/90 recall, 64/72 positive precision, 64/87 overall precision, 21/36
+correct empty. The three opened development sets gave 176/178 exact,
+143/145 recall, zero false rows, 68/68 correct empty. **Historical M3.3
+acceptance remains failed.** CI success is not a release authorization.
