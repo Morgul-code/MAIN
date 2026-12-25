@@ -89,3 +89,35 @@ extension TypedEvidenceTests {
         #expect(query.permits(SearchTerms(Draft("Я выращиваю морковь"))))
     }
 }
+
+extension TypedEvidenceTests {
+    @Test func reasonsNeedStatedReasonNotJustActivity() {
+        let q = EvidenceSufficiency("Почему я беру складной зонт?")
+        #expect(!q.permits(SearchTerms(Draft("Я беру складной зонт на прогулки."))))
+        #expect(q.permits(SearchTerms(Draft("Я беру складной зонт, потому что он помещается в сумку."))))
+    }
+    @Test func dimensionsNeedARealMeasurement() {
+        let q = EvidenceSufficiency("Какая длина моего ковра?")
+        #expect(!q.permits(SearchTerms(Draft("Мой ковер подарила бабушка."))))
+        #expect(q.permits(SearchTerms(Draft("Длина моего ковра два метра."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой ковер стоил 3000 рублей."))))
+    }
+    @Test func earningsCannotBeInferredFromShiftOrExpense() {
+        let q = EvidenceSufficiency("Сколько мне платят за перевод?")
+        #expect(!q.permits(SearchTerms(Draft("Перевод я делаю по средам два часа."))))
+        #expect(!q.permits(SearchTerms(Draft("Я купил словарь за 750 рублей."))))
+        #expect(q.permits(SearchTerms(Draft("Мне платят за перевод 1800 рублей."))))
+    }
+    @Test func ownerCountNeedsQuantityOfTheRequestedObject() {
+        let q = EvidenceSufficiency("Сколько у меня пластинок?")
+        #expect(!q.permits(SearchTerms(Draft("У соседа шесть пластинок."))))
+        #expect(!q.permits(SearchTerms(Draft("У меня пять коробок с пластинками."))))
+        #expect(q.permits(SearchTerms(Draft("У меня шесть пластинок."))))
+    }
+    @Test func explicitOtherActorDoesNotBecomeOwnerAction() {
+        let q = EvidenceSufficiency("Какие монеты я собираю?")
+        #expect(!q.permits(SearchTerms(Draft("Друг Павел собирает монеты с кораблями."))))
+        #expect(q.permits(SearchTerms(Draft("Я собираю монеты с птицами."))))
+        #expect(q.permits(SearchTerms(Draft("Другой набор монет я собираю для коллекции."))))
+    }
+}

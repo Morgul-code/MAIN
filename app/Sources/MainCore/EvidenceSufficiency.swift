@@ -7,7 +7,7 @@ import Foundation
 struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, location, capability, storage
-        case mass, duration, distance, volume, price, onset, restrictedCategory
+        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count
     }
     let relation: Relation?
     let subject: Set<String>
@@ -15,6 +15,7 @@ struct EvidenceSufficiency {
     let refersBack: Bool
     private let valuePatterns: [String]
     private let relationPattern: String?
+    private let ownerAction: String?
 
     private static let possessive = #"\b(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших)\s+([^?!,;]+)"#
     private static let reference = #"\b(?:его|ее|их|она|он|они|этот|эта|это|эти|туда|там)\b"#
@@ -30,7 +31,7 @@ struct EvidenceSufficiency {
     private static let unknown = #"\b(?:неизвест\w*|не указан\w*|не указыва\w*|не записан\w*|не помню|не знаю|нет данных|без данных|без указания|не уточнен\w*|не сообщен\w*)\b"#
     private static let whereValue = #"\b(?:в|во|на|у|около|рядом с|возле|под|между|через|из)\s+(?!\d|рубл|минут|час|день|сумм|подарок|прошл|будущ|этом)[а-яa-z][а-яa-z-]+"#
     private static let onset = #"\b(?:начал[аи]?|начина\w*|приступил[аи]?|стал[аи]? заниматься|впервые|с тех пор)\b"#
-    private static let explicitlyOther = #"^(?:мой|моя|мои|наш|наша|наши)\s+(?:друг|подруг|знаком|сосед|коллег|отец|мать|брат|сестр|дед|бабуш|тет|дяд)\w*\b"#
+    private static let explicitlyOther = #"^(?:у )?(?:(?:мой|моя|мои|моего|моей|наш|наша|наши|нашего|нашей)\s+)?(?:друг(?:а|у|ом|е|и|ов)?|подруг(?:а|и|е|у|ой)?|знаком(?:ый|ая|ого|ой|ому)|(?:сосед|коллег|отец|мать|брат|сестр|дед|бабуш|тет|дяд|родител)\w*)\b"#
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
@@ -43,6 +44,7 @@ struct EvidenceSufficiency {
     init(_ raw: String, inherited: Set<String> = []) {
         let q = raw.normalized
         refersBack = Self.matches(Self.reference, q)
+        ownerAction = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, q).map(RussianInflection.verbKey)
         // Extract syntactic objects, not arbitrary top-ranked tokens. Only
         // explicit subjects are hard anchors; unparsed subjects stay unknown.
         let temporal = Self.matches(Self.temporalHead, q)
@@ -64,13 +66,17 @@ struct EvidenceSufficiency {
             (.mass, #"^(?:сколько вес\w*|какой вес|какова масса|сколько килограмм\w*)\b"#, #"кг|килограмм\w*|г|грамм\w*|тонн\w*"#),
             (.duration, #"^(?:сколько (?:минут|часов|секунд|времени)|как долго|какая (?:длительность|продолжительность))\b"#, #"минут\w*|час(?:а|ов)?|секунд\w*|дне[йм]|день|дня|недел\w*|месяц\w*"#),
             (.distance, #"^(?:сколько (?:метров|километров)|какое расстояние)\b"#, #"км|километр\w*|метр\w*|м"#),
+            (.dimension, #"^(?:(?:какая|каков[аы]?|какие) (?:длина|ширина|высота|толщина|габариты))\b"#, #"мм|см|м|км|миллиметр\w*|сантиметр\w*|метр\w*|километр\w*|дюйм\w*"#),
+            (.income, #"^(?:сколько (?:мне |я )?(?:платят|зарабатыва\w*|заработа\w*|получаю)|какую сумму (?:я )?заработа\w*|како\w* (?:доход|зарплата|оклад|гонорар))\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#),
             (.volume, #"^(?:како\w* (?:объем|вместимость|емкость)|сколько литров)\b"#, #"мл|литр\w*|л|гб|gb|тб|tb"#),
             (.price, #"^(?:сколько (?:я )?(?:стои\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
         ]
         let measure = measured.first { Self.matches($0.1, q) }
+        let countObject = Self.first(#"^сколько у (?:меня|нас) ([^?!,;]+)"#, q)
+        let cause = Self.matches(#"^(?:почему|по какой причине|из-за чего)\b"#, q)
         let categoryQuery = Intent.capture(#"^что (?:я )?(выращива\w*|готовл\w*|ем|покупа\w*|собира\w*) из ([а-я-]+)"#, q)
-        var phrase = Self.first(Self.possessive, q)
-        if phrase == nil, let measure, [.mass, .volume, .price, .temperature].contains(measure.0) {
+        var phrase = countObject ?? Self.first(Self.possessive, q)
+        if phrase == nil, let measure, [.mass, .volume, .price, .temperature, .dimension].contains(measure.0) {
             phrase = Self.first(measure.1 + #"\s*(?:у |в |за |моего |моей )?([^?!,;]+)"#, q)
         }
         if phrase == nil, measure?.0 == .duration {
@@ -109,6 +115,18 @@ struct EvidenceSufficiency {
                 patterns.append(#"\bвозраст\w*\s*(?:—|:|составляет)?\s*"# + Self.number + #"\b"#)
             }
             if r == .price { patterns.append(#"\bбесплат\w*\b"#) }
+            if r == .income {
+                predicate = #"мне плат\w*|мне заплат\w*|заработ\w*|зарплат\w*|оклад\w*|доход\w*|гонорар\w*|оплата за|без оплаты|волонтер\w*"#
+                patterns.append(#"\b(?:бесплат\w*|без оплаты|не платят)\b"#)
+            }
+        } else if let countObject, let noun = countObject.split(separator: " ").last {
+            r = .count
+            let root = NSRegularExpression.escapedPattern(for: RussianInflection.key(String(noun)))
+            patterns = [Self.quantity(root + #"\w*"#),
+                        #"\b"# + root + #"\w*\s+(?:у меня |у нас |всего |— |: )?"# + Self.number + #"\b"#]
+        } else if cause {
+            r = .cause
+            patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
         } else if let categoryQuery, categoryQuery.count == 2 {
             let category = categoryQuery[1]
             r = .restrictedCategory
@@ -147,17 +165,23 @@ struct EvidenceSufficiency {
     }
 
     func permits(_ entry: SearchTerms, aliasSubject: Set<String> = []) -> Bool {
-        guard let relation else { return true }
         let needed = aliasSubject.isEmpty ? subject : aliasSubject
         // Require value and subject in a common assertion span, not separate
         // unrelated sentences. Exact metadata dates belong to the same entry.
         let spans = entry.raw.replacingOccurrences(of: #"[.!?;]\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
         return spans.contains { span in
+            let words = span.trimmingCharacters(in: .whitespaces)
+            if Self.matches(Self.explicitlyOther, words) {
+                if relation == .count || relation == .onset || relation == .restrictedCategory { return false }
+                if let ownerAction, relation != .donor {
+                    let actual = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, span).map(RussianInflection.verbKey)
+                    if actual != ownerAction { return false }
+                }
+            }
+            guard let relation else { return true }
             let terms = SearchTerms.tokens(span)
             if !needed.isEmpty && !needed.isSubset(of: terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
-            if (relation == .onset || relation == .restrictedCategory) &&
-                Self.matches(Self.explicitlyOther, span.trimmingCharacters(in: .whitespaces)) { return false }
             if let relationPattern, !Self.matches(relationPattern, span) { return false }
             if valuePatterns.isEmpty { return true }
             let evidence = (relation == .eventTime || relation == .duration) ? span + " " + entry.evidence.dropFirst(entry.raw.count) : span
