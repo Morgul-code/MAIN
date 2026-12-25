@@ -39,6 +39,7 @@ def prepare(work):
     (work / 'tests/PlanningAudit.swift').write_text(
         'import Foundation\nimport MainDomain\nimport Testing\n@testable import MainCore\n'
         'struct PortablePlanningAudit {\n' + case + '}\n')
+    shutil.copyfile(TESTS / 'DotPlannerOracleTests.swift', work / 'tests/PlannerOracle.swift')
 
 
 def main():
@@ -54,6 +55,9 @@ def main():
         work = Path(name)
         prepare(work)
         subprocess.run(command, cwd=work, check=True)
+        oracle = command.copy()
+        oracle[oracle.index('PortablePlanningAudit')] = 'DotPlannerOracleTests'
+        subprocess.run(oracle, cwd=work, check=True)
         if args.compare_ref:
             prior = subprocess.check_output(
                 ['git', 'show', args.compare_ref + ':app/Sources/MainCore/Planner.swift'], cwd=ROOT)

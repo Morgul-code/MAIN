@@ -53,7 +53,8 @@ extension Conversation {
             return h * 60 + m
         }
         guard let from = minute(times[0]), let until = minute(times[1]), from < until,
-              !has(#"\b(?:или|вместо|примерно|около|одновременно|параллельно|час\w*|полчаса|дважды|занят[аы]?|календар\w*)\b|\bпо \d|\d\s*[-–—.,]\s*\d|-\s*\d"#, in: q)
+              !has(#"\b(?:или|вместо|примерно|около|одновременно|параллельно|час\w*|полчаса|дважды|занят[аы]?|календар\w*)\b|\bпо \d|\d\s*[-–—.,]\s*\d|-\s*\d"#, in: q),
+              !has(#"\b(?:не менее|не меньше|не более|не больше|как минимум|как максимум|минимум|максимум|до|от)\s+\d+\s*(?:минут[ыуа]?|мин)\b"#, in: q)
         else { return clarify }
         let text = q.replacingOccurrences(of: clock, with: " ", options: .regularExpression)
         let values = spans(#"([^\d]*)(\d+)(?:\s*(минут[ыуа]?|мин)\b|(?=[.,;?!]|$))"#, text)
@@ -108,6 +109,10 @@ extension Conversation {
               let gap = Intent.capture(#"\bперерыв\w*\s+(\d{1,3})\s*мин"#, q)?.first.flatMap(Int.init),
               let proposed = Intent.capture(#"\b(?:начать|начнем|стартовать|успею|приступить) (?:в )?(\d{1,2}:\d\d)"#, q)?.first
         else { return nil }
+        let days = Set(spans(#"\b(сегодня|завтра|послезавтра)\b"#, q).compactMap(\.first))
+        guard days.count == 1, Intent.capture(#"\b(или|примерно|около)\b"#, q) == nil else {
+            return .reply("Уточните один день и однозначные времена. Пока окна не рассчитаны.")
+        }
         func time(_ t: String) -> Date? { Intent.due(day + " " + t, now: now) }
         guard let end = time(finish), let requested = time(proposed), commute <= 180, gap <= 90 else {
             return .reply("Уточните время окончания, дорогу и перерыв в минутах.")
@@ -118,9 +123,11 @@ extension Conversation {
         else { rules.buffer = max(gap, rules.buffer) }
         let earliest = max(now, end.addingTimeInterval(Double(commute + rules.buffer) * 60))
         guard Schedule.day(earliest) == date else { return .reply("После дороги и перерыва в этот день времени уже не остаётся.") }
+        // A completed block can still occupy the owner's return journey and
+        // recovery buffer. Use the same rule as actual schedule validation.
         var busy = records.compactMap { row -> Booking? in
-            guard let d = row.current, !d.done else { return nil }
-            return d.booking
+            guard let d = row.current else { return nil }
+            return d.done ? Schedule.returning(d, now: now, gap: rules.buffer) : d.booking
         }
         var needsEnd = false
         if let stop = Intent.capture(#"\b(?:отдых|обед) с (\d{1,2}:\d\d)(?: до (\d{1,2}:\d\d))?"#, q) {
@@ -135,15 +142,20 @@ extension Conversation {
         var lines = [requested < earliest ?
                      "В \(proposed) ещё рано. С учётом дороги и перерыва начать можно не раньше \(Planner.time(earliest))." :
                      "После дороги и перерыва нижняя граница — \(Planner.time(earliest))."]
-        let items = spans(#"(?:^|[.,;]\s*)([\p{L} -]{2,60}?) на (\d{1,3}) мин\w*(?: нуж\w*)? до (\d{1,2}:\d\d)"#, q)
-        guard !items.isEmpty else { return .reply(lines[0] + " Уточните длительность дел и сроки.") }
+        let items = spans(#"(?:^|[.,;]\s*|\bи\s+)([\p{L} -]{2,60}?) на (\d{1,3}) мин\w*(?: нуж\w*)? до (\d{1,2}:\d\d)"#, q)
+        let statedWindows = spans(#"\bна (\d{1,3}) мин\w*(?: нуж\w*)? до (\d{1,2}:\d\d)"#, q)
+        guard !items.isEmpty, items.count == statedWindows.count else {
+            return .reply(lines[0] + " Уточните список дел: для каждого отдельно укажите название, длительность и срок.")
+        }
         var tasks: [(String, Int, Date)] = []
         for fields in items {
             guard let duration = Int(fields[1]), (5...720).contains(duration), let due = time(fields[2])
             else { return .reply("Уточните длительности и сроки.") }
             tasks.append((fields[0], duration, due))
         }
-        var count = busy.filter { !$0.fixed && $0.start.map { Schedule.day($0) == date } == true }.count
+        var count = busy.filter {
+            !$0.fixed && ($0.end ?? .distantPast) > now && $0.start.map { Schedule.day($0) == date } == true
+        }.count
         var waiting = false
         for (title, minutes, deadline) in tasks.sorted(by: { $0.2 < $1.2 }) {
             var block = Booking(minutes)
