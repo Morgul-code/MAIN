@@ -83,3 +83,32 @@ corpus has yet been supplied or scored.
 Clean checkout at 7ae1a86231944ceaa14d9ba2b2a377655e0d350a: reviewer CLI `--validate-only` accepted synthetic 30-fact/40-case fixture with SHA256 `84fd7cfc2048d20bbcabb7b9edec229b77809492f17f3c2ec7e79d5bd728e3d4`. All four unit groups passed again. This is format validation, not native inference or independent labels.
 
 Native external-file smoke [run 51719673396](https://github.com/Morgul-code/MAIN/actions/runs/51719673396), commit da69c7153bead31fceeb65f3bd9b829c59d9cc9f: 12/12 exact, 6/6 relevant, 6/6 empty, real pinned EmbeddingGemma. Query-only staging worked; output reported `gate_passed: false` and `independence_verified_by_runner: false` as intended for an opened corpus. Median 0.928 s/query, initial indexing 40.680 s in this native CI test; not a physical MacBook measurement. Actual reviewer CLI validation remains verified, but a newly independently authored corpus has not yet been run.
+
+## Portable private preflight (not native acceptance)
+
+A reviewer can now run the same query-only evaluation on a Linux cloud
+computer using the already verified local runtime and model. This avoids
+needing the owner's physical Mac for the preliminary independent review.
+It checks the exact clean commit and corpus hash, requires the dataset
+and output outside the checkout, and rejects incompatible trace/recovery
+flags. The Swift process receives only facts and query strings; raw test
+logs are not printed in private mode. `gate_passed` and
+`native_acceptance` are **always false**: portable precision and recall
+are useful diagnostics, not the native gate or proof of independence.
+
+With pinned Ollama 0.40.25 and EmbeddingGemma:300m manifest
+`85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1`
+serving only on loopback `127.0.0.1:11438` with cloud disabled:
+
+```sh
+python3 -B scripts/dot_portable_hybrid.py --review-dataset "$DATASET" \
+  --candidate "$CANDIDATE" --sha256 "$HASH" --validate-only
+python3 -B scripts/dot_portable_hybrid.py --review-dataset "$DATASET" \
+  --candidate "$CANDIDATE" --sha256 "$HASH" --output "$OUTPUT"
+```
+
+Only in an enclosing isolated sandbox may the existing
+`--disable-sandbox` adapter option be passed. Three portable input/clean
+checkout tests and four existing corpus/scoring tests pass. Actual
+opened-format private preflight is pending; a genuinely unseen external
+corpus remains outstanding. Do not copy real data to this runner.

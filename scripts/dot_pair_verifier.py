@@ -9,6 +9,8 @@ import hashlib
 import json
 from pathlib import Path
 import time
+import math
+import os
 from dot_compact_verifier import ROOT, MODEL, DIGEST, request
 
 MODELS = {MODEL: DIGEST, "qwen3.5:9b-q4_K_M": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"}
@@ -23,6 +25,7 @@ def main():
     parser.add_argument("--mode",choices=("additions","union"),default="additions")
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--model", choices=tuple(MODELS), default=MODEL)
+    parser.add_argument("--resume", action="store_true", help="Continue only unattempted blocks from an exact matching checkpoint")
     args = parser.parse_args()
     model_name = args.model
     digest = MODELS[model_name]
@@ -42,8 +45,35 @@ def main():
     if request("version")["version"]!="0.40.25": raise ValueError("runtime changed")
     model=[m for m in request("tags")["models"] if m["name"]==model_name]
     if len(model)!=1 or model[0]["digest"]!=digest: raise ValueError("unpinned local model")
+    header={"fixture_sha256":SHA,"native_sha256":hashlib.sha256(native_bytes).hexdigest(),
+            "proposal_sha256":hashlib.sha256(proposal_bytes).hexdigest(),"model":model_name,"digest":digest,
+            "mode":args.mode,"pairs":len(keys)}
     blocks=[]
-    for offset in range(0,len(keys),6):
+    if args.resume:
+        checkpoint=json.loads(args.output.read_text())
+        if any(checkpoint.get(k)!=v for k,v in header.items()):
+            raise ValueError("checkpoint identity mismatch")
+        blocks=checkpoint["blocks"]
+        if type(blocks) is not list or not 0 < len(blocks) <= (len(keys)+5)//6:
+            raise ValueError("checkpoint blocks")
+        for number,block in enumerate(blocks):
+            offset=number*6; group=keys[offset:offset+6]
+            if type(block) is not dict or block.get("offset")!=offset or type(block.get("valid")) is not bool or not math.isfinite(block.get("seconds",-1)) or block["seconds"]<0:
+                raise ValueError("invalid checkpoint block")
+            rows=block.get("rows")
+            if type(rows) is not list or len(rows)!=(len(group) if block["valid"] else 0):
+                raise ValueError("checkpoint row count")
+            for row,(i,j) in zip(rows,group):
+                if (row.get("i"),row.get("row"))!=(i,j) or type(row.get("supported")) is not bool or type(row.get("quote")) is not str or len(row["quote"])>240 or (not row["supported"] and row["quote"]):
+                    raise ValueError("checkpoint row mismatch")
+                matched=row["supported"] and len(row["quote"].strip())>=3 and row["quote"] in facts[j]
+                if row.get("quote_matched") is not matched:
+                    raise ValueError("checkpoint quote mismatch")
+        if len(blocks)==(len(keys)+5)//6:
+            raise ValueError("all blocks already attempted; no retry")
+    elif args.output.exists():
+        raise ValueError("choose a new output file or explicit resume")
+    for offset in range(len(blocks)*6,len(keys),6):
         group=keys[offset:offset+6]
         pairs=[{"question":cases[i]["q"],"record":facts[j]} for i,j in group]
         schema={"type":"object","additionalProperties":False,"required":["verdicts"],"properties":{
@@ -72,9 +102,7 @@ def main():
                 rows.append({"i":i,"row":j,"supported":v["supported"],"quote":v["quote"],"quote_matched":exact})
         blocks.append({"offset":offset,"valid":valid,"seconds":secs,"eval_count":result.get("eval_count"),"rows":rows})
         print("BLOCK",offset//6+1,"/",(len(keys)+5)//6,"valid",valid,"seconds",round(secs,2),flush=True)
-        report={"fixture_sha256":SHA,"native_sha256":hashlib.sha256(native_bytes).hexdigest(),
-                "proposal_sha256":hashlib.sha256(proposal_bytes).hexdigest(),"model":model_name,"digest":digest,
-                "mode":args.mode,"pairs":len(keys),"complete":offset+len(group)==len(keys) and all(b["valid"] for b in blocks),"blocks":blocks}
+        report={**header,"complete":offset+len(group)==len(keys) and all(b["valid"] for b in blocks),"blocks":blocks}
         if report["complete"]:
             rows=[r for block in blocks for r in block["rows"]]
             expected=sum(j in cases[i]["ids"] for i,j in keys)
@@ -83,7 +111,9 @@ def main():
                 fp=sum(r[key] and r["row"] not in cases[r["i"]]["ids"] for r in rows)
                 report[key+"_metrics"]={"positive":expected,"negative":len(keys)-expected,"tp":tp,"fp":fp,"recall":tp/expected if expected else None,
                     "precision":tp/(tp+fp) if tp+fp else None}
-        args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
+        tmp=args.output.with_name(args.output.name+".tmp")
+        tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
+        os.replace(tmp,args.output)
     print(json.dumps({k:v for k,v in report.items() if k!="blocks"},indent=2),flush=True)
 if __name__=="__main__":
     main()
