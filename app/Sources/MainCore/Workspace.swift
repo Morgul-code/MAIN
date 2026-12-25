@@ -96,7 +96,7 @@ private struct Replica: Codable {
         guard let context, version == generation, !busy, approval == nil, isCurrent(), !Task.isCancelled,
               rows == usableRecords else { search.clear(); return nil }
         let fresh = PersonalContext.allowed(question, records: rows, mode: mode, audience: audience, now: Date())
-        guard Set(context.ids).isSubset(of: Set(fresh.map { $0.0.id })) else { search.clear(); return nil }
+        guard Set(context.ids + context.sources.map(\.id)).isSubset(of: Set(fresh.map { $0.0.id })) else { search.clear(); return nil }
         return context.bindingSources(scope: sourceScope, generation: version, session: session)
     }
 

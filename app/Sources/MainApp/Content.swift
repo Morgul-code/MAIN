@@ -210,11 +210,14 @@ struct Content: View {
                                             Label("В контексте есть непроверенная гипотеза", systemImage: "questionmark.circle")
                                                 .font(.caption).foregroundStyle(Theme.warning)
                                         }
-                                        DisclosureGroup("Источники памяти · \(item.contextCount)") {
+                                        DisclosureGroup(item.localOperation ? "Записи для сверки · \(item.contextCount)" : "Источники памяти · \(item.contextCount)") {
                                             ForEach(item.sources) { source in
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     Text(verbatim: source.reference + " · " + source.label)
                                                     Text(verbatim: source.provenance).foregroundStyle(Theme.secondary)
+                                                    if let preview = source.preview {
+                                                        Text(verbatim: preview).foregroundStyle(Theme.secondary)
+                                                    }
                                                     Button("Открыть источник") { main.openMemorySource(source) }
                                                         .buttonStyle(.link).disabled(main.locked)
                                                         .accessibilityHint("Открывает проверенную запись на Mac, без запроса к модели")

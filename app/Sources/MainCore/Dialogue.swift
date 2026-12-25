@@ -227,7 +227,10 @@ enum Persona {
             localReply(trimmed, "Режим или аккаунт изменился. Сообщение не отправлено. Повторите запрос.")
             return nil
         }
-        if let message = personal.clarification { localReply(trimmed, message); return nil }
+        if let message = personal.clarification {
+            localReply(trimmed, message, sources: personal.sources)
+            return nil
+        }
         let owner = registration, currentSession = session
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
         exchanges.removeAll { $0.registration != nil && ($0.registration != owner || $0.session != currentSession) }

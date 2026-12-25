@@ -11,6 +11,8 @@ package struct PersonalContext: Equatable, Sendable {
         package let id: UUID
         package let reference, label, provenance: String
         package let tentative: Bool
+        // Bounded text for a local clarification, never supplied to a model.
+        package let preview: String?
         fileprivate let owner: UUID
         fileprivate let revision: Int
         fileprivate let mode: Mode
@@ -116,12 +118,27 @@ package struct PersonalContext: Equatable, Sendable {
         return .init(answer: lines.joined(separator: "\n"), sources: [makeSource(row, d, mode: mode, audience: audience)])
     }
 
-    private static func makeSource(_ row: Record, _ d: Draft, mode: Mode, audience: String?) -> Source {
+    private static func makeSource(_ row: Record, _ d: Draft, mode: Mode, audience: String?,
+                                   preview: String? = nil) -> Source {
         Source(id: row.id, reference: Intent.reference(row) + " · версия \(row.revision)",
                label: d.kind.rawValue + " · " + d.confidence.rawValue,
                provenance: d.source + " · " + Intent.dateText(d.observed),
-               tentative: d.kind == .hypothesis, owner: row.owner, revision: row.revision,
+               tentative: d.kind == .hypothesis, preview: preview, owner: row.owner, revision: row.revision,
                mode: mode, registration: mode == .cloud ? audience : nil)
+    }
+
+    private static func localClarification(_ message: String, candidates: [(Record, Draft)],
+                                           mode: Mode, audience: String?) -> Self {
+        var seen = Set<UUID>()
+        let unique = candidates.filter { seen.insert($0.0.id).inserted }
+        let suffix = unique.count > 4 ? " Показаны первые четыре; остальные доступны в разделе «Память»." : ""
+        var result = Self(ids: [], payload: "", clarification: message + suffix,
+                          destination: mode, registration: audience)
+        result.sources = unique.prefix(4).map { row, draft in
+            let preview = String(draft.text.prefix(120)) + (draft.text.count > 120 ? "…" : "")
+            return makeSource(row, draft, mode: mode, audience: audience, preview: preview)
+        }
+        return result
     }
 
     private let destination: Mode?
@@ -211,14 +228,20 @@ package struct PersonalContext: Equatable, Sendable {
             let implicit = slot(d).map { point in Set((slots[point.0] ?? []).map { $0.1 }).count > 1 } ?? false
             if explicit || implicit {
                 let topic = explicit ? " по теме «\(d.topic)»" : " о времени одного события"
-                return .init(ids: [], payload: "", clarification:
-                    "В памяти разные сведения\(topic). Какая запись актуальна? Отметьте остальные устаревшими в разделе «Память».",
-                    destination: mode, registration: audience)
+                let conflicting: [(Record, Draft)]
+                if explicit {
+                    conflicting = groups[key] ?? []
+                } else if let point = slot(d) {
+                    conflicting = allowed.filter { slot($0.1)?.0 == point.0 }
+                } else { conflicting = [] }
+                return localClarification(
+                    "В памяти разные сведения\(topic). Какая запись актуальна? Откройте запись для сверки; отметьте остальные устаревшими, если это нужно.",
+                    candidates: conflicting, mode: mode, audience: audience)
             }
         }
         if selection.ambiguous {
-            return .init(ids: [], payload: "", clarification: "Подходит несколько записей. Уточните, о какой именно идёт речь.",
-                         destination: mode, registration: audience)
+            return localClarification("Подходит несколько записей. Откройте запись для сверки или уточните, о какой именно идёт речь.",
+                                      candidates: best.map { ($0.record, $0.data) }, mode: mode, audience: audience)
         }
         let items = best.map { candidate in
             let d = candidate.data
