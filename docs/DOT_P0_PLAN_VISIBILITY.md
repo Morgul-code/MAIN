@@ -35,3 +35,7 @@ notices and evening lists). The fixture uses 40 valid fixed events and
 Swift frontend parse passed for the Plan view. Native SwiftUI compilation,
 signed persistence and the full native regression are still pending for
 this candidate. This is separate from semantic-retrieval acceptance.
+
+## Native verification (25 December)
+
+[Run 51698306155](https://github.com/Morgul-code/MAIN/actions/runs/51698306155), job 159813291519, tested `155dd309f2fd729a229f90365eb1fe086c09642e`. 195 tests in 40 suites passed, including `agendaDatesAndTruncatedListsAreExplicit`. Release bundle, local signature verification and two-process restart passed. The pinned real native model reproduced the previous metrics exactly (176/178 development queries; historical M3.3 65/108 exact, recall 71.11%, correct empty 58.33%, acceptance FAILED). This verifies the native planning visibility changes; it does not cover subsequent read-only calculation fixes in `da08c285`. No real data or accounts were used.
