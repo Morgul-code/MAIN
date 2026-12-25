@@ -176,3 +176,11 @@ rule supplement adds no record. Candidate path remains synthetic
 and model proposals remain outside production. 64 portable tests,
 100 legacy lexical questions, 160/160 variation probes pass;
 final real hybrid/native validation pending.
+
+[Individual disputed-pair verification](DOT_HISTORICAL_PAIR_ADJUDICATION.md)
+is also complete: 18/20 labelled false Qwen extras were refused, but
+only 6/12 relevant extras survived, with 2 false approvals despite
+literal matching quotes. Not accepted as evidence authority. A
+[structured claim architecture proposal](DOT_M33_CLAIM_ARCHITECTURE_PROPOSAL.md)
+outlines the next implementation and optional independently authorized
+synthetic adjudication. No expense has been incurred.
