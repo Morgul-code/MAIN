@@ -1,0 +1,22 @@
+{
+  "model_sha": "2ef3b6483f47632c09c6c212e9c10829250861141dd9bd67f33427d89101f7a9",
+  "imported_digest": "110c6aac2833d503e7f88b87a13170f07349e187fb4def142cb11d13fba6fcd6",
+  "complete": false,
+  "total_cases": 12,
+  "stopped": "local inference failed or exceeded request limit",
+  "metrics": {
+    "n": 0,
+    "valid": 0,
+    "tp": 0,
+    "returned": 0,
+    "expected": 0,
+    "precision": null,
+    "recall": null,
+    "exact": 0,
+    "empty": 0,
+    "negatives": 0,
+    "exact_with_required_answer": 0,
+    "median_seconds": null
+  },
+  "rows": []
+}
