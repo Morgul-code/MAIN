@@ -856,3 +856,20 @@ extension TypedEvidenceTests {
         #expect(holiday.permits(SearchTerms(Draft("Я убирал украшения после торжества."))))
     }
 }
+
+
+extension TypedEvidenceTests {
+    @Test func protectiveReasonRequiresSameReferentialRoleAndLiteralRestriction() throws {
+        let q = EvidenceSufficiency("Почему я избегаю мелких деталей рядом с ней?")
+        #expect(q.relation == .documentedActivity)
+        #expect(q.permits(SearchTerms(Draft("Я не даю ей мелкие детали, потому что она может подавиться."))))
+        #expect(q.permits(SearchTerms(Draft("Я не даю ей мелкие детали, потому что она может их проглотить."))))
+        #expect(!q.permits(SearchTerms(Draft("Я не даю ему мелкие детали, потому что он может подавиться."))))
+        #expect(!q.permits(SearchTerms(Draft("Я не даю ей мелкие детали."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат не дает ей мелкие детали, потому что она может подавиться."))))
+        #expect(!q.permits(SearchTerms(Draft("Я собираюсь купить мелкие детали, потому что она может подавиться."))))
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Я не даю ей мелкие детали, потому что она может подавиться."), Draft("Я не даю ему мелкие детали, потому что он может подавиться.")]).records
+        #expect(PersonalContext.retrieve("Почему я избегаю мелких деталей рядом с ней?", records: rows, mode: .local, now: f.now).ids == [rows[0].id])
+    }
+}

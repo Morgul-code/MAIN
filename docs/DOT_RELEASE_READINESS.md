@@ -373,3 +373,36 @@ the public historical corpus has been prepared separately for independent
 review, with original source SHA and no old IDs/predictions. No acceptance
 or readiness claim until fresh independently reviewed native evaluation and
 an explicit decision on the historical audit.
+
+### Protective-object cause: two more historical records
+
+With verified local Swift/Ollama/EmbeddingGemma reinstalled after another
+cloud reset, the narrow protective-object-avoidance proof distinguishes
+an explicit stated hazard from identifying an unbound pronoun. The source
+must contain actual first-person object restriction, the same grammatical
+recipient role, and a literal stated risk. No target identity is inferred;
+third-person actions, unrelated recipients, plans and unstated causes are
+rejected. The initial hypothesis made no historical improvement; the
+transitive-object pronoun in an explicit hazard required a general grammar
+correction, covered by an independent synthetic unit case. The corrected
+clean local source candidate `3a8e5bef32732a1ae435851cc41c494069d73b49`
+passed 102/102 isolated portable tests and privacy/diff checks. Actual
+pinned-model results on all known synthetic datasets:
+
+| Opened set | Relevant | Overall precision | Correct empty | Exact |
+|---|---:|---:|---:|---:|
+| Original 108 historical | 79/90 (87.78%) | 79/82 (96.34%) | 35/36 (97.22%) | 95/108 |
+| Three development corpora | 145/145 | 100% | 68/68 | 178/178 |
+| External opened first | 64/64 | 100% | 30/30 | 80/80 |
+| External opened second | 62/64 (96.88%) | 62/63 (98.41%) | 30/30 | 78/80 |
+
+Historical positive precision is 79/81 (97.53%). Two necessary records
+recovered, no prior true record lost, no new false row. Two more are needed
+to reach the original 81/90 recall target. All other reported numerical
+thresholds pass on these reopened portable sets, but this is neither native
+acceptance nor fresh independently verified evaluation. The remaining 11
+historical missing expected references involve potentially unsupported
+qualifiers (cause, time, venue, omitted negative restriction, or owner vs
+assistant identity); they warrant independent adjudication. The original
+corpus, labels, score and threshold remain unchanged. No readiness or M4
+approval asserted.

@@ -286,6 +286,7 @@ struct EvidenceSufficiency {
     // These are generic activity questions, not named-entity lookups.
     private enum ActivityProof {
         case petFoodPreparation, researchDocumentation, literaryIllustration, learnedFencingDefense
+        case protectiveObjectRestriction(String)
     }
     private static func activityRule(_ q: String) -> ActivityProof? {
         let pet = #"^(?:я|ты|вы)\s+(?:часто|регулярно|каждый день)\s+(?:готовлю|готовишь|готовите|подготавливаю|подготавливаешь)\s+(?:что-то|еду|корм|пищу)\s+для\s+(?:(?:своего|моего|домашнего)\s+)?(?:питомца|питомцев|животного)(?:\s+кроме воды)?\??$"#
@@ -296,6 +297,20 @@ struct EvidenceSufficiency {
         if matches(research, q) { return .researchDocumentation }
         if matches(drawing, q) { return .literaryIllustration }
         if matches(defense, q) { return .learnedFencingDefense }
+        // A question about protection does not identify who "he/she" is.
+        // An explicit restriction and its stated reason can still support
+        // the why-question, without inventing the referent's identity.
+        let avoidance = #"^почему (?:я|ты|вы) (?:избегаю|избегаешь|избегаете)\s+(?:(?:определенных|определенные|некоторых|некоторые|мелких|мелкие|опасных|опасные)\s+)?(?:предметов|предметы|вещей|вещи|игрушек|игрушки|деталей|детали)\s+"#
+        let recipient = first(avoidance + #"(?:в|из)\s+(его|ее|их)\s+окружени\w*\??$"#, q)
+            ?? first(avoidance + #"рядом с\s+(ним|ней|ними)\??$"#, q)
+        if let recipient {
+            switch recipient {
+            case "его", "ним": return .protectiveObjectRestriction("male")
+            case "ее", "ней": return .protectiveObjectRestriction("female")
+            case "их", "ними": return .protectiveObjectRestriction("plural")
+            default: break
+            }
+        }
         return nil
     }
     private static func hasDocumentedActivity(_ statement: String, kind: ActivityProof) -> Bool {
@@ -336,6 +351,18 @@ struct EvidenceSufficiency {
                 if matches(#"\b(?:тренировк\w*|заняти\w*|фехтован\w*)\b"#, words),
                    matches(#"\b(?:фехтован\w*|шпаг\w*|рапир\w*|сабл\w*)\b"#, words),
                    matches(learned, words) { return true }
+            case .protectiveObjectRestriction(let recipient):
+                let pronouns: (dative: String, location: String, actor: String)
+                switch recipient {
+                case "male": pronouns = ("ему", "ним", "он")
+                case "female": pronouns = ("ей", "ней", "она")
+                case "plural": pronouns = ("им", "ними", "они")
+                default: continue
+                }
+                let object = #"(?:[а-я-]+\s+){0,3}(?:игрушк\w*|предмет\w*|вещ\w*|детал\w*)\b"#
+                let restriction = #"\b(?:я\s+)?(?:не даю\s+"# + pronouns.dative + #"\s+|не оставляю рядом с\s+"# + pronouns.location + #"\s+)"# + object
+                let reason = #"\s*,?\s+(?:потому что|так как|поскольку|чтобы)\s+"# + pronouns.actor + #"\s+(?:(?:может|могут|не)\s+)?(?:(?:его|ее|их)\s+)?(?:проглот\w*|поран\w*|подав\w*|удар\w*|порез\w*|получ\w* травм\w*)\b"#
+                if matches(restriction + reason, words) { return true }
             }
         }
         return false
@@ -744,13 +771,13 @@ struct EvidenceSufficiency {
             patterns = [#"\b(?:десерт\w*|сладост\w*|пирог\w*|торт\w*|пирож\w*|морожен\w*|булоч\w*|печень\w*|цукат\w*|шоколад\w*|конфет\w*|мармелад\w*|зефир\w*|пастил\w*|леденц\w*|пахлав\w*|халв\w*)\b"#]
         } else if negativeCauseVerb != nil {
             r = .negativeCause
-        } else if cause {
-            r = .cause
-            patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
         } else if scopedActivity != nil {
             r = .scopedActivity
         } else if documentedActivity != nil {
             r = .documentedActivity
+        } else if cause {
+            r = .cause
+            patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
         } else if let categoryQuery, categoryQuery.count == 2 {
             let category = categoryQuery[1]
             r = .restrictedCategory
