@@ -91,3 +91,9 @@ be correct while the generator receives no supporting fact. The subsequent paylo
 now requires the lexical result to remain a local source card rather than
 forward clipped memory. Do not equate retrieval-ID metrics with answer
 correctness.
+
+The follow-up payload-safe candidate 71dabf8 was separately rerun against
+the actual pinned Linux runtime: 6/6 passed in 5.346 s. The long row is
+found lexically and exposed only as an authorized local source card.
+The later search-coverage candidate retains this behavior; its new live
+coverage assertion awaits native testing.

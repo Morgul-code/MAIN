@@ -5,6 +5,38 @@ package struct PersonalContext: Equatable, Sendable {
     package let ids: [UUID]
     package let payload: String
     package let clarification: String?
+    // Coverage describes the retrieval mechanism, not confidence in an answer.
+    // It is local UI metadata, never a provider field or archived conversation.
+    package enum SearchCoverage: Equatable, Sendable {
+        case hybrid, partial, lexical
+
+        package var label: String {
+            switch self {
+            case .hybrid: "Память: смысловой и текстовый поиск"
+            case .partial: "Память: неполный смысловой поиск"
+            case .lexical: "Память: только поиск по словам"
+            }
+        }
+
+        package var detail: String {
+            switch self {
+            case .hybrid: "Смысловой и текстовый поиск применены ко всем доступным записям. Это не гарантия полноты ответа."
+            case .partial: "Для части доступных записей использовался только поиск по словам. Важные сведения могли не попасть в ответ."
+            case .lexical: "Смысловой поиск не применялся. Иначе сформулированные сведения могли не попасть в ответ."
+            }
+        }
+    }
+
+    package private(set) var searchCoverage: SearchCoverage? = nil
+
+    func markingSearchCoverage(_ coverage: SearchCoverage) -> Self {
+        // No unrelated-chat labels or metadata revealing merely that memory
+        // exists. An empty lookup retains the exact empty-context semantics.
+        guard !ids.isEmpty || !sources.isEmpty else { return self }
+        var copy = self
+        copy.searchCoverage = coverage
+        return copy
+    }
     // These labels are displayed only on the originating device. Neither the provider
     // payload nor the manually saved conversation contains them.
     package struct Source: Identifiable, Equatable, Sendable {

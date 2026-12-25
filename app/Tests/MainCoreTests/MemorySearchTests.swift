@@ -45,6 +45,7 @@ import Testing
         try vectors(http, [1])
         let first = await search.context(question, records: rows, mode: .cloud, audience: a, session: session)
         #expect(first?.ids == [rows[0].id] && search.indexed == 1 && search.usedVectors)
+        #expect(first?.searchCoverage == .partial)
         try #require(http.sent.count == 3)
         #expect(try body(http.sent[1]) == [MemorySearch.documentPrefix + drafts[0].text])
         #expect(try body(http.sent[2]) == [MemorySearch.queryPrefix + question])
@@ -59,6 +60,7 @@ import Testing
             let result = await search.context(question, records: rows, mode: .cloud, audience: audience, session: UUID())
             let index = audience == a ? 0 : 1
             #expect(result?.ids == [rows[index].id])
+            #expect(result?.searchCoverage == (audience == a ? .partial : .hybrid))
             #expect(try body(http.sent[http.sent.count-2]) == [MemorySearch.documentPrefix + drafts[index].text])
         }
         #expect(http.sent.allSatisfy { $0.url?.absoluteString.hasPrefix("http://127.0.0.1:11438/api/") == true })
@@ -78,6 +80,7 @@ import Testing
         try tag(http, "wrong")
         let first = await search.context("Когда семинар?", records: rows, mode: .local)
         #expect(first?.ids == [rows[0].id] && !search.usedVectors && http.sent.count == 1)
+        #expect(first?.searchCoverage == .lexical)
         for vector in [[1.0], Array(repeating: 0.0, count: MemorySearch.dimension)] {
             try tag(http)
             try http.enqueue(["model": MemorySearch.tag, "embeddings": [vector]])

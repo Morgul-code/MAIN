@@ -57,6 +57,7 @@ package struct Exchange: Identifiable, Equatable, Sendable {
     package var localOperation = false
     package var contextCount = 0
     package var sources: [PersonalContext.Source] = []
+    package var searchCoverage: PersonalContext.SearchCoverage? = nil
     package var firstDeltaMS: Int?
     package var withheld = false
     var registration: String?
@@ -182,10 +183,11 @@ enum Persona {
     }
 
     package func localReply(_ prompt: String, _ answer: String, receipt: ActionReceipt? = nil,
-                            sources: [PersonalContext.Source] = []) {
+                            sources: [PersonalContext.Source] = [],
+                            searchCoverage: PersonalContext.SearchCoverage? = nil) {
         guard !streaming else { return }
         exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true,
-                                  contextCount: sources.count, sources: sources, receipt: receipt))
+                                  contextCount: sources.count, sources: sources, searchCoverage: searchCoverage, receipt: receipt))
         draft = ""
     }
 
@@ -228,13 +230,13 @@ enum Persona {
             return nil
         }
         if let message = personal.clarification {
-            localReply(trimmed, message, sources: personal.sources)
+            localReply(trimmed, message, sources: personal.sources, searchCoverage: personal.searchCoverage)
             return nil
         }
         let owner = registration, currentSession = session
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
         exchanges.removeAll { $0.registration != nil && ($0.registration != owner || $0.session != currentSession) }
-        let current = Exchange(prompt: trimmed, contextCount: personal.ids.count, sources: personal.sources, registration: owner, session: currentSession)
+        let current = Exchange(prompt: trimmed, contextCount: personal.ids.count, sources: personal.sources, searchCoverage: personal.searchCoverage, registration: owner, session: currentSession)
         var context = exchanges.suffix(4).filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 && $0.registration == owner && $0.session == currentSession
         }.flatMap {

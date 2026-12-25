@@ -205,6 +205,15 @@ struct Content: View {
                                         Text("Действия в этом ответе не выполнялись")
                                             .font(.caption).foregroundStyle(Theme.secondary)
                                     }
+                                    if let coverage = item.searchCoverage {
+                                        Label(coverage.label, systemImage: coverage == .hybrid ? "magnifyingglass" : "exclamationmark.triangle")
+                                            .font(.caption).foregroundStyle(coverage == .hybrid ? Theme.secondary : Theme.warning)
+                                            .help(coverage.detail)
+                                            .accessibilityHint(coverage.detail)
+                                        if coverage != .hybrid {
+                                            Text(coverage.detail).font(.caption).foregroundStyle(Theme.secondary)
+                                        }
+                                    }
                                     if item.contextCount > 0 {
                                         if item.sources.contains(where: \.tentative) {
                                             Label("В контексте есть непроверенная гипотеза", systemImage: "questionmark.circle")

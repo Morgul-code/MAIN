@@ -219,6 +219,11 @@ import MainDomain
             PersonalContext.select(question, allowed, mode, audience, now, cached: features, similarities: similarities)
         }.value
         guard valid() else { return nil }
-        return result
+        // Scope includes all permitted records, even cloud-only records
+        // that are deliberately excluded from the local encoder. A cached
+        // document vector alone does not mean this question used it.
+        let coverage: PersonalContext.SearchCoverage = !usedVectors ? .lexical :
+            (allowed.allSatisfy { vectors[$0.0.id] != nil } ? .hybrid : .partial)
+        return result.markingSearchCoverage(coverage)
     }
 }

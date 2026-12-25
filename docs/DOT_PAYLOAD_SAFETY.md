@@ -45,8 +45,11 @@ not a correct empty answer or a complete factual answer.
   hypothesis caveat, unchanged short JSON, full source opening and
   rejection after expiry or revocation. The adapter excludes
   platform-bound provider routing; no native security claim.
-- Native Dialogue regression also checks no generator API call, no
-  context payload, local operation and no receipt; pending macOS CI.
+- Dialogue regression also checks no generator API call, no model
+  payload, local operation, one displayed source card and no receipt.
+  The subsequent test correction and 3/3 actual offline dialogue
+  regression are documented in [search coverage](DOT_SEARCH_COVERAGE.md).
+  Pending macOS CI.
 - The previous real embedding recovery test is updated to require
   a locally resolvable card for the oversized record while valid
   embeddings for other records remain available. Native hybrid runner
