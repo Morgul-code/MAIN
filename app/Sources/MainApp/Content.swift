@@ -12,6 +12,7 @@ struct Content: View {
         VStack(spacing: 0) {
             header
             Divider().opacity(0.55)
+            FocusView(main: main, compact: true).padding(.horizontal, 22)
             HStack(spacing: 12) {
                 Button { main.openLibrary(.plan) } label: { Label("План", systemImage: "calendar") }
                 Menu("Модули") {

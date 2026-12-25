@@ -8,6 +8,7 @@ struct PlanView: View {
     let space: Workspace
     var body: some View {
         let agenda = Planner.plan(space.records, date: panel.date, days: panel.days)
+        let focusSources = Set(space.usableRecords.map(\.id))
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 DatePicker("План", selection: $panel.date, displayedComponents: .date).labelsHidden()
@@ -39,6 +40,7 @@ struct PlanView: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    FocusView(main: main)
                     if panel.days == 7 {
                         weeklyReview(space.weekReview(confidential: main.confidential))
                         Divider().padding(.vertical, 6)
@@ -49,7 +51,7 @@ struct PlanView: View {
                             .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(agenda.items) { item in
-                        row(item)
+                        row(item, focusSources: focusSources)
                     }
                     ForEach(Array(agenda.notices.enumerated()), id: \.offset) { _, notice in
                         Text(verbatim: notice).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
@@ -111,7 +113,7 @@ struct PlanView: View {
         .padding(10).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    @ViewBuilder private func row(_ item: PlannedItem) -> some View {
+    @ViewBuilder private func row(_ item: PlannedItem, focusSources: Set<UUID>) -> some View {
         if let at = item.booking.start, let end = item.booking.end, let d = item.record.current {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -132,6 +134,16 @@ struct PlanView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
+                if main.focus.snapshot().state == .idle,
+                   item.booking.minutes <= 180,
+                   focusSources.contains(item.id),
+                   !main.confidential || d.sensitivity == .device {
+                    Button("Фокус") {
+                        guard space.usableRecords.contains(where: { $0.id == item.id && $0.revision == item.record.revision }),
+                              !main.confidential || d.sensitivity == .device else { return }
+                        main.focus.start(minutes: item.booking.minutes, taskID: item.id, revision: item.record.revision)
+                    }
+                }
                 Button("Открыть") {
                     panel.switchTo(.tasks)
                     panel.select(item.record)

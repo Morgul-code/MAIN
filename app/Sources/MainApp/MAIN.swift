@@ -56,6 +56,7 @@ import MainDomain
     let panel = LibraryModel()
     let integrations = Integrations()
     var conversation = Conversation()
+    var focus = FocusSession()
     var extraction: Task<Void, Never>?
     var searching = false
     var libraryOpen = false
