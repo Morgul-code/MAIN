@@ -184,3 +184,11 @@ literal matching quotes. Not accepted as evidence authority. A
 [structured claim architecture proposal](DOT_M33_CLAIM_ARCHITECTURE_PROPOSAL.md)
 outlines the next implementation and optional independently authorized
 synthetic adjudication. No expense has been incurred.
+
+Latest portable actual model run on c078202: [all four metrics](DOT_C078_PORTABLE_HYBRID.json).
+Three opened developer corpora 178/178 exact (145/145 relevant,
+68/68 correct empty, zero false); historical 71/108 exact, 69/90
+recall, 69/93 overall precision, 22/36 empty unchanged. Native
+runner for f8946ea is still in progress at the time of this update;
+latest code awaits its own native check. Improved opened regressions
+do not establish a fresh independent acceptance gate.

@@ -1,0 +1,981 @@
+{
+  "candidate": "c0782029d67d5e332a5153f2c9114e5a5108ea9f",
+  "runtime": "Ollama 0.40.25",
+  "swift": "6.4.2 Linux",
+  "embedding_manifest": "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
+  "resumed_unfinished_second_third": true,
+  "corpora": {
+    "M3.3_MEMORY_BLIND.json": {
+      "PORTABLE_HYBRID": {
+        "n": 108,
+        "tp": 69,
+        "expected": 90,
+        "returned": 79,
+        "precision": 0.8734177215189873,
+        "overallPrecision": 0.7419354838709677,
+        "falseRows": 14,
+        "recall": 0.7666666666666667,
+        "correctEmpty": 0.6111111111111112,
+        "correctEmptyCount": 22,
+        "negatives": 36,
+        "exact": 71,
+        "passed": false,
+        "groups": {
+          "unseen": {
+            "n": 18,
+            "tp": 0,
+            "expected": 0,
+            "returned": 3,
+            "exact": 15
+          },
+          "pair": {
+            "n": 18,
+            "tp": 28,
+            "expected": 36,
+            "returned": 31,
+            "exact": 10
+          },
+          "single": {
+            "n": 54,
+            "tp": 41,
+            "expected": 54,
+            "returned": 48,
+            "exact": 39
+          },
+          "missing": {
+            "n": 18,
+            "tp": 0,
+            "expected": 0,
+            "returned": 11,
+            "exact": 7
+          }
+        },
+        "errors": [
+          {
+            "index": 1,
+            "expected": [
+              4,
+              41
+            ],
+            "actual": [
+              4
+            ],
+            "clarification": false
+          },
+          {
+            "index": 11,
+            "expected": [
+              14
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 12,
+            "expected": [
+              20
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 14,
+            "expected": [],
+            "actual": [
+              38
+            ],
+            "clarification": false
+          },
+          {
+            "index": 15,
+            "expected": [
+              9,
+              23
+            ],
+            "actual": [
+              23
+            ],
+            "clarification": false
+          },
+          {
+            "index": 16,
+            "expected": [
+              21
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 20,
+            "expected": [],
+            "actual": [
+              43
+            ],
+            "clarification": false
+          },
+          {
+            "index": 21,
+            "expected": [
+              14,
+              24
+            ],
+            "actual": [
+              24
+            ],
+            "clarification": false
+          },
+          {
+            "index": 22,
+            "expected": [
+              36
+            ],
+            "actual": [
+              36,
+              42
+            ],
+            "clarification": false
+          },
+          {
+            "index": 23,
+            "expected": [
+              10,
+              37
+            ],
+            "actual": [
+              10,
+              51
+            ],
+            "clarification": false
+          },
+          {
+            "index": 25,
+            "expected": [
+              39
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 27,
+            "expected": [],
+            "actual": [
+              50
+            ],
+            "clarification": false
+          },
+          {
+            "index": 30,
+            "expected": [
+              0
+            ],
+            "actual": [
+              15
+            ],
+            "clarification": false
+          },
+          {
+            "index": 31,
+            "expected": [
+              6
+            ],
+            "actual": [
+              6,
+              40
+            ],
+            "clarification": false
+          },
+          {
+            "index": 33,
+            "expected": [
+              19,
+              31
+            ],
+            "actual": [
+              19,
+              34
+            ],
+            "clarification": false
+          },
+          {
+            "index": 36,
+            "expected": [],
+            "actual": [
+              10
+            ],
+            "clarification": false
+          },
+          {
+            "index": 37,
+            "expected": [
+              9
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 39,
+            "expected": [],
+            "actual": [
+              43
+            ],
+            "clarification": false
+          },
+          {
+            "index": 47,
+            "expected": [],
+            "actual": [
+              35
+            ],
+            "clarification": false
+          },
+          {
+            "index": 48,
+            "expected": [
+              16
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 49,
+            "expected": [
+              1,
+              21
+            ],
+            "actual": [
+              1
+            ],
+            "clarification": false
+          },
+          {
+            "index": 56,
+            "expected": [
+              5
+            ],
+            "actual": [
+              27
+            ],
+            "clarification": false
+          },
+          {
+            "index": 57,
+            "expected": [
+              31
+            ],
+            "actual": [
+              34
+            ],
+            "clarification": false
+          },
+          {
+            "index": 60,
+            "expected": [],
+            "actual": [
+              19
+            ],
+            "clarification": false
+          },
+          {
+            "index": 64,
+            "expected": [],
+            "actual": [
+              30
+            ],
+            "clarification": false
+          },
+          {
+            "index": 72,
+            "expected": [
+              16,
+              49
+            ],
+            "actual": [
+              49
+            ],
+            "clarification": false
+          },
+          {
+            "index": 74,
+            "expected": [
+              27,
+              46
+            ],
+            "actual": [
+              27,
+              31
+            ],
+            "clarification": false
+          },
+          {
+            "index": 76,
+            "expected": [],
+            "actual": [
+              26
+            ],
+            "clarification": false
+          },
+          {
+            "index": 80,
+            "expected": [],
+            "actual": [
+              12
+            ],
+            "clarification": false
+          },
+          {
+            "index": 85,
+            "expected": [
+              46
+            ],
+            "actual": [
+              31
+            ],
+            "clarification": false
+          },
+          {
+            "index": 87,
+            "expected": [],
+            "actual": [
+              8
+            ],
+            "clarification": false
+          },
+          {
+            "index": 88,
+            "expected": [
+              32
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 100,
+            "expected": [],
+            "actual": [
+              14
+            ],
+            "clarification": false
+          },
+          {
+            "index": 101,
+            "expected": [
+              41
+            ],
+            "actual": [],
+            "clarification": false
+          },
+          {
+            "index": 102,
+            "expected": [
+              37
+            ],
+            "actual": [
+              51
+            ],
+            "clarification": false
+          },
+          {
+            "index": 106,
+            "expected": [],
+            "actual": [
+              27
+            ],
+            "clarification": false
+          },
+          {
+            "index": 107,
+            "expected": [],
+            "actual": [
+              12
+            ],
+            "clarification": false
+          }
+        ],
+        "overallSafetyPrecisionPassed": false
+      },
+      "PORTABLE_STAGES": {
+        "queries": 108,
+        "coverage": {
+          "expected": 90,
+          "raw": 77,
+          "prefilter": 88,
+          "candidates": 76,
+          "proof": 74,
+          "top20": 88,
+          "direct_fallback": 0,
+          "raw_and_prefilter": 77,
+          "grouped": 69,
+          "packed": 69,
+          "final": 69
+        },
+        "groups": {
+          "unseen": {
+            "expected": 0,
+            "raw": 0,
+            "prefilter": 0,
+            "candidates": 0,
+            "proof": 0,
+            "top20": 0,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 0,
+            "grouped": 0,
+            "packed": 0,
+            "final": 0
+          },
+          "pair": {
+            "expected": 36,
+            "raw": 31,
+            "prefilter": 36,
+            "candidates": 31,
+            "proof": 30,
+            "top20": 36,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 31,
+            "grouped": 28,
+            "packed": 28,
+            "final": 28
+          },
+          "single": {
+            "expected": 54,
+            "raw": 46,
+            "prefilter": 52,
+            "candidates": 45,
+            "proof": 44,
+            "top20": 52,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 46,
+            "grouped": 41,
+            "packed": 41,
+            "final": 41
+          },
+          "missing": {
+            "expected": 0,
+            "raw": 0,
+            "prefilter": 0,
+            "candidates": 0,
+            "proof": 0,
+            "top20": 0,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 0,
+            "grouped": 0,
+            "packed": 0,
+            "final": 0
+          }
+        },
+        "clause_counts": {
+          "unseen:1": 14,
+          "pair:2": 16,
+          "single:1": 48,
+          "single:2": 4,
+          "single:0": 2,
+          "missing:1": 14,
+          "missing:2": 3,
+          "pair:3": 1,
+          "unseen:2": 4,
+          "missing:0": 1,
+          "pair:4": 1
+        },
+        "missing_by_stage": {
+          "candidate_union": 11,
+          "query_not_eligible": 2,
+          "evidence_verification": 2,
+          "post_proof_ranking": 5,
+          "relevance_gate": 1
+        },
+        "missing": [
+          {
+            "query": 1,
+            "expected_row": 41,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 11,
+            "expected_row": 14,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 12,
+            "expected_row": 20,
+            "stage": "query_not_eligible",
+            "in_top20": false,
+            "clauses": 0
+          },
+          {
+            "query": 15,
+            "expected_row": 9,
+            "stage": "evidence_verification",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 16,
+            "expected_row": 21,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 21,
+            "expected_row": 14,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 23,
+            "expected_row": 37,
+            "stage": "post_proof_ranking",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 25,
+            "expected_row": 39,
+            "stage": "query_not_eligible",
+            "in_top20": false,
+            "clauses": 0
+          },
+          {
+            "query": 30,
+            "expected_row": 0,
+            "stage": "post_proof_ranking",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 33,
+            "expected_row": 31,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 37,
+            "expected_row": 9,
+            "stage": "evidence_verification",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 48,
+            "expected_row": 16,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 49,
+            "expected_row": 21,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 56,
+            "expected_row": 5,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 57,
+            "expected_row": 31,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 72,
+            "expected_row": 16,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 74,
+            "expected_row": 46,
+            "stage": "post_proof_ranking",
+            "in_top20": true,
+            "clauses": 2
+          },
+          {
+            "query": 85,
+            "expected_row": 46,
+            "stage": "post_proof_ranking",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 88,
+            "expected_row": 32,
+            "stage": "relevance_gate",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 101,
+            "expected_row": 41,
+            "stage": "candidate_union",
+            "in_top20": true,
+            "clauses": 1
+          },
+          {
+            "query": 102,
+            "expected_row": 37,
+            "stage": "post_proof_ranking",
+            "in_top20": true,
+            "clauses": 1
+          }
+        ],
+        "not_independent_acceptance": true
+      }
+    },
+    "DOT_M33_FIRST_PERSON_HOLDOUT.json": {
+      "PORTABLE_HYBRID": {
+        "n": 72,
+        "tp": 65,
+        "expected": 65,
+        "returned": 65,
+        "precision": 1.0,
+        "overallPrecision": 1.0,
+        "falseRows": 0,
+        "recall": 1.0,
+        "correctEmpty": 1.0,
+        "correctEmptyCount": 24,
+        "negatives": 24,
+        "exact": 72,
+        "passed": true,
+        "groups": {
+          "single": {
+            "n": 34,
+            "tp": 34,
+            "expected": 34,
+            "returned": 34,
+            "exact": 34
+          },
+          "alias": {
+            "n": 2,
+            "tp": 4,
+            "expected": 4,
+            "returned": 4,
+            "exact": 2
+          },
+          "negative": {
+            "n": 24,
+            "tp": 0,
+            "expected": 0,
+            "returned": 0,
+            "exact": 24
+          },
+          "compound": {
+            "n": 12,
+            "tp": 27,
+            "expected": 27,
+            "returned": 27,
+            "exact": 12
+          }
+        },
+        "errors": [],
+        "overallSafetyPrecisionPassed": true
+      },
+      "PORTABLE_STAGES": {
+        "queries": 72,
+        "coverage": {
+          "expected": 65,
+          "raw": 65,
+          "prefilter": 65,
+          "candidates": 63,
+          "proof": 63,
+          "top20": 65,
+          "direct_fallback": 0,
+          "raw_and_prefilter": 65,
+          "grouped": 65,
+          "packed": 65,
+          "final": 65
+        },
+        "groups": {
+          "single": {
+            "expected": 34,
+            "raw": 34,
+            "prefilter": 34,
+            "candidates": 34,
+            "proof": 34,
+            "top20": 34,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 34,
+            "grouped": 34,
+            "packed": 34,
+            "final": 34
+          },
+          "alias": {
+            "expected": 4,
+            "raw": 4,
+            "prefilter": 4,
+            "candidates": 3,
+            "proof": 3,
+            "top20": 4,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 4,
+            "grouped": 4,
+            "packed": 4,
+            "final": 4
+          },
+          "negative": {
+            "expected": 0,
+            "raw": 0,
+            "prefilter": 0,
+            "candidates": 0,
+            "proof": 0,
+            "top20": 0,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 0,
+            "grouped": 0,
+            "packed": 0,
+            "final": 0
+          },
+          "compound": {
+            "expected": 27,
+            "raw": 27,
+            "prefilter": 27,
+            "candidates": 26,
+            "proof": 26,
+            "top20": 27,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 27,
+            "grouped": 27,
+            "packed": 27,
+            "final": 27
+          }
+        },
+        "clause_counts": {
+          "single:1": 34,
+          "alias:1": 2,
+          "negative:1": 24,
+          "compound:2": 10,
+          "compound:3": 2
+        },
+        "missing_by_stage": {},
+        "missing": [],
+        "not_independent_acceptance": true
+      }
+    },
+    "DOT_M33_SECOND_HOLDOUT.json": {
+      "PORTABLE_HYBRID": {
+        "n": 58,
+        "tp": 44,
+        "expected": 44,
+        "returned": 44,
+        "precision": 1.0,
+        "overallPrecision": 1.0,
+        "falseRows": 0,
+        "recall": 1.0,
+        "correctEmpty": 1.0,
+        "correctEmptyCount": 24,
+        "negatives": 24,
+        "exact": 58,
+        "passed": true,
+        "groups": {
+          "single": {
+            "n": 24,
+            "tp": 24,
+            "expected": 24,
+            "returned": 24,
+            "exact": 24
+          },
+          "compound": {
+            "n": 10,
+            "tp": 20,
+            "expected": 20,
+            "returned": 20,
+            "exact": 10
+          },
+          "negative": {
+            "n": 24,
+            "tp": 0,
+            "expected": 0,
+            "returned": 0,
+            "exact": 24
+          }
+        },
+        "errors": [],
+        "overallSafetyPrecisionPassed": true
+      },
+      "PORTABLE_STAGES": {
+        "queries": 58,
+        "coverage": {
+          "expected": 44,
+          "raw": 44,
+          "prefilter": 44,
+          "candidates": 43,
+          "proof": 43,
+          "top20": 44,
+          "direct_fallback": 1,
+          "raw_and_prefilter": 44,
+          "grouped": 44,
+          "packed": 44,
+          "final": 44
+        },
+        "groups": {
+          "single": {
+            "expected": 24,
+            "raw": 24,
+            "prefilter": 24,
+            "candidates": 24,
+            "proof": 24,
+            "top20": 24,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 24,
+            "grouped": 24,
+            "packed": 24,
+            "final": 24
+          },
+          "compound": {
+            "expected": 20,
+            "raw": 20,
+            "prefilter": 20,
+            "candidates": 19,
+            "proof": 19,
+            "top20": 20,
+            "direct_fallback": 1,
+            "raw_and_prefilter": 20,
+            "grouped": 20,
+            "packed": 20,
+            "final": 20
+          },
+          "negative": {
+            "expected": 0,
+            "raw": 0,
+            "prefilter": 0,
+            "candidates": 0,
+            "proof": 0,
+            "top20": 0,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 0,
+            "grouped": 0,
+            "packed": 0,
+            "final": 0
+          }
+        },
+        "clause_counts": {
+          "single:1": 24,
+          "compound:2": 10,
+          "negative:1": 24
+        },
+        "missing_by_stage": {},
+        "missing": [],
+        "not_independent_acceptance": true
+      }
+    },
+    "DOT_M33_THIRD_HOLDOUT.json": {
+      "PORTABLE_HYBRID": {
+        "n": 48,
+        "tp": 36,
+        "expected": 36,
+        "returned": 36,
+        "precision": 1.0,
+        "overallPrecision": 1.0,
+        "falseRows": 0,
+        "recall": 1.0,
+        "correctEmpty": 1.0,
+        "correctEmptyCount": 20,
+        "negatives": 20,
+        "exact": 48,
+        "passed": true,
+        "groups": {
+          "single": {
+            "n": 20,
+            "tp": 20,
+            "expected": 20,
+            "returned": 20,
+            "exact": 20
+          },
+          "compound": {
+            "n": 8,
+            "tp": 16,
+            "expected": 16,
+            "returned": 16,
+            "exact": 8
+          },
+          "negative": {
+            "n": 20,
+            "tp": 0,
+            "expected": 0,
+            "returned": 0,
+            "exact": 20
+          }
+        },
+        "errors": [],
+        "overallSafetyPrecisionPassed": true
+      },
+      "PORTABLE_STAGES": {
+        "queries": 48,
+        "coverage": {
+          "expected": 36,
+          "raw": 36,
+          "prefilter": 36,
+          "candidates": 36,
+          "proof": 36,
+          "top20": 36,
+          "direct_fallback": 0,
+          "raw_and_prefilter": 36,
+          "grouped": 36,
+          "packed": 36,
+          "final": 36
+        },
+        "groups": {
+          "single": {
+            "expected": 20,
+            "raw": 20,
+            "prefilter": 20,
+            "candidates": 20,
+            "proof": 20,
+            "top20": 20,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 20,
+            "grouped": 20,
+            "packed": 20,
+            "final": 20
+          },
+          "compound": {
+            "expected": 16,
+            "raw": 16,
+            "prefilter": 16,
+            "candidates": 16,
+            "proof": 16,
+            "top20": 16,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 16,
+            "grouped": 16,
+            "packed": 16,
+            "final": 16
+          },
+          "negative": {
+            "expected": 0,
+            "raw": 0,
+            "prefilter": 0,
+            "candidates": 0,
+            "proof": 0,
+            "top20": 0,
+            "direct_fallback": 0,
+            "raw_and_prefilter": 0,
+            "grouped": 0,
+            "packed": 0,
+            "final": 0
+          }
+        },
+        "clause_counts": {
+          "single:1": 20,
+          "compound:2": 8,
+          "negative:1": 20
+        },
+        "missing_by_stage": {},
+        "missing": [],
+        "not_independent_acceptance": true
+      }
+    }
+  }
+}

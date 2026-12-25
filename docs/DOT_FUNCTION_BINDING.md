@@ -73,3 +73,16 @@ authorization or historical label changes. 64 portable tests in 11
 suites pass, the 100 legacy lexical queries and opened 160/160 matrix
 are unchanged. Full real hybrid revalidation after the final changes
 and native validation remain pending.
+
+Final actual c078 real portable hybrid validation completed all four
+corpora with pinned Ollama/EmbeddingGemma and Swift 6.4.2. The historical
+run remained 71/108 exact, 69/90 relevant, 69/79 positive precision,
+69/93 overall precision, 22/36 correctly empty; not acceptance.
+The three previously opened development corpora now all match:
+72/72, 58/58, 48/48, totaling **178/178 exact**, 145/145 relevant records,
+68/68 correct empty, zero false rows. The resumed independent second
+and third corpus runs were necessary after the executor disconnected
+during the original second run; neither of the already completed
+corpora was repeated. This is portable actual model verification,
+not new independent native acceptance. See
+[all final actual metrics and stage counts](DOT_C078_PORTABLE_HYBRID.json).
