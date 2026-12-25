@@ -65,3 +65,7 @@ copied unchanged into an isolated synthetic struct): multi-chunk 2 MiB + 19
 byte read preserved all bytes; 64 MiB + 1 byte sparse file rejected; symbolic
 link rejected as non-regular. All three passed. This does not establish
 encrypted archive rotation, witness verification or native recovery.
+
+## Native P0 verification, 04:00 MSK
+
+[Run 51693850631](https://github.com/Morgul-code/MAIN/actions/runs/51693850631), job 159798600999, tested `efafe9faa318cf56c91e8d57b856a8b4b22855de`. 194 tests in 40 suites passed, including `oversizedLatestCanBeRepairedOnlyWithVerifiedLiveHistory`, `ambiguousOperationStatusDoesNotReachProvider`, and the OperationStatusTests suite. Signed release build and two-process synthetic restart passed. The pinned real native model results reproduce the predecessor exactly (176/178 development queries; historical M3.3 65/108 exact, recall 71.11%, correct empty 58.33%, still a failed acceptance gate). No real account or data was used. This native run does not include subsequent Planner/UI changes; those require a new native run.
