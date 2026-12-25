@@ -81,3 +81,16 @@ failed eight assertions; the revised implementation passes 38/38 portable
 tests across nine suites using signed Swift 6.4.2, with previous 100
 lexical queries unchanged (86/86 correct records, 20/20 empty).
 Native and real hybrid verification of the follow-up are pending.
+
+## Opened regression after the fix
+
+At c3603c16cfa8d65c43daded627cc174ccc7ed232 the same corrected
+40-case **opened** diagnostic now gives 32/40 exact (previous 27/40),
+20/28 recall (unchanged), 20/21 positive precision (unchanged),
+20/23 overall precision (86.96%, up from 74.07%) and 19/20 correct
+empty (95%, up from 70%). Five of six false-empty refusals fixed;
+remaining missing question selects two topically related but unsupported
+rows. Missing group 9/10, unseen 10/10. Median 472 ms on Linux.
+This is not a new independent corpus or native acceptance. Recall is
+still far below 90%; retrieval must not be certified on this result.
+Native workflow 51743642197 is pending at the source commit.
