@@ -201,6 +201,12 @@ private struct Replica: Codable {
                             grants: grants, connected: connected, now: Date())
     }
 
+    package func weekReview(confidential: Bool = false, now: Date = Date()) -> WeekReview {
+        WeekReview.make(records, owner: keys.owner, grants: grants,
+                        queued: Set(queue.map { $0.operation.target }), connected: connected,
+                        confidential: confidential, now: now)
+    }
+
     private func state(for op: Mutation) -> Snapshot {
         if replica.personal.record(op.target) != nil || op.data?.sensitivity == .device {
             // Day limits apply on this Mac as well. The server never receives a device-only block.

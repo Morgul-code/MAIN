@@ -39,6 +39,10 @@ struct PlanView: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if panel.days == 7 {
+                        weeklyReview(space.weekReview(confidential: main.confidential))
+                        Divider().padding(.vertical, 6)
+                    }
                     if agenda.items.isEmpty {
                         Text("Пока нет блоков на этот период.").font(.title3.bold())
                         Text("Добавьте обязательное событие или укажите длительность задачи. MAIN предложит окна с учётом перерывов.")
@@ -59,6 +63,52 @@ struct PlanView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
             }
         }
+    }
+
+    @ViewBuilder private func weeklyReview(_ review: WeekReview) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Недельная сводка · на сегодня").font(.title3.bold())
+            if review.snapshotAvailable {
+                HStack(spacing: 10) {
+                    metric("Готово за 7 дней", review.completed, color: Theme.accent)
+                    metric("Просрочено", review.overdue, color: review.overdue > 0 ? Theme.warning : Theme.secondary)
+                    metric("Ближайшие сроки", review.nextDeadlines, color: Theme.secondary)
+                }
+                Text("Открыто задач: \(review.open) · без времени: \(review.unplanned) · без длительности: \(review.unknownDuration)")
+                Text("Учёба: риск \(review.studyAtRisk) · неизвестен \(review.gradeUnknown)  |  Карьера: \(review.careerActive) активных, \(review.interviews) интервью")
+                Text("Борьба: \(review.trainings) тренировок · \(review.recordedTrainingMinutes) мин записано · без длительности \(review.trainingWithoutDuration)")
+                ForEach(review.alerts.prefix(12)) { item in
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: item.record.current?.text ?? "").font(.headline)
+                            Text(verbatim: item.detail).foregroundStyle(item.urgent ? Theme.warning : Theme.secondary)
+                        }.fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Открыть") {
+                            let section: LibraryModel.Section = item.record.current?.isTask == true ? .tasks :
+                                (item.record.current?.course != nil ? .study : .jobs)
+                            panel.switchTo(section)
+                            panel.select(item.record)
+                        }
+                    }
+                }
+                if review.alerts.count > 12 { Text("Ещё \(review.alerts.count - 12) предупреждений; откройте соответствующий модуль.") }
+                if review.omitted > 0 { Text("Не учтено недоступных или неподтверждённых записей: \(review.omitted)") }
+                Text("Только локальные записи · без изменений и вызова модели.").font(.caption)
+            } else {
+                Text(verbatim: review.text)
+            }
+        }.font(.callout).foregroundStyle(Theme.secondary)
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func metric(_ label: String, _ value: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(String(value)).font(.title2.monospacedDigit().bold()).foregroundStyle(color)
+            Text(label).font(.caption).foregroundStyle(Theme.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder private func row(_ item: PlannedItem) -> some View {

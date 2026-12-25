@@ -66,7 +66,7 @@ import Observation
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
-        if Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -78,6 +78,15 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if WeekReview.isRequest(question) {
+            conversation = Conversation()
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Недельная сводка недоступна в демонстрационном режиме. Запрос модели не отправлен.")
+                return
+            }
+            chat.localReply(question, workspace.weekReview(confidential: confidential).text)
+            return
+        }
         if let query = PersonalContext.candidateQuery(question) {
             // Explicit browsing never enters candidate extraction, the model,
             // synchronization, pending operations, or conversation history.

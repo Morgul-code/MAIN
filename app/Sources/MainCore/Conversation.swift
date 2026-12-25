@@ -56,7 +56,7 @@ package struct Conversation {
     package static func blocksRemote(_ input: String) -> Bool {
         if controlReply(input, confidential: false) != nil { return true }
         let q = input.normalized
-        if q.hasPrefix("/") { return true }
+        if WeekReview.isRequest(q) || q.hasPrefix("/") { return true }
         if case .chat = Intent.parse(q, in: []) { return false }
         return true
     }
