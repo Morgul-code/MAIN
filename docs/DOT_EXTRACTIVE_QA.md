@@ -45,3 +45,11 @@ The speed makes this a plausible candidate discovery/reranking helper,
 which is distinct from verified evidence. Explore wider candidate sets
 without relaxing the actual source checks; independently validate any
 proposal before integrating it.
+
+Actual padded-batch equivalence probe (four groups of eight on the same
+32 pairs): 32/32 exact literal spans and offsets, 32/32 decisions at both
+fixed margins, maximum scalar-versus-batch logit-margin difference 0.0.
+CPU scalar inference 2.464 s, batch 2.754 s (about 12% slower in this
+small run). No speed improvement claimed; batch memory bound eight, all
+padding masked and excluded from span selection. Four extraction tests
+pass, including padding. Raw comparison in `DOT_QA_BATCH.json`.

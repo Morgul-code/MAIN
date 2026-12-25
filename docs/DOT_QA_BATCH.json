@@ -1,0 +1,269 @@
+{
+  "model": "onnx-community/xlm-roberta-base-squad2-distilled-ONNX",
+  "revision": "484112fae76dde6ad01b640192d559cbc2d488e1",
+  "load_seconds": 8.289795355000024,
+  "scalar_seconds": 2.4644584410043535,
+  "batch_seconds": 2.754496392999499,
+  "pairs": 32,
+  "max_margin_difference": 0.0,
+  "equal_spans": 32,
+  "equal_decisions": 32,
+  "rows": [
+    {
+      "i": 5,
+      "row": 18,
+      "scalar_margin": -14.310168504714966,
+      "batch_margin": -14.310168504714966,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 5,
+      "row": 36,
+      "scalar_margin": -13.920534133911133,
+      "batch_margin": -13.920534133911133,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 5,
+      "row": 40,
+      "scalar_margin": -12.32860118150711,
+      "batch_margin": -12.32860118150711,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 5,
+      "row": 52,
+      "scalar_margin": -11.534467577934265,
+      "batch_margin": -11.534467577934265,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 7,
+      "row": 11,
+      "scalar_margin": -8.414240837097168,
+      "batch_margin": -8.414240837097168,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 7,
+      "row": 30,
+      "scalar_margin": -7.049356460571289,
+      "batch_margin": -7.049356460571289,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 8,
+      "row": 45,
+      "scalar_margin": -14.94316577911377,
+      "batch_margin": -14.94316577911377,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 10,
+      "row": 16,
+      "scalar_margin": -12.278094291687012,
+      "batch_margin": -12.278094291687012,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 11,
+      "row": 14,
+      "scalar_margin": 7.230902671813965,
+      "batch_margin": 7.230902671813965,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 15,
+      "row": 9,
+      "scalar_margin": -2.2947282791137695,
+      "batch_margin": -2.2947282791137695,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 16,
+      "row": 21,
+      "scalar_margin": -5.971343517303467,
+      "batch_margin": -5.971343517303467,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 20,
+      "row": 49,
+      "scalar_margin": -15.413397669792175,
+      "batch_margin": -15.413397669792175,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 21,
+      "row": 14,
+      "scalar_margin": 6.392801284790039,
+      "batch_margin": 6.392801284790039,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 23,
+      "row": 6,
+      "scalar_margin": -4.095401763916016,
+      "batch_margin": -4.095401763916016,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 23,
+      "row": 37,
+      "scalar_margin": -13.676082491874695,
+      "batch_margin": -13.676082491874695,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 24,
+      "row": 48,
+      "scalar_margin": 5.182840824127197,
+      "batch_margin": 5.182840824127197,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 25,
+      "row": 39,
+      "scalar_margin": -3.8249292373657227,
+      "batch_margin": -3.8249292373657227,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 30,
+      "row": 0,
+      "scalar_margin": 5.100584030151367,
+      "batch_margin": 5.100584030151367,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 37,
+      "row": 9,
+      "scalar_margin": 1.5169434547424316,
+      "batch_margin": 1.5169434547424316,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 48,
+      "row": 16,
+      "scalar_margin": 4.546796798706055,
+      "batch_margin": 4.546796798706055,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 49,
+      "row": 21,
+      "scalar_margin": -6.926944255828857,
+      "batch_margin": -6.926944255828857,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 56,
+      "row": 5,
+      "scalar_margin": -15.993323802947998,
+      "batch_margin": -15.993323802947998,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 61,
+      "row": 4,
+      "scalar_margin": -11.491546273231506,
+      "batch_margin": -11.491546273231506,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 61,
+      "row": 30,
+      "scalar_margin": -10.898683190345764,
+      "batch_margin": -10.898683190345764,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 64,
+      "row": 4,
+      "scalar_margin": -11.2240110039711,
+      "batch_margin": -11.2240110039711,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 65,
+      "row": 33,
+      "scalar_margin": -0.6694459915161133,
+      "batch_margin": -0.6694459915161133,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 73,
+      "row": 7,
+      "scalar_margin": -2.1431941986083984,
+      "batch_margin": -2.1431941986083984,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 84,
+      "row": 9,
+      "scalar_margin": 4.056185722351074,
+      "batch_margin": 4.056185722351074,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 88,
+      "row": 7,
+      "scalar_margin": -8.115976572036743,
+      "batch_margin": -8.115976572036743,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 93,
+      "row": 28,
+      "scalar_margin": -2.9449996948242188,
+      "batch_margin": -2.9449996948242188,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 102,
+      "row": 37,
+      "scalar_margin": 5.379804611206055,
+      "batch_margin": 5.379804611206055,
+      "span_equal": true,
+      "decision_equal": true
+    },
+    {
+      "i": 104,
+      "row": 6,
+      "scalar_margin": -2.1182498931884766,
+      "batch_margin": -2.1182498931884766,
+      "span_equal": true,
+      "decision_equal": true
+    }
+  ]
+}
