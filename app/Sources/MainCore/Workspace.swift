@@ -201,6 +201,12 @@ private struct Replica: Codable {
                             grants: grants, connected: connected, now: Date())
     }
 
+    package func moduleReview(confidential: Bool = false, now: Date = Date()) -> ModuleReviewScope {
+        ModuleReviewScope.make(records, owner: keys.owner, grants: grants,
+                               queued: Set(queue.map { $0.operation.target }), connected: connected,
+                               confidential: confidential, now: now)
+    }
+
     package func weekReview(confidential: Bool = false, now: Date = Date()) -> WeekReview {
         WeekReview.make(records, owner: keys.owner, grants: grants,
                         queued: Set(queue.map { $0.operation.target }), connected: connected,

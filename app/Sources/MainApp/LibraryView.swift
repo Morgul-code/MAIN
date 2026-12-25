@@ -96,6 +96,10 @@ struct LibraryView: View {
                     Text("Любая чувствительность").tag(Sensitivity?.none)
                     ForEach(Sensitivity.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }.labelsHidden()
+                if panel.section == .jobs || panel.section == .sport {
+                    Button("Сводка") { panel.select(nil); panel.message = nil }
+                        .buttonStyle(.bordered)
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(results) { record in
@@ -133,6 +137,8 @@ struct LibraryView: View {
                 EntryForm(main: main, panel: panel, space: space)
             } else if let record = panel.current, let d = record.current {
                 details(record, d)
+            } else if panel.section == .jobs || panel.section == .sport {
+                ModuleReviewView(main: main, panel: panel, space: space)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: panel.section == .tasks ? "checklist" : "books.vertical")

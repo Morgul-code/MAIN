@@ -36,7 +36,7 @@ package extension Record {
     }
 }
 ''')
-    for name in ('RussianInflection', 'SearchTerms', 'MemoryRanker', 'EvidenceSufficiency', 'OperationStatus', 'UsableEvidence', 'SourceClaimIndex', 'WeekReview', 'FocusSession', 'PlanLoad'):
+    for name in ('RussianInflection', 'SearchTerms', 'MemoryRanker', 'EvidenceSufficiency', 'OperationStatus', 'UsableEvidence', 'SourceClaimIndex', 'WeekReview', 'FocusSession', 'PlanLoad', 'ModuleReview'):
         shutil.copyfile(CORE / (name + '.swift'), work / 'core' / (name + '.swift'))
     # Deliberately exclude platform-bound provider and command routing. Keep the
     # actual authorization rules and selection implementation; not a security test.
@@ -97,6 +97,7 @@ struct Examples {
     shutil.copyfile(TESTS / 'FocusSessionTests.swift', work / 'tests/FocusSessionTests.swift')
     shutil.copyfile(TESTS / 'GradeForecastTests.swift', work / 'tests/GradeForecastTests.swift')
     shutil.copyfile(TESTS / 'PlanLoadTests.swift', work / 'tests/PlanLoadTests.swift')
+    shutil.copyfile(TESTS / 'ModuleReviewTests.swift', work / 'tests/ModuleReviewTests.swift')
     shutil.copyfile(TESTS / 'DotCompoundBudgetTests.swift', work / 'tests/DotCompoundBudgetTests.swift')
     shutil.copyfile(TESTS / 'DotExactMemoryTests.swift', work / 'tests/DotExactMemoryTests.swift')
     shutil.copyfile(TESTS / 'DotCandidateBrowseTests.swift', work / 'tests/DotCandidateBrowseTests.swift')
