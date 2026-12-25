@@ -33,3 +33,5 @@ saved chat. Swift syntax parsed; full native verification pending.
 
 This is a user-controlled clarification path, not an improvement claim
 for automatic historical retrieval. No acceptance label/threshold changed.
+
+First native [run 51717346387](https://github.com/Morgul-code/MAIN/actions/runs/51717346387) was cancelled by the runner pool before any Mac was allocated; no test result. Superseded by next candidate including the reviewer harness; no overlapping runner request.

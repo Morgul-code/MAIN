@@ -79,3 +79,5 @@ invalid schema/labels, complete log strictness, overall vs positive precision
 and clarification exclusion. Native external-file smoke must still run
 before claiming end-to-end harness confirmation. No independently authored
 corpus has yet been supplied or scored.
+
+Clean checkout at 7ae1a86231944ceaa14d9ba2b2a377655e0d350a: reviewer CLI `--validate-only` accepted synthetic 30-fact/40-case fixture with SHA256 `84fd7cfc2048d20bbcabb7b9edec229b77809492f17f3c2ec7e79d5bd728e3d4`. All four unit groups passed again. This is format validation, not native inference or independent labels.
