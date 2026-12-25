@@ -28,20 +28,29 @@ package struct Agenda: Sendable {
     package var rules = DayRules()
     package var custom = false
     package var days = 1
+    package var date = Schedule.day(.now)
 
     package var text: String {
-        var lines = [days == 1 ? "План дня · МСК" : "Ближайшие \(days) дней · МСК"]
+        let first = Planner.dateLabel(date)
+        let last = Planner.dateLabel(Schedule.day(date, plus: days - 1))
+        var lines = [days == 1 ? "План дня · \(first) · МСК" : "План на \(days) дней · \(first)–\(last) · МСК"]
         lines.append("\(Planner.clock(rules.from))–\(Planner.clock(rules.until)) · перерыв \(rules.buffer) мин" +
                      (custom ? "" : " · предварительные границы"))
         for item in items.prefix(35) {
             guard let d = item.record.current, let start = item.booking.start, let end = item.booking.end else { continue }
-            let at = days == 1 ? Planner.time(start) : String(Intent.dateText(start).prefix(16))
-            lines.append("\(at)–\(Planner.time(end))  \(d.text) \(Intent.reference(item.record))\n" +
+            let crossesDay = Schedule.day(start) != Schedule.day(end)
+            let showDate = days != 1 || crossesDay || Schedule.day(start) != date
+            let interval = Planner.interval(start, end, showDate: showDate)
+            lines.append("\(interval)  \(d.text) \(Intent.reference(item.record))\n" +
                          (item.suggestion ? "Предложение · " : "") + item.reason)
         }
         if items.isEmpty { lines.append("На это время блоков нет.") }
+        if items.count > 35 { lines.append("Показано 35 из \(items.count) блоков. Полный список в разделе «План».") }
         if items.contains(where: \.suggestion) { lines.append("Подтвердите подходящие окна в разделе «План» или напишите «Найди время для …».") }
         lines += notices.prefix(Self.noticeLimit)
+        if notices.count > Self.noticeLimit {
+            lines.append("Показано \(Self.noticeLimit) из \(notices.count) предупреждений. Откройте раздел «План», чтобы увидеть остальные.")
+        }
         return lines.joined(separator: "\n\n")
     }
 }
@@ -49,6 +58,15 @@ package struct Agenda: Sendable {
 package enum Planner {
     package static func clock(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60, minutes % 60) }
     package static func time(_ value: Date) -> String { clock(Schedule.minute(value)) }
+
+    package static func dateLabel(_ value: Date) -> String { String(Intent.dateText(value).prefix(10)) }
+
+    package static func interval(_ start: Date, _ end: Date, showDate: Bool = false) -> String {
+        let crossesDay = Schedule.day(start) != Schedule.day(end)
+        let first = showDate || crossesDay ? dateLabel(start) + " " + time(start) : time(start)
+        let last = crossesDay ? dateLabel(end) + " " + time(end) : time(end)
+        return first + "–" + last
+    }
 
     private static func rank(_ draft: Draft, now: Date, rules: DayRules, records: [Record], blocked: Int) -> (Int, String) {
         var value = draft.priority == .high ? 35 : draft.priority == .normal ? 15 : 0
@@ -111,7 +129,7 @@ package enum Planner {
                              moving: UUID? = nil, reason: String? = nil, duration: Int? = nil) -> Agenda {
         let span = max(1, min(days, 7)), start = Schedule.day(date), end = Schedule.day(date, plus: span)
         let rules = Schedule.rules(records)
-        var agenda = Agenda(rules: rules, custom: records.contains { $0.current?.rules != nil }, days: span)
+        var agenda = Agenda(rules: rules, custom: records.contains { $0.current?.rules != nil }, days: span, date: start)
         let recent = records.compactMap(\.current).filter {
             $0.training != nil && $0.observed <= now && now.timeIntervalSince($0.observed) <= 86400
         }.max { $0.observed < $1.observed }
@@ -275,10 +293,15 @@ package enum Planner {
         }
         let remaining = tasks.filter {
             guard let d = $0.current, !d.done else { return false }
-            return d.due.map { $0 < until } == true || d.booking?.start.map { $0 >= from && $0 < until } == true
+            let overlapsToday = d.booking.flatMap { block in
+                block.start.flatMap { start in block.end.map { end in start < until && end > from } }
+            } ?? false
+            return d.due.map { $0 < until } == true || overlapsToday
         }.sorted { ($0.current?.due ?? .distantFuture) < ($1.current?.due ?? .distantFuture) }
         func titles(_ items: [Record]) -> String {
-            items.isEmpty ? "нет записей" : items.prefix(10).compactMap { $0.current?.text }.joined(separator: ", ")
+            guard !items.isEmpty else { return "нет записей" }
+            let shown = items.prefix(10).compactMap { $0.current?.text }.joined(separator: ", ")
+            return shown + (items.count > 10 ? " · ещё \(items.count - 10) (раздел «Задачи»)" : "")
         }
         let movable = remaining.first { $0.current?.booking?.fixed == false }
         let next: String

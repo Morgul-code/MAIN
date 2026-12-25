@@ -59,3 +59,9 @@ full native integration and restart must be checked on the new commit.
 
 No baseline or main branch modification, no paid runner, real profile,
 account access, or remote action.
+
+Portable Foundation probe on signed Linux Swift 6.4.2 (actual helper methods
+copied unchanged into an isolated synthetic struct): multi-chunk 2 MiB + 19
+byte read preserved all bytes; 64 MiB + 1 byte sparse file rejected; symbolic
+link rejected as non-regular. All three passed. This does not establish
+encrypted archive rotation, witness verification or native recovery.

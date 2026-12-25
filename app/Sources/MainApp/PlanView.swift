@@ -65,8 +65,14 @@ struct PlanView: View {
         if let at = item.booking.start, let end = item.booking.end, let d = item.record.current {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(String(Intent.dateText(at).prefix(5))).font(.caption).foregroundStyle(Theme.secondary)
-                    Text(Planner.time(at) + "–" + Planner.time(end)).monospacedDigit().bold()
+                    Text(Planner.dateLabel(at)).font(.caption).foregroundStyle(Theme.secondary)
+                    if Schedule.day(at) == Schedule.day(end) {
+                        Text(Planner.interval(at, end)).monospacedDigit().bold()
+                    } else {
+                        Text(Planner.time(at) + " →").monospacedDigit().bold()
+                        Text(Planner.dateLabel(end)).font(.caption).foregroundStyle(Theme.secondary)
+                        Text(Planner.time(end)).monospacedDigit().bold()
+                    }
                 }.frame(width: 100, alignment: .leading)
                 Rectangle().fill(item.suggestion ? Theme.accent : Theme.secondary).frame(width: 3)
                 VStack(alignment: .leading, spacing: 5) {

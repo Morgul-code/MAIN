@@ -68,6 +68,33 @@ struct PlanningTests {
         #expect(short.items.isEmpty && short.notices.count == 3)
     }
 
+    @Test func agendaDatesAndTruncatedListsAreExplicit() throws {
+        let f = Examples()
+        let overnight = f.task("Дежурство", 120, at: f.at(-1), type: .fixed)
+        let nightRows = try f.snapshot([overnight]).records
+        let single = Planner.plan(nightRows, date: f.day, now: f.now)
+        func label(_ date: Date) -> String { String(Intent.dateText(date).prefix(10)) }
+        let expected = label(f.at(-1)) + " 23:00–" + label(f.day) + " 01:00"
+        #expect(single.items.count == 1 && single.text.contains(expected))
+        #expect(single.text.contains("План дня · " + label(f.day)))
+        let week = Planner.plan(nightRows, date: f.day, days: 7, now: f.now)
+        #expect(week.text.contains(label(f.at(24 * 6))))
+        #expect(week.text.contains(expected))
+        #expect(Planner.evening(nightRows, now: f.now).contains("Без отметки о выполнении · Дежурство"))
+
+        let fixed = (0..<40).map { i in
+            f.task("Встреча №\(i)", 5, at: f.at(0, i * 20), type: .fixed)
+        }
+        let unknown = (0..<11).map { Draft("Неоценённая задача №\($0)", kind: .task) }
+        let rows = try f.snapshot(fixed + unknown).records
+        let large = Planner.plan(rows, date: f.day, now: f.now)
+        #expect(large.items.count == 40)
+        #expect(large.notices.count == 11)
+        #expect(large.text.contains("Показано 35 из 40 блоков"))
+        #expect(large.text.contains("Показано 10 из 11 предупреждений"))
+        #expect(Planner.evening(rows, now: f.now).contains("ещё 30"))
+    }
+
     @Test func collisionRecheckedAtExecution() throws {
         let f = Examples()
         var state = try f.snapshot([])
