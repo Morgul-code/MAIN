@@ -247,3 +247,29 @@ The cloud computer could not be attached for the preliminary run, so
 the public standard native CI is the next actual compilation/test.
 A fresh, independently checked unseen corpus is required after changes.
 Historical gate and physical-user-data readiness remain unpassed.
+
+### Open regression replay after typed-slot fixes (25 December)
+
+Native run [51796811586](https://github.com/Morgul-code/MAIN/actions/runs/51796811586)
+compiled and signed the app but found two assertions in the size-slot test
+failed because a genitive ownership adjective was treated as a second subject.
+The possessive normalization correction, commit `01273e3`, passed all 76
+portable tests and the latest native unit suite; full native CI is pending.
+The restored isolated cloud runtime reproduced the original external review
+exactly (59/64 relevant, 59/63 overall, 26/30 empty, 72/80 exact) on its
+original frozen candidate. Replaying the same opened corpus on `01273e3`
+removed all four false rows but lost one true row: 58/64 relevant, 30/30
+empty, 75/80 exact. The extra rejection was caused by the old unbounded
+kinship-word prefix guard treating an ordinary object noun as a relative.
+Restricting those prefixes to actual inflected kinship nouns retained the
+other-person guard and passed 77/77 portable tests. An exact clean-tree
+replay with the same pinned local model recovered that one row: **59/64
+relevant (92.19%), 59/59 precision (100%), 30/30 correctly empty (100%),
+76/80 exact**, no false rows, identical true-row set to the original.
+Only the candidate identifier was updated in a separate private copy of
+the original corpus; its original SHA and labels were preserved.
+Historical portable 69/90 recall, 69/79 positive precision, 69/93 overall,
+22/36 empty; first-person developer 72/72 exact, 65/65 relevant, 24/24
+empty. No historical gate pass claimed. The reopened external regression
+passes the numeric thresholds but is NOT a fresh independent review or
+native acceptance. No private dataset or result is committed.

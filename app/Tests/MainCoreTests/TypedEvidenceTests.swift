@@ -494,6 +494,15 @@ extension TypedEvidenceTests {
         #expect(q.permits(SearchTerms(Draft("Я купил рояль в мае у знакомого."))))
     }
 
+    @Test func actorGuardDoesNotConfuseObjectPrefixWithRelative() {
+        let notebook = EvidenceSufficiency("Где я купил тетрадь для рисования?")
+        #expect(notebook.relation == .location)
+        #expect(notebook.permits(SearchTerms(Draft("Тетрадь для рисования я купил в книжном магазине."))))
+        #expect(!notebook.permits(SearchTerms(Draft("Моя тетя купила тетрадь для рисования в книжном магазине."))))
+        #expect(!notebook.permits(SearchTerms(Draft("Мой дядя купил тетрадь для рисования в книжном магазине."))))
+        #expect(!notebook.permits(SearchTerms(Draft("Мой дедушка купил тетрадь для рисования в книжном магазине."))))
+    }
+
     @Test func containedCountNeedsNamedUnitsInActualContainer() {
         let q = EvidenceSufficiency("Сколько страниц в дневнике?")
         #expect(q.relation == .containedCount)
