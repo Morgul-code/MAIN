@@ -30,7 +30,7 @@ def main():
         (work/'core/PersonalContext.swift').write_text(context)
         dialogue = (CORE/'Dialogue.swift').read_text()
         with (work/'core/Support.swift').open('a') as f:
-            f.write('\nenum Dialogue {\n'+between(dialogue, '    nonisolated static func statusQuery', '    @discardableResult package func send')+'}\n')
+            f.write('\nenum Dialogue {\n'+between(dialogue, '    nonisolated package static func statusQuery', '    @discardableResult package func send').replace('nonisolated package static', 'static')+'}\n')
         memory = (CORE/'MemorySearch.swift').read_text().replace('import Accelerate','import FoundationNetworking')
         (work/'core/MemorySearch.swift').write_text(memory)
         (work/'core/PortableHTTP.swift').write_text('''import Foundation
@@ -43,8 +43,12 @@ enum vDSP {
 enum Failure: Error { case localMissing, provider }
 enum LocalProvider { static let origin = "http://127.0.0.1:11438" }
 struct Reply {
-    let body: Data
     let status: Int
+    let body: Data
+    var code: String? {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        return (json["error"] as? [String: Any])?["code"] as? String ?? json["error"] as? String
+    }
     func checked() throws -> Data { guard status == 200 else { throw Failure.provider }; return body }
 }
 @MainActor protocol Transport { func fetch(_ request: URLRequest) async throws -> Reply }
@@ -67,10 +71,26 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard request.url?.absoluteString.hasPrefix(LocalProvider.origin + "/api/") == true else { throw Failure.provider }
         let (body, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, body.count < 8_000_000 else { throw Failure.provider }
-        return Reply(body: body, status: http.statusCode)
+        return Reply(status: http.statusCode, body: body)
     }
 }
 ''')
+        if '--recovery-tests' in sys.argv:
+            # Exercise the production MemorySearch with scripted transport
+            # responses; no server or model required. Native authorization
+            # and network transport still need the macOS tests.
+            stub = between((TESTS/'Simulators.swift').read_text(),
+                           '@MainActor final class StubHTTP:', '    func discovery()')
+            stub = stub[:stub.index('    func lines(')]
+            (work/'tests/StubHTTP.swift').write_text(
+                'import Foundation\nimport FoundationNetworking\n@testable import MainCore\n'+stub+'}\n')
+            recovery = (TESTS/'DotEmbeddingRecoveryTests.swift').read_text()
+            (work/'tests/DotEmbeddingRecoveryTests.swift').write_text(
+                recovery.replace('import Foundation', 'import Foundation\nimport FoundationNetworking'))
+            args = ['swift','test','--jobs','3','--filter','DotEmbeddingRecoveryTests',
+                    *[a for a in sys.argv[1:] if a != '--recovery-tests']]
+            subprocess.run(args,cwd=work,check=True)
+            return
         # Native holdout test body, only replace path and fixture environment; no labels passed to ranking.
         test = (TESTS/'DotFirstPersonHybridTests.swift').read_text()
         test = test.replace(between(test, '        var root = URL(fileURLWithPath:', '        let f = Examples()'),
@@ -83,7 +103,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             raise ValueError('only known synthetic corpora permitted')
         for dataset in datasets:
             env = dict(os.environ, MAIN_DOT_HYBRID='1', DOT_DATASET=str(ROOT/'docs'/dataset), NO_PROXY='127.0.0.1,localhost')
-            args = ['swift','test','--jobs','3',*sys.argv[1:]]
+            # This adapter deliberately excludes cloud authorization/provider
+            # routes; it must not claim unrelated native tests pass.
+            args = ['swift','test','--jobs','3','--filter','DotFirstPersonHybridTests',*sys.argv[1:]]
             result = subprocess.run(args,cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=360)
             print(result.stdout,flush=True)
             if result.returncode:

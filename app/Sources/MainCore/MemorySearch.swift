@@ -11,6 +11,9 @@ import MainDomain
     // Bound a single request on CPU-only machines without prolonging the
     // existing 15-second deadline or postponing the authorization recheck.
     static let documentBatchSize = 4
+    // At most two failed batches may be isolated in a single request.
+    // Avoid unbounded extra calls on a profile with many oversized documents.
+    static let isolationBudget = 8
     static let documentPrefix = "title: none | text: "
     static let queryPrefix = "task: search result | query: "
     private let http: any Transport
@@ -19,6 +22,10 @@ import MainDomain
     private var expiration: Task<Void, Never>?
     private var tokens = [UUID: SearchTerms]()
     private var vectors = [UUID: [Float]]()
+    // Only confirmed input-length failures are memoized, never transport,
+    // catalog or malformed-output errors. Scope and revision prune this set.
+    private var oversized = Set<UUID>()
+    private struct InputTooLong: Error {}
     private(set) var usedVectors = false
     var indexed: Int { vectors.count }
 
@@ -42,6 +49,7 @@ import MainDomain
         for id in removed {
             tokens[id] = nil
             vectors[id] = nil
+            oversized.remove(id)
         }
         stamps = live
     }
@@ -77,6 +85,7 @@ import MainDomain
         stamps = [:]
         tokens = [:]
         vectors = [:]
+        oversized = []
         usedVectors = false
     }
 
@@ -96,7 +105,13 @@ import MainDomain
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": Self.tag, "input": input, "truncate": false, "options": ["num_ctx": 2048]
         ])
-        let data = try await http.fetch(req).checked()
+        let reply = try await http.fetch(req)
+        // Pinned Ollama v0.40.25 returns this specific error when
+        // truncate=false and one input exceeds the context length.
+        if reply.status == 400 && reply.code == "the input length exceeds the context length" {
+            throw InputTooLong()
+        }
+        let data = try reply.checked()
         let result = try JSONDecoder().decode(Output.self, from: data)
         guard result.model == Self.tag, result.embeddings.count == input.count,
               result.embeddings.allSatisfy({ vector in
@@ -148,22 +163,54 @@ import MainDomain
             do {
                 try await checkModel()
                 guard valid() else { return nil }
-                let pending = local.filter { vectors[$0.0.id] == nil }
+                let pending = local.filter { vectors[$0.0.id] == nil && !oversized.contains($0.0.id) }
+                var isolationRequests = 0
                 for offset in stride(from: 0, to: pending.count, by: Self.documentBatchSize) {
                     let batch = pending[offset..<min(offset + Self.documentBatchSize, pending.count)]
-                    let values = try await embed(batch.map { Self.documentPrefix + SearchTerms.content($0.1) })
-                    guard valid() else { return nil }
-                    for (item, value) in zip(batch, values) { vectors[item.0.id] = value }
+                    do {
+                        let values = try await embed(batch.map { Self.documentPrefix + SearchTerms.content($0.1) })
+                        guard valid() else { return nil }
+                        for (item, value) in zip(batch, values) { vectors[item.0.id] = value }
+                    } catch is InputTooLong {
+                        guard valid() else { return nil }
+                        if batch.count == 1, let item = batch.first {
+                            oversized.insert(item.0.id)
+                            continue
+                        }
+                        // Isolate only known length failures. Do not retry
+                        // unknown errors, truncate records or drop lexical evidence.
+                        guard isolationRequests + batch.count <= Self.isolationBudget else { break }
+                        for item in batch {
+                            guard valid() else { return nil }
+                            isolationRequests += 1
+                            do {
+                                let values = try await embed([Self.documentPrefix + SearchTerms.content(item.1)])
+                                guard valid() else { return nil }
+                                vectors[item.0.id] = values[0]
+                            } catch is InputTooLong {
+                                guard valid() else { return nil }
+                                oversized.insert(item.0.id)
+                            }
+                        }
+                    }
                 }
-                let queries = try await embed(parts.map { Self.queryPrefix + $0 })
-                guard valid() else { return nil }
-                for (part, query) in zip(parts, queries) {
-                    similarities[part] = vectors.mapValues { Double(vDSP.dot(query, $0)) }
+                if !vectors.isEmpty {
+                    do {
+                        let queries = try await embed(parts.map { Self.queryPrefix + $0 })
+                        guard valid() else { return nil }
+                        for (part, query) in zip(parts, queries) {
+                            similarities[part] = vectors.mapValues { Double(vDSP.dot(query, $0)) }
+                        }
+                        usedVectors = true
+                    } catch is InputTooLong {
+                        // This query alone is too long. Keep validated document
+                        // vectors for a later request; this answer uses lexical evidence.
+                        guard valid() else { return nil }
+                    }
                 }
-                usedVectors = true
             } catch {
                 // Incomplete or invalid embedding results never influence ranking.
-                if current == epoch { vectors = [:] }
+                if current == epoch { vectors = [:]; oversized = [] }
             }
         }
         guard valid() else { return nil }
