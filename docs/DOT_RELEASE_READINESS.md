@@ -1,0 +1,63 @@
+# MAIN independent branch · release readiness
+
+2026-12-25. This branch is a synthetic-data local alpha, **not approved for
+personal data, real external operations, or M4**. Branch is separate
+from main. Latest completed native run as of this report:
+[51706121088](https://github.com/Morgul-code/MAIN/actions/runs/51706121088),
+commit 00fb7d7d21bf506918efbd5d47ace4174d0116d8.
+
+## Verified technical advances
+
+- 205 tests in 45 suites vs baseline 159 tests/4 failures, same native
+  macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
+  and restart with synthetic state passed; no physical MacBook test.
+- Retrieval: deterministic Russian inflection, subject/predicate/typed
+  value checks, atomic alias packing, overload clarification, safe
+  source inspection. Three open synthetic development corpora:
+  176/178 exact, 143/145 relevant records, 68/68 correctly empty, no false
+  rows. Pinned real local embedding; these are not independent acceptance.
+- Independent arithmetic oracle matched Planner.place in 250 varied
+  synthetic cases. Read-only conversational calculations now share travel,
+  buffer and active-block constraints with the actual validator.
+- Local operation status, source permission/revocation, oversize backup
+  recovery and explicit omitted plan items tested on native Mac runner.
+- Two experimental verification methods rejected: Qwen3 1.7B partial
+  evidence-selection experiment, multilingual cross-encoder ranking
+  36 × 4 pairs. Neither established entailment or safe abstention.
+
+## Quality gates
+
+| Gate | Actual state | Next validation |
+|---|---|---|
+| M3.3 frozen historical retrieval | FAIL: 88.89% positive precision, 71.11% recall, 58.33% correct empty; overall precision 73.56% | Preserve corpus and its scoring. Investigate broader evidence architecture; do not lower target or optimize for known labels. |
+| New independent unseen retrieval | NOT RUN | Freeze candidate commit, have a separate human reviewer or separately authorized evaluator author/verify synthetic records and queries; preserve manifest hashes before scoring. Include compound, roles/ownership, contradictory and unknown values, paraphrases, missing data, hypothetical/obsolete information. |
+| Trustworthy action/status | Synthetic PASS for tested operations | Recheck actual UI, user comprehension, and external receipts before real services. |
+| Character, planning, usefulness | Planner oracle and typed flows PASS | Owner playtest with synthetic profile and realistic longer dialogues; model response quality is not covered by algorithm tests. |
+| Privacy and recovery | Synthetic tested; no security certification | Independent freshness anchor for deletion across whole-disk rollback, lost-device/recovery protocol, physical Mac permissions/keychain, backup and restart faults. |
+| Real accounts and external services | NOT RETESTED on independent branch | Separate explicit permission for account tests; scope/identity switching, long sessions, revocation, actual provider errors. No paid calls or real data without approval. |
+| Physical macOS device; remote server/client | NOT RUN on owner's hardware | Test signed build on test profile, sleep/wake, system permissions, two devices, loss of network, latency, recovery. Agree deployment budget separately. |
+| M4 and later | BLOCKED | No transition based solely on CI success. |
+
+## Reproducible evaluation without contaminating acceptance
+
+1. Fix and publish candidate commit and exact model digests, including
+   tokenizer/runtime version; keep the evaluation data and labels off the
+   developer's working tree until the protocol is frozen.
+2. Use multiple invented profiles and independently verified labels,
+   with positive, compound and missing/unseen cases. Establish how to
+   treat legitimately ambiguous queries before execution. Preserve the
+   historical gates (positive precision >=85%, recall >=90%,
+   correct empty >=90%) and separately require overall precision >=85%.
+3. Run real native hybrid retrieval using the pinned models; count complete
+   predictions, measure latency, record evidence IDs and clarification
+   state. Do not equate clarification with correct empty. Publish aggregate
+   metrics and independent annotation notes; use any opened data only as a
+   regression thereafter.
+4. If the gate is unmet, no release claim. Use direct explicit card lookup
+   or deterministic structured calculations for bounded user workflows;
+   test their independent contracts. Do not treat successful direct lookup
+   as a substitute for natural-language search acceptance.
+
+The independent branch can be a useful synthetic testing build before these
+gates close. Actual personal data/real accounts/hosting are separate owner
+decisions. Do not merge main, deploy, or enable operations based on this report.

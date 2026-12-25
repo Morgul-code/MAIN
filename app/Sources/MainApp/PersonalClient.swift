@@ -66,7 +66,7 @@ import Observation
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
-        if Dialogue.statusQuery(chat.draft) { return !chat.streaming }
+        if Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
         if case .chat = check.interpret(chat.draft, records: workspace?.records ?? [], confidential: confidential) { return false }
@@ -86,6 +86,16 @@ import Observation
             }
             chat.localReply(question, OperationStatus.reply(question, journal: workspace.journal,
                 pending: Set(workspace.queue.map(\.id))))
+            return
+        }
+        if let name = PersonalContext.exactQuery(question) {
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Сверка записи недоступна в демонстрационном режиме.")
+                return
+            }
+            let account = chat.provider as? PlanProvider
+            let reply = workspace.exactMemory(name, mode: mode, audience: account?.audience, session: account?.sessionID)
+            chat.localReply(question, reply.answer, sources: reply.sources)
             return
         }
         let records = workspace?.records ?? []

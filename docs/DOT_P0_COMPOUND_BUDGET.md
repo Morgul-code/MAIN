@@ -29,3 +29,13 @@ Native execution and historical hybrid corpus are still pending.
 
 No thresholds or historical labels changed. The closed M3.3 gate is
 unchanged; no real accounts, data or services used.
+
+## Native confirmation
+
+[Run 51706121088](https://github.com/Morgul-code/MAIN/actions/runs/51706121088),
+commit 00fb7d7d21bf506918efbd5d47ace4174d0116d8: 205 tests in 45 suites, both
+DotCompoundBudgetTests and DotCompoundDialogueTests passed; signed bundle
+and synthetic two-process restart passed. Historical M3.3 remained
+65/108 exact, 64/90 recall, 64/72 positive precision, 64/87 overall precision,
+21/36 correct empty. Open development corpora remained 176/178 exact,
+143/145 recall, 68/68 empty, zero false rows. No acceptance claim.

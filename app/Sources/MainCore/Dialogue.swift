@@ -181,9 +181,11 @@ enum Persona {
         exchanges[exchanges.count - 1].state = .failed(.cancelled)
     }
 
-    package func localReply(_ prompt: String, _ answer: String, receipt: ActionReceipt? = nil) {
+    package func localReply(_ prompt: String, _ answer: String, receipt: ActionReceipt? = nil,
+                            sources: [PersonalContext.Source] = []) {
         guard !streaming else { return }
-        exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true, receipt: receipt))
+        exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true,
+                                  contextCount: sources.count, sources: sources, receipt: receipt))
         draft = ""
     }
 
@@ -209,6 +211,10 @@ enum Persona {
 
     @discardableResult package func send(personal: PersonalContext = .empty, onFirstDelta: (@MainActor () -> Void)? = nil) -> Task<Void, Never>? {
         guard canSend else { return nil }
+        if PersonalContext.exactQuery(trimmed) != nil {
+            localReply(trimmed, "Сверка доступна только через локальную карточку MAIN. Запрос модели не отправлен.")
+            return nil
+        }
         if Self.statusQuery(trimmed) {
             localReply(trimmed, "Сверь номер квитанции MAIN с записью в разделе «Журнал». Текст модели не подтверждает выполнение.")
             return nil

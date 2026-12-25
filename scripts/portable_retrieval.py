@@ -93,6 +93,7 @@ struct Examples {
     shutil.copyfile(TESTS / 'TypedEvidenceTests.swift', work / 'tests/TypedEvidenceTests.swift')
     shutil.copyfile(TESTS / 'OperationStatusTests.swift', work / 'tests/OperationStatusTests.swift')
     shutil.copyfile(TESTS / 'DotCompoundBudgetTests.swift', work / 'tests/DotCompoundBudgetTests.swift')
+    shutil.copyfile(TESTS / 'DotExactMemoryTests.swift', work / 'tests/DotExactMemoryTests.swift')
     source_tests = (TESTS / 'DotSourceNavigationTests.swift').read_text()
     source_tests = source_tests[:source_tests.index('    @MainActor @Test func workspaceSourceCannotBeReusedAfterRevocationOrReconnect')] + '}\n'
     (work / 'tests/DotSourceNavigationTests.swift').write_text(source_tests)

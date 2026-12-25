@@ -53,6 +53,14 @@ import MainDomain
                       let source = context.sources.first,
                       ws.record(source.id)?.current?.text == "Тестовый проект «Орион»" else { throw DomainError.missing }
                 let cursor = ws.cursor, journal = ws.journal.count
+                guard let exactRow = ws.record(source.id) else { throw DomainError.missing }
+                client.chat.draft = "/сверить " + Intent.reference(exactRow)
+                client.submit()
+                guard let direct = client.chat.exchanges.last, direct.localOperation, direct.receipt == nil,
+                      direct.sources.first?.id == source.id, direct.contextCount == 1,
+                      direct.answer.contains("Тестовый проект «Орион»"), !client.chat.streaming
+                else { throw DomainError.damaged }
+                print("PASS exact saved card in actual chat · no generator")
                 client.openMemorySource(source)
                 guard client.libraryOpen, client.panel.current?.id == source.id, !client.panel.editing,
                       ws.cursor == cursor, ws.journal.count == journal, ws.queue.isEmpty, ws.approval == nil

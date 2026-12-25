@@ -98,6 +98,17 @@ private struct Replica: Codable {
         return context.bindingSources(scope: sourceScope, generation: version, session: session)
     }
 
+    package func exactMemory(_ name: String, mode: Mode, audience: String?, session: UUID?,
+                             now: Date = Date()) -> PersonalContext.ExactReply {
+        guard !busy, approval == nil, mode != .demo, mode != .cloud || (audience != nil && session != nil),
+              records.allSatisfy({ $0.owner == keys.owner }) else {
+            return .init(answer: "Сверка сейчас недоступна. Закончите текущую операцию или выберите локальный режим.", sources: [])
+        }
+        return PersonalContext.exactReply(name, records: records, usable: usableRecords, mode: mode,
+                                          audience: audience, now: now)
+            .binding(scope: sourceScope, generation: generation, session: session)
+    }
+
     package func recordForSource(_ source: PersonalContext.Source, mode: Mode,
                                  audience: String?, session: UUID? = nil, now: Date = Date()) -> Record? {
         guard !busy, approval == nil else { return nil }

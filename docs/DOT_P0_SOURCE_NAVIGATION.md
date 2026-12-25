@@ -52,3 +52,12 @@ getter (setter stays private). This is not a new provider payload, permission,
 or public API. The next native run must still verify the actual workspace
 test, bundle signature and process-level source navigation before marking
 this work complete.
+
+## Successful native retry
+
+Run [51706121088](https://github.com/Morgul-code/MAIN/actions/runs/51706121088),
+commit 00fb7d7d21bf506918efbd5d47ace4174d0116d8, passed 205 tests in 45
+suites, including both DotSourceNavigationTests. Signed release and
+two-process create/verify passed. Actual smoke log: "PASS local source
+navigation · matching live version only, no write, no model". The original
+historical retrieval quality gate is still failed (same four corpus metrics).

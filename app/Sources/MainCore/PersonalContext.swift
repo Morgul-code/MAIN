@@ -43,6 +43,87 @@ package struct PersonalContext: Equatable, Sendable {
         }
         return copy
     }
+    // Explicit, deterministic lookup of a saved card. Never sends the card
+    // or query to a model and never grants new context permissions.
+    package struct ExactReply: Sendable {
+        package let answer: String
+        package let sources: [Source]
+        func binding(scope: UUID, generation: Int, session: UUID?) -> Self {
+            var bound = sources
+            for index in bound.indices {
+                bound[index].scope = scope
+                bound[index].generation = generation
+                bound[index].session = session
+            }
+            return Self(answer: answer, sources: bound)
+        }
+    }
+
+    package static func exactQuery(_ input: String) -> String? {
+        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let match = Intent.capture(#"^(?:/сверить|сверь запись)(?:[ :]+([^\r\n]+))?$"#, q) {
+            return match[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // A malformed explicit command is still local; never forward it.
+        if Intent.capture(#"^(?:/сверить|сверь запись)\b"#, q) != nil { return "" }
+        return nil
+    }
+
+    static func exactReply(_ name: String, records: [Record], usable: [Record], mode: Mode,
+                           audience: String?, now: Date) -> ExactReply {
+        let missing = ExactReply(answer: "Нет одной доступной актуальной записи с таким названием или номером. Сверьте номер # из раздела «Память» или «Задачи».", sources: [])
+        guard !name.isEmpty else {
+            return .init(answer: "Напишите /сверить #номер или /сверить точное название записи.", sources: [])
+        }
+        let query = name.normalized
+        guard Set(records.map(\.owner)).count == 1, Set(records.map(\.id)).count == records.count else { return missing }
+        let matches = records.filter { row in
+            guard let d = row.current else { return false }
+            if query.hasPrefix("#") { return Intent.reference(row) == query }
+            return d.text.normalized == query
+        }
+        guard matches.count == 1, let row = matches.first,
+              let (_, d) = authorizedRows(usable, mode: mode, audience: audience, now: now)
+                .first(where: { $0.0 == row }) else { return missing }
+        var lines = ["Сохранённая запись · не проверка внешнего источника.",
+                     "\(Intent.reference(row)) · версия \(row.revision) · \(d.kind.rawValue) · \(d.confidence.rawValue)",
+                     d.text, "Источник · \(d.source) · \(Intent.dateText(d.observed))"]
+        if let due = d.due { lines.append("Срок · " + Intent.dateText(due)) }
+        if let b = d.booking {
+            lines.append("\(b.type.rawValue) · \(b.minutes) мин · дорога \(b.travel) мин в каждую сторону")
+            if let start = b.start, let end = b.end {
+                lines.append("Начало · " + Intent.dateText(start) + " · конец " + Intent.dateText(end))
+            } else { lines.append("Время начала не задано.") }
+        }
+        if let c = d.course {
+            lines.append("Формула из записи:\n" + c.formula)
+            lines.append("Расчёт по сохранённой формуле · " + c.result.message)
+            if let deadline = c.deadline { lines.append("Срок предмета · " + Intent.dateText(deadline)) }
+        }
+        if let job = d.vacancy {
+            lines.append("Статус по записи · " + job.stage.rawValue + " · " + job.format.rawValue)
+            if !job.stack.isEmpty { lines.append("Стек · " + job.stack) }
+            if let deadline = job.deadline { lines.append("Срок вакансии · " + Intent.dateText(deadline)) }
+            lines.append(job.checked.map { "Дата проверки со слов владельца · " + Intent.dateText($0) } ?? "Проверка источника не отмечена.")
+        }
+        if let w = d.training {
+            lines.append("Длительность · " + (w.minutes.map { "\($0) мин" } ?? "не указана"))
+            lines.append("Нагрузка \(w.load.map(String.init) ?? "?")/10 · восстановление \(w.recovery.map(String.init) ?? "?")/10")
+            for (label, value) in [("Приёмы", w.techniques), ("Трудности", w.difficulty), ("Следующий раз", w.next)] where !value.isEmpty {
+                lines.append(label + " · " + value)
+            }
+        }
+        return .init(answer: lines.joined(separator: "\n"), sources: [makeSource(row, d, mode: mode, audience: audience)])
+    }
+
+    private static func makeSource(_ row: Record, _ d: Draft, mode: Mode, audience: String?) -> Source {
+        Source(id: row.id, reference: Intent.reference(row) + " · версия \(row.revision)",
+               label: d.kind.rawValue + " · " + d.confidence.rawValue,
+               provenance: d.source + " · " + Intent.dateText(d.observed),
+               tentative: d.kind == .hypothesis, owner: row.owner, revision: row.revision,
+               mode: mode, registration: mode == .cloud ? audience : nil)
+    }
+
     private let destination: Mode?
     private let registration: String?
     package static let empty = PersonalContext(ids: [], payload: "", clarification: nil, destination: nil, registration: nil)
@@ -73,7 +154,7 @@ package struct PersonalContext: Equatable, Sendable {
 
     static func allowed(_ question: String, records: [Record], mode: Mode,
                         audience: String?, now: Date) -> [(Record, Draft)] {
-        guard mode != .demo, !question.normalized.isEmpty, !Dialogue.statusQuery(question),
+        guard mode != .demo, !question.normalized.isEmpty, !Dialogue.statusQuery(question), exactQuery(question) == nil,
               mode != .cloud || !Conversation.blocksRemote(question),
               !records.isEmpty else { return [] }
         if Intent.capture(#"\b(?:тебе (?:самому )?(?:нрав[ия]тся|удобнее)|ты (?:любишь|предпочитаешь))\b"#, question) != nil {
@@ -161,14 +242,7 @@ package struct PersonalContext: Equatable, Sendable {
         guard let data = try? Codec.encode(items) else { return .empty }
         var result = Self(ids: best.map(\.record.id), payload: String(decoding: data, as: UTF8.self), clarification: nil,
                           destination: mode, registration: audience)
-        result.sources = best.map { candidate in
-            let row = candidate.record, d = candidate.data
-            return Source(id: row.id, reference: Intent.reference(row) + " · версия \(row.revision)",
-                          label: d.kind.rawValue + " · " + d.confidence.rawValue,
-                          provenance: d.source + " · " + Intent.dateText(d.observed),
-                          tentative: d.kind == .hypothesis, owner: row.owner, revision: row.revision,
-                          mode: mode, registration: mode == .cloud ? audience : nil)
-        }
+        result.sources = best.map { makeSource($0.record, $0.data, mode: mode, audience: audience) }
         return result
     }
 }
