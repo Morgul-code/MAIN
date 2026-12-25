@@ -42,6 +42,7 @@ struct PlanView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     FocusView(main: main)
                     PlanLoadView(agenda: agenda)
+                    GoalReviewView(main: main, panel: panel, space: space)
                     if panel.days == 7 {
                         weeklyReview(space.weekReview(confidential: main.confidential))
                         Divider().padding(.vertical, 6)

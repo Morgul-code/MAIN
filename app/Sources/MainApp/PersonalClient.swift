@@ -66,7 +66,7 @@ import Observation
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
-        if ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -78,6 +78,15 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if GoalReview.isRequest(question) {
+            conversation = Conversation()
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Сводка целей недоступна в демонстрационном режиме. Запрос модели не отправлен.")
+                return
+            }
+            chat.localReply(question, workspace.goalReview(confidential: confidential).text)
+            return
+        }
         if let query = ModuleReviewQuery.match(question) {
             conversation = Conversation()
             guard mode != .demo, let workspace else {

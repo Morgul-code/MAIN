@@ -48,6 +48,7 @@ import MainDomain
         try local(client, ws, command: "/неделя", contains: ["Недельная сводка", "открыто · 2", "45 мин"])
         try local(client, ws, command: "/карьера", contains: ["Активных: 1", "Север", "Swift"])
         try local(client, ws, command: "/тренировки", contains: ["7 дней: 1", "45 мин", "Нагрузка: 5"])
+        try local(client, ws, command: "/цели", contains: ["Цели · локальные записи · 0"])
         print("PASS FEATURE_COMMANDS · real Client.submit, local read-only, no provider")
 
         guard let course = ws.records.compactMap({ $0.current?.course }).first,
@@ -95,7 +96,7 @@ import MainDomain
 
     static func offline(_ client: Client, _ ws: Workspace) throws {
         try check(!ws.connected)
-        for command in ["/неделя", "/карьера", "/тренировки"] {
+        for command in ["/неделя", "/карьера", "/тренировки", "/цели"] {
             try local(client, ws, command: command, contains: ["недоступна"], excludes: ["Проверить макет","Север","45 мин"])
         }
         print("PASS FEATURE_OFFLINE · no cached personal rows in local summaries")

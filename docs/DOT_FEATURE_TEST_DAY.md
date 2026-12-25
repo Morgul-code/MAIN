@@ -42,3 +42,10 @@ is needed for the scenarios below.
 An actual macOS build and fresh native run is required; passing portable
 Swift logic alone does not establish a working SwiftUI application.
 This checklist is a plan, not an execution log.
+
+9. Goal review: create a synthetic goal, link tasks via its preparation
+   action, complete one, leave one unplanned, create a dependent step.
+   Plan → Цели and /цели: check counts, then revise goal and confirm old
+   links appear as stale without their titles or progress. Expire the
+   goal review date and verify current-step view withheld. Toggle
+   task/context permission, shield and offline; no model or writes.
