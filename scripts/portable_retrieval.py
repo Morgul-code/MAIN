@@ -95,6 +95,7 @@ struct Examples {
     shutil.copyfile(TESTS / 'OperationStatusTests.swift', work / 'tests/OperationStatusTests.swift')
     shutil.copyfile(TESTS / 'DotCompoundBudgetTests.swift', work / 'tests/DotCompoundBudgetTests.swift')
     shutil.copyfile(TESTS / 'DotExactMemoryTests.swift', work / 'tests/DotExactMemoryTests.swift')
+    shutil.copyfile(TESTS / 'DotCandidateBrowseTests.swift', work / 'tests/DotCandidateBrowseTests.swift')
     shutil.copyfile(TESTS / 'DotEvidenceGraphTests.swift', work / 'tests/DotEvidenceGraphTests.swift')
     shutil.copyfile(TESTS / 'DotClarificationCardsTests.swift', work / 'tests/DotClarificationCardsTests.swift')
     source_tests = (TESTS / 'DotSourceNavigationTests.swift').read_text()

@@ -229,7 +229,7 @@ struct Content: View {
                                                     }
                                                     Button("Открыть источник") { main.openMemorySource(source) }
                                                         .buttonStyle(.link).disabled(main.locked)
-                                                        .accessibilityHint("Открывает проверенную запись на Mac, без запроса к модели")
+                                                        .accessibilityHint("Открывает доступную запись на Mac, без запроса к модели")
                                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                             }
                                         }.font(.caption).textSelection(.enabled)
@@ -301,7 +301,7 @@ struct Content: View {
                         .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
                         .help("Остановить (Esc)").accessibilityLabel("Остановить")
                 } else {
-                    if main.mode != .demo && !chat.draft.isEmpty {
+                    if main.mode != .demo && !chat.draft.isEmpty && !CandidateReader.readOnly(chat.draft) {
                         Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
                             .buttonStyle(.plain).foregroundStyle(Theme.accent)
                             .disabled(!chat.canSend || main.locked || main.workspace == nil)
@@ -319,6 +319,8 @@ struct Content: View {
             HStack(spacing: 6) {
                 if chat.draft.count > 4000 {
                     Text("Сократите сообщение до 4 000 символов").foregroundStyle(Theme.warning)
+                } else if PersonalContext.candidateQuery(chat.draft) != nil {
+                    Text("Поиск карточек · без модели")
                 } else if main.mode != .demo && chat.canSend && CandidateReader.likely(chat.draft) {
                     Text(main.mode == .cloud ? "Предложение записи · один запрос ChatGPT" : "Предложение записи · локальная модель")
                 } else if main.mode == .cloud {
@@ -330,7 +332,7 @@ struct Content: View {
                     Button("Проверить ошибку") { chat.draft = "/ошибка"; send() }
                         .buttonStyle(.link).disabled(main.locked || !chat.draft.isEmpty)
                 } else {
-                    Label("Только на этом Mac", systemImage: "lock")
+                    Label("На этом Mac · /поиск слова · /сверить #номер", systemImage: "lock")
                 }
                 Spacer()
                 Text("↩ Отправить     ⇧↩ Новая строка").lineLimit(1)

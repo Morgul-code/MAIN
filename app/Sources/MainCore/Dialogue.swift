@@ -213,8 +213,8 @@ enum Persona {
 
     @discardableResult package func send(personal: PersonalContext = .empty, onFirstDelta: (@MainActor () -> Void)? = nil) -> Task<Void, Never>? {
         guard canSend else { return nil }
-        if PersonalContext.exactQuery(trimmed) != nil {
-            localReply(trimmed, "Сверка доступна только через локальную карточку MAIN. Запрос модели не отправлен.")
+        if PersonalContext.exactQuery(trimmed) != nil || PersonalContext.candidateQuery(trimmed) != nil {
+            localReply(trimmed, "Сверка и поиск доступны только через локальные карточки MAIN. Запрос модели не отправлен.")
             return nil
         }
         if Self.statusQuery(trimmed) {

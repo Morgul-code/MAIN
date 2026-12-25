@@ -36,7 +36,7 @@ import Observation
         }
         panel.switchTo(data.isTask ? .tasks : .memories)
         panel.select(record)
-        panel.message = "Источник ответа · версия \(record.revision). Открыто для просмотра."
+        panel.message = "Источник из памяти · версия \(record.revision). Открыто для просмотра."
         actionMessage = nil
         libraryOpen = true
     }
@@ -67,7 +67,7 @@ import Observation
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
         if Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
-            PersonalContext.explicitRecall(chat.draft) { return !chat.streaming }
+            PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
         if case .chat = check.interpret(chat.draft, records: workspace?.records ?? [], confidential: confidential) { return false }
@@ -78,6 +78,18 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let query = PersonalContext.candidateQuery(question) {
+            // Explicit browsing never enters candidate extraction, the model,
+            // synchronization, pending operations, or conversation history.
+            conversation = Conversation()
+            guard mode == .local, let workspace else {
+                chat.localReply(question, "Поиск карточек доступен только в локальном режиме. Запрос модели не отправлен.")
+                return
+            }
+            let reply = workspace.candidateMemory(query, mode: mode)
+            chat.localReply(question, reply.answer, sources: reply.sources)
+            return
+        }
         if Dialogue.statusQuery(question) {
             // Journal lookups work even with a disconnected model. Do not
             // refresh external state or let an ambiguous status become a write.
@@ -163,7 +175,7 @@ import Observation
     }
 
     func extractProposal() {
-        guard chat.canSend, !locked, mode != .demo, let workspace else { return }
+        guard chat.canSend, !locked, mode != .demo, !CandidateReader.readOnly(chat.draft), let workspace else { return }
         let prompt = chat.draft
         let provider = chat.provider, route = mode, shield = confidential
         let account = provider as? PlanProvider

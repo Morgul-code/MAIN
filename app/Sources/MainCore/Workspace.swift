@@ -111,6 +111,15 @@ private struct Replica: Codable {
             .binding(scope: sourceScope, generation: generation, session: session)
     }
 
+    package func candidateMemory(_ query: String, mode: Mode, now: Date = Date()) -> PersonalContext.ExactReply {
+        guard !busy, approval == nil, mode == .local,
+              records.allSatisfy({ $0.owner == keys.owner }) else {
+            return .init(answer: "Поиск карточек сейчас недоступен. Закончите текущую операцию или выберите локальный режим. Запрос модели не отправлен.", sources: [])
+        }
+        return PersonalContext.candidateReply(query, records: usableRecords, mode: .local, now: now)
+            .binding(scope: sourceScope, generation: generation, session: nil)
+    }
+
     package func recordForSource(_ source: PersonalContext.Source, mode: Mode,
                                  audience: String?, session: UUID? = nil, now: Date = Date()) -> Record? {
         guard !busy, approval == nil else { return nil }

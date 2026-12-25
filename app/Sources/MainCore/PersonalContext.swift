@@ -104,7 +104,7 @@ package struct PersonalContext: Equatable, Sendable {
     }
 
     package static let unconfirmedRecall =
-        "Не могу подтвердить ответ по доступной памяти. Это не означает, что записи нет. Уточните предмет запроса или откройте нужную карточку через /сверить."
+        "Не могу подтвердить ответ по доступной памяти. Это не означает, что записи нет. Уточните предмет, используйте /поиск слова или откройте нужную карточку через /сверить."
 
     package static func exactQuery(_ input: String) -> String? {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -114,6 +114,47 @@ package struct PersonalContext: Equatable, Sendable {
         // A malformed explicit command is still local; never forward it.
         if Intent.capture(#"^(?:/сверить|сверь запись)\b"#, q) != nil { return "" }
         return nil
+    }
+
+    // Explicit local candidate browsing is NOT question answering. It never
+    // supplies these possible matches to a provider or writes new memory.
+    package static func candidateQuery(_ input: String) -> String? {
+        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let m = Intent.capture(#"^/поиск(?:[ :]+([^\r\n]+))?$"#, q) {
+            return m[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if Intent.capture(#"^/поиск\b"#, q) != nil { return "" }
+        return nil
+    }
+
+    static func candidateReply(_ raw: String, records: [Record], mode: Mode, now: Date) -> ExactReply {
+        let help = ExactReply(answer: "Напишите /поиск и несколько слов о записи. Например: /поиск учебный проект. Это поиск карточек, а не ответ на вопрос.", sources: [])
+        guard mode == .local else {
+            return .init(answer: "Поиск карточек доступен только в локальном режиме. Запрос модели не отправлен.", sources: [])
+        }
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count <= 160, Intent.capture(#"^[\p{L}\p{N}-]+(?: [\p{L}\p{N}-]+){0,7}$"#, q) != nil else { return help }
+        let wanted = SearchTerms.tokens(q)
+        guard !wanted.isEmpty else { return help }
+        // Match every requested term in the actual text, not record labels,
+        // metadata, or untyped vector resemblance. This is intentionally a
+        // narrow browse affordance, not an exhaustive semantic search.
+        let rows = authorizedRows(records, mode: .local, audience: nil, now: now)
+        let matches = rows.compactMap { row, draft -> (Record, Draft, Bool, Int)? in
+            let terms = SearchTerms(draft)
+            guard wanted.isSubset(of: terms.words) else { return nil }
+            return (row, draft, draft.text.normalized.contains(q.normalized), terms.words.count)
+        }.sorted { a, b in
+            if a.2 != b.2 { return a.2 }
+            if a.3 != b.3 { return a.3 < b.3 }
+            return a.0.id.uuidString < b.0.id.uuidString
+        }
+        guard !matches.isEmpty else {
+            return .init(answer: "Совпадений в доступных карточках по всем значимым словам не найдено. Это не доказывает, что сведения отсутствуют. Попробуйте другие слова или /сверить #номер.", sources: [])
+        }
+        let result = localClarification("Найдены возможные совпадения в карточках. Это не подтверждённый ответ на вопрос. Откройте источник для сверки; запрос к модели не отправлен.",
+            candidates: matches.map { ($0.0, $0.1) }, mode: .local, audience: nil)
+        return .init(answer: result.clarification ?? "Откройте карточки для сверки.", sources: result.sources)
     }
 
     static func exactReply(_ name: String, records: [Record], usable: [Record], mode: Mode,
@@ -216,7 +257,7 @@ package struct PersonalContext: Equatable, Sendable {
 
     static func allowed(_ question: String, records: [Record], mode: Mode,
                         audience: String?, now: Date) -> [(Record, Draft)] {
-        guard mode != .demo, !question.normalized.isEmpty, !Dialogue.statusQuery(question), exactQuery(question) == nil,
+        guard mode != .demo, !question.normalized.isEmpty, !Dialogue.statusQuery(question), exactQuery(question) == nil, candidateQuery(question) == nil,
               mode != .cloud || !Conversation.blocksRemote(question),
               !records.isEmpty else { return [] }
         if Intent.capture(#"\b(?:тебе (?:самому )?(?:нрав[ия]тся|удобнее)|ты (?:любишь|предпочитаешь))\b"#, question) != nil {

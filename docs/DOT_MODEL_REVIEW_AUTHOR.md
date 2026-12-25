@@ -29,3 +29,20 @@ A unit probe verifies a complete staged output and a failed group leaving
 a partial checkpoint rather than a supposedly complete corpus. Actual
 new model-author experiment started for exact candidate
 `c9b5e043eb22c2f8161fd6c6a74573b7f11b5e52`; no result or acceptance yet.
+
+## Actual first author run rejected before scoring
+
+Pinned Qwen 4B completed all five JSON batches: 30 facts (181.32 s),
+12 singles (211.04 s), 8 compounds (123.13 s), 10 missing (102.00 s),
+10 unseen (80.14 s), total 697.63 s. Every block passed local shape
+validation. Complete cross-group reviewer validation then **rejected**
+`duplicate question`: 35 unique questions among 40. Five duplicate
+clusters assigned the same wording contradictory positive vs negative
+labels (four single/missing, one single/unseen). This was detected using
+normalized question keys and group indices only, without viewing source
+texts, questions or expected evidence. No final dataset file or retrieval
+score was produced. Original private partial preserved outside the
+repository; no editing labels, deleting cases, or silently repairing a
+contradictory benchmark to fabricate a pass. The local author cannot
+serve as adequate independent reviewer in this setup. An independent
+external synthetic author with cross-corpus label checking is needed.

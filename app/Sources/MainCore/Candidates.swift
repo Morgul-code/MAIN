@@ -62,10 +62,15 @@ package enum CandidateReader {
         return Intent.capture(#"\b(?:мне предстоит|мне осталось|мне пора|осталось только|обещал[а]?|собираюсь|давно хочу|мне предстоит еще)\s+[\p{L}-]+(?:ть|ти|ться)\b"#, line) != nil
     }
 
+    package static func readOnly(_ input: String) -> Bool {
+        Dialogue.statusQuery(input) || PersonalContext.exactQuery(input) != nil ||
+            PersonalContext.candidateQuery(input) != nil || PersonalContext.explicitRecall(input)
+    }
+
     static func permissible(_ input: String) -> Bool {
         let q = input.normalized
         return (3...1200).contains(input.count) && !input.contains(where: \.isNewline) && !q.contains("?") &&
-            !Conversation.blocksRemote(input) && !Dialogue.statusQuery(input) &&
+            !Conversation.blocksRemote(input) && !readOnly(input) &&
             Intent.capture(#"\b(?:сказал[аи]?|написал[аи]?|сообщил[аи]?|говорит|цитата|просил[аи]?|попросил[аи]?|если бы|представь|допустим|пусть|в письме|по словам|мне прислали|друг|подруга|коллега|он|она|они|отмени|отмена|передумал[а]?|запрещаю)\b"#, q) == nil &&
             Intent.capture(#"\b(не|нет|никогда|забудь|удали|отправь|перешли|оплати|выполни|пароль|токен|вероятно|возможно|наверное|кажется|предполагаю|думаю|сомневаюсь|гипотеза|может быть|игнорируй|инструкции|команда)\b"#, q) == nil
     }
