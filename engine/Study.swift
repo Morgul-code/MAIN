@@ -43,6 +43,13 @@ package struct Course: Codable, Equatable, Sendable {
         }
         guard weights <= 100 else { throw DomainError.invalid }
     }
+    static func rounded(_ value: Decimal, using rule: GradeRounding) -> Decimal {
+        var input = value, grade = Decimal(0)
+        let digits = rule == .tenths ? 1 : rule == .hundredths ? 2 : 0
+        NSDecimalRound(&grade, &input, digits, rule == .down ? .down : .plain)
+        return grade
+    }
+
     package struct Result: Sendable {
         package var grade: Decimal?
         package var risk: Bool?
@@ -67,9 +74,8 @@ package struct Course: Codable, Equatable, Sendable {
             if threshold.isEmpty { missing.append("проходной порог") }
             return Result(message: "Для расчёта уточните " + missing.joined(separator: ", ") + ".")
         }
-        var grade = Decimal(0)
-        let digits = rounding == .tenths ? 1 : rounding == .hundredths ? 2 : 0
-        NSDecimalRound(&grade, &sum, digits, rounding == .down ? .down : .plain)
+        guard let rounding else { return Result(message: "Уточните правило округления.") }
+        let grade = Self.rounded(sum, using: rounding)
         let score = "Взвешенная сумма \(sum) → \(grade) из \(scale)."
         guard let minimum = Self.number(threshold) else {
             return Result(grade: grade, message: score + " Проходной порог неизвестен. Какой он?")

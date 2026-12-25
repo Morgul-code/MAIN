@@ -131,6 +131,9 @@ struct ModuleActions: View {
     let data: Draft
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let course = data.course {
+                GradeForecastView(course: course).id(item.id)
+            }
             if let job = data.vacancy {
                 Text(Modules.advice(data, records: space.usableRecords)).fixedSize(horizontal: false, vertical: true)
                 if job.letter.isEmpty {
