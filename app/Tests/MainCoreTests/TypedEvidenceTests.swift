@@ -533,3 +533,212 @@ extension TypedEvidenceTests {
         }
     }
 }
+
+
+extension TypedEvidenceTests {
+    @Test func materialRequiresLiteralCompositionOfRequestedObject() {
+        let q = EvidenceSufficiency("Из какого материала сделана моя рамка?")
+        #expect(q.relation == .material)
+        for source in ["Моя рамка из бука.", "Я вырезал рамку из березы.", "Рамку я сделал сам из прочного пластика."] {
+            #expect(q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        for source in ["Рамка из Италии.", "Чехол рамки сшит из кожи.", "Рамка покрыта лаком.", "Я собираюсь сделать рамку из бука.", "Рамка сделана не из бука.", "Шкатулка изготовлена из бука, а рамка была у друга."] {
+            #expect(!q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        var tagged = Draft("Рамку я купил вчера."); tagged.topic = "Рамка из бука"
+        #expect(!q.permits(SearchTerms(tagged)))
+        let actor = EvidenceSufficiency("Какой материал использовал мастер для создания подставки?")
+        #expect(actor.relation == .material)
+        #expect(actor.permits(SearchTerms(Draft("Мастер вырезал подставку из ясеня."))))
+        #expect(!actor.permits(SearchTerms(Draft("Я сделал подставку из ясеня."))))
+        #expect(!actor.permits(SearchTerms(Draft("Мастер сделал скульптуру из ясеня, а подставка лежала рядом."))))
+    }
+
+    @Test func materialRetrievalDoesNotUseAnIncidentalMakingCue() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Я сделал обложку альбома из кожи."),
+            Draft("Альбом я купил за 3000 рублей."),
+            Draft("Шкатулку я изготовил из ясеня.")
+        ]).records
+        #expect(PersonalContext.retrieve("Из чего сделан альбом?", records: rows, mode: .local, now: f.now).ids.isEmpty)
+        #expect(PersonalContext.retrieve("Из чего сделана шкатулка?", records: rows, mode: .local, now: f.now).ids == [rows[2].id])
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func explicitPhysicalPlacementProvesStorageWithoutStorageVerb() {
+        let q = EvidenceSufficiency("Где я храню квитанцию?")
+        #expect(q.relation == .storage)
+        for source in ["Я вложил квитанцию в зеленую папку.", "Квитанцию я подписал и поместил в конверт.", "Квитанцию я убрал в сейф."] {
+            #expect(q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        for source in ["Я вложил билет в конверт рядом с квитанцией.", "Я планирую вложить квитанцию в конверт.", "Мой брат вложил квитанцию в конверт.", "Я вложил квитанцию в конверт, но потом вынул ее.", "Квитанцию я купил вчера."] {
+            #expect(!q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        let money = EvidenceSufficiency("Где я храню деньги?")
+        #expect(!money.permits(SearchTerms(Draft("Я вложил деньги в акции."))))
+    }
+
+    @Test func retrievalFindsLiteralPlacementInsteadOfTopicalObject() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Я нашел старую квитанцию за электричество."),
+            Draft("Я вложил паспорт в конверт рядом с квитанцией."),
+            Draft("Квитанцию я подписал и поместил в зеленую папку.")
+        ]).records
+        #expect(PersonalContext.retrieve("Где я храню квитанцию?", records: rows, mode: .local, now: f.now).ids == [rows[2].id])
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func negativeCauseNeedsDeniedActionAndActualReason() {
+        let q = EvidenceSufficiency("Почему я не использовал удлинитель?")
+        #expect(q.relation == .negativeCause)
+        #expect(q.permits(SearchTerms(Draft("Я не использовал удлинитель, потому что он сломан."))))
+        #expect(!q.permits(SearchTerms(Draft("Я использовал удлинитель, потому что розетка далеко."))))
+        #expect(!q.permits(SearchTerms(Draft("Я не использовал переходник, потому что удлинитель сломан."))))
+        #expect(!q.permits(SearchTerms(Draft("Я не использовал удлинитель."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат не использовал удлинитель, потому что он сломан."))))
+        let intent = EvidenceSufficiency("Почему я не хочу брать чужой инструмент?")
+        #expect(intent.permits(SearchTerms(Draft("Я не хочу брать чужой инструмент, потому что боюсь его повредить."))))
+        #expect(!intent.permits(SearchTerms(Draft("Я собираюсь купить свой инструмент, потому что дома нет инструментов."))))
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func invertedCompletionInheritsObjectNotTransferDestination() throws {
+        let question = "Когда я сдал фотоаппарат на диагностику и забирал ли я его уже?"
+        let clauses = MemoryRanker.clauses(question)
+        #expect(clauses.count == 2)
+        let first = EvidenceSufficiency(clauses[0])
+        #expect(first.relation == .pastEvent)
+        #expect(first.referent == SearchTerms.tokens("фотоаппарат"))
+        let second = EvidenceSufficiency(clauses[1], inherited: first.referent)
+        #expect(second.relation == .completedAction)
+        #expect(second.subject == first.referent)
+        #expect(second.permits(SearchTerms(Draft("Я пока не забирал фотоаппарат из сервиса."))))
+        #expect(!second.permits(SearchTerms(Draft("Я забирал штатив из сервиса."))))
+        #expect(!second.permits(SearchTerms(Draft("Я собираюсь забрать фотоаппарат из сервиса."))))
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Фотоаппарат я сдал на диагностику 15 апреля."),
+            Draft("Я пока не забирал фотоаппарат из сервиса."),
+            Draft("Я забирал штатив из сервиса.")
+        ]).records
+        #expect(Set(PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now).ids) == Set([rows[0].id, rows[1].id]))
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func serviceQuoteSeparatesWorkFromPartPurchaseAndSettlement() {
+        let q = EvidenceSufficiency("Сколько стоит замена ремешка?")
+        #expect(q.relation == .servicePrice)
+        for source in ["Мастер обещал заменить ремешок за 800 рублей.", "Замена ремешка стоит 800 рублей."] {
+            #expect(q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        for source in ["Я купил ремешок за 800 рублей.", "Мастер обещал заменить батарею за 800 рублей.", "Замена ремешка неизвестна, ремешок стоит 800 рублей.", "Я заменил ремешок и купил ремешок за 800 рублей."] {
+            #expect(!q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        let settle = EvidenceSufficiency("Сколько я заплатил за замену ремешка?")
+        #expect(settle.relation != .servicePrice) // settlement is not a service quote
+    }
+
+    @Test func retrievalFindsQuoteRatherThanPurchaseOfPart() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Я купил аккумулятор за 1700 рублей."),
+            Draft("Мастер обещал заменить аккумулятор за 500 рублей."),
+            Draft("Замена дисплея стоит 3500 рублей.")
+        ]).records
+        #expect(PersonalContext.retrieve("Сколько стоит замена аккумулятора?", records: rows, mode: .local, now: f.now).ids == [rows[1].id])
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func explicitNegativeFrequencyAndInvertedPronounPurchase() throws {
+        let question = "Почему я не использовал фонарь в октябре и когда я его купил?"
+        let clauses = MemoryRanker.clauses(question)
+        #expect(clauses.count == 2)
+        let first = EvidenceSufficiency(clauses[0])
+        #expect(first.relation == .negativeCause)
+        #expect(first.referent == SearchTerms.tokens("фонарь"))
+        #expect(first.permits(SearchTerms(Draft("В октябре я ни разу не использовал фонарь, потому что не было отключений света."))))
+        let second = EvidenceSufficiency(clauses[1], inherited: first.referent)
+        #expect(second.relation == .pastEvent)
+        #expect(second.subject == first.referent)
+        #expect(second.permits(SearchTerms(Draft("Фонарь я купил в августе."))))
+        #expect(!second.permits(SearchTerms(Draft("Компас я купил в августе."))))
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func purchasedObjectPriceNeedsActualPurchaseRatherThanBorrowing() {
+        let q = EvidenceSufficiency("Сколько стоил купленный журнал?")
+        #expect(q.relation == .purchasePrice)
+        #expect(q.permits(SearchTerms(Draft("Журнал я купил в киоске за 250 рублей."))))
+        #expect(!q.permits(SearchTerms(Draft("Журнал я взял у друга, новый стоит 250 рублей."))))
+        #expect(!q.permits(SearchTerms(Draft("Журнал я купил вчера и заплатил за газету 250 рублей."))))
+        #expect(!q.permits(SearchTerms(Draft("Журнал лежит на столе, я купил газету за 250 рублей."))))
+        #expect(!q.permits(SearchTerms(Draft("Я купил обложку журнала за 250 рублей."))))
+        #expect(q.permits(SearchTerms(Draft("Новый журнал, «Море», я купил в киоске за 250 рублей."))))
+    }
+    @Test func clubSupportIsNotAnActivityAtNearbyClub() {
+        let q = EvidenceSufficiency("Какой футбольный клуб я поддерживаю?")
+        #expect(q.relation == .clubSupport)
+        #expect(q.permits(SearchTerms(Draft("Я болею за футбольный клуб «Вымпел»."))))
+        #expect(!q.permits(SearchTerms(Draft("Я хожу в футбольный клуб рядом с домом."))))
+        #expect(!q.permits(SearchTerms(Draft("Я болею за хоккейный клуб «Вымпел»."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат поддерживает футбольный клуб «Вымпел»."))))
+        #expect(!q.permits(SearchTerms(Draft("Я не поддерживаю футбольный клуб «Вымпел»."))))
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func invertedCompletionCanUseExplicitSameOwnerReferentAcrossContrast() {
+        let q = EvidenceSufficiency("Купил ли я уже саксофон?")
+        #expect(q.relation == .completedAction)
+        #expect(q.permits(SearchTerms(Draft("Я записался на занятия игры на саксофоне, но инструмент еще не купил."))))
+        #expect(!q.permits(SearchTerms(Draft("Я записался на занятия игры на саксофоне и флейте, но инструмент еще не купил."))))
+        #expect(!q.permits(SearchTerms(Draft("Я записался на занятия игры на саксофоне, но флейту еще не купил."))))
+        #expect(!q.permits(SearchTerms(Draft("Я записался на занятия игры на саксофоне, но инструмент мой брат еще не купил."))))
+        let read = EvidenceSufficiency("Дочитал ли я сборник?")
+        #expect(read.permits(SearchTerms(Draft("Я выбрал сборник, но еще не дочитал его."))))
+    }
+}
+
+
+extension TypedEvidenceTests {
+    @Test func courseExamNeedsExplicitSameSubjectExamAssertion() {
+        let q = EvidenceSufficiency("Сдавал ли я уже экзамен по фотографии?")
+        #expect(q.relation == .completedAction)
+        #expect(q.permits(SearchTerms(Draft("Я записался на курсы фотографии, но экзамен еще не сдавал."))))
+        #expect(!q.permits(SearchTerms(Draft("Я записался на курсы кулинарии, но экзамен еще не сдавал."))))
+        #expect(!q.permits(SearchTerms(Draft("Я записался на курсы фотографии."))))
+        #expect(!q.permits(SearchTerms(Draft("Я записался на курсы фотографии, но тест еще не сдавал."))))
+    }
+    @Test func recipientObligationCarriesExactDocumentToCompletion() throws {
+        let q = "Кому нужно передать договор и передавал ли я его уже?"
+        let parts = MemoryRanker.clauses(q)
+        #expect(parts.count == 2)
+        let first = EvidenceSufficiency(parts[0])
+        #expect(first.referent == SearchTerms.tokens("договор"))
+        let second = EvidenceSufficiency(parts[1], inherited: first.referent)
+        #expect(second.permits(SearchTerms(Draft("Я еще не передавал договор менеджеру."))))
+        #expect(!second.permits(SearchTerms(Draft("Я передавал квитанцию менеджеру."))))
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Договор нужно передать менеджеру Алексею сегодня."),
+            Draft("Я еще не передавал договор менеджеру."),
+            Draft("Я передавал квитанцию менеджеру.")
+        ]).records
+        #expect(Set(PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now).ids) == Set([rows[0].id, rows[1].id]))
+    }
+}

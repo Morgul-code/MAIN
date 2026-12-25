@@ -8,15 +8,22 @@ struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, eventLocation, location, capability, storage, objectLocation
         case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance, databaseUse
-        case size, breed, containedCount
+        case size, breed, containedCount, material, negativeCause, servicePrice, purchasePrice, clubSupport
     }
     let relation: Relation?
     let subject: Set<String>
+    let referent: Set<String>
     let explicitSubject: String?
     let refersBack: Bool
     private let valuePatterns: [String]
     private let relationPattern: String?
     private let ownerAction: String?
+    private let materialActorSubject: Set<String>
+    private let negativeCauseVerb: String?
+    private let invertedCompletion: Bool
+    private let invertedCompletionStem: String?
+    private let servicePredicate: String?
+    private let sportRoot: String?
 
     private static let possessive = #"\b(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших)\s+([^?!,;]+)"#
     private static let possessivePrefix = #"^(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших|нашему|нашим|нашими|нашем|нашу)\s+"#
@@ -42,6 +49,228 @@ struct EvidenceSufficiency {
     private static let explicitlyOther = #"^(?:у )?(?:(?:мой|моя|мои|моего|моей|наш|наша|наши|нашего|нашей)\s+)?(?:друг(?:а|у|ом|е|и|ов)?|подруг(?:а|и|е|у|ой)?|знаком(?:ый|ая|ого|ой|ому)|(?:сосед|коллег|отец|мать|брат|сестр|бабуш|родител)\w*|дед(?:а|у|ом|е|ы|ов|ам|ами|ах|ушк(?:а|и|е|у|ой|ам|ами|ах))?|тет(?:я|и|е|ю|ей|ь|ям|ями|ях)|дяд(?:я|и|е|ю|ей|ь|ям|ями|ях))\b"#
     // A transaction's venue is not its time, price, discount or payment method.
     private static let purchasePlace = #"\b(?:в|во|на|у|через)\s+(?!(?:понедель\w*|вторник\w*|сред[уе]|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*|прошл\w*|будущ\w*|следующ\w*|прошедш\w*|день|дня|недел\w*|месяц\w*|году|сезон\w*|летом|зимой|осенью|весной|утром|вечером|ночью|час\w*|распродаж\w*|акци\w*|скидк\w*|рассроч\w*|кредит\w*|обмен\w*|долг\w*|рубл\w*|евро|доллар\w*)\b)[а-яa-z][а-яa-z-]+"#
+    // Composition is not provenance, decoration, or a method of manufacture.
+    // Material classes are recognized independently of the object vocabulary.
+    private static let materialName = #"(?:дерев(?:а|есины|о)|дуба|сосны|березы|бука|ясеня|клена|ореха|бамбука|фанеры|дсп|мдф|металл(?:а)?|стали|сталь|железа|меди|латуни|бронзы|алюминия|титана|серебра|золота|чугуна|пластика|полимер(?:а)?|полиэстера|нейлона|акрил(?:а)?|силикона|резины|стекла|керамики|фарфор(?:а)?|глины|камня|гранита|мрамора|бетона|ткани|кожи|кожзам(?:а)?|хлопка|льна|шерсти|шелка|войлока|бумаги|картона|пробки|винила|углепластика|композита|пенопласта|полиуретана)"#
+    private static let materialValue = #"^(?:[а-яa-z-]+(?:ого|его|ой|ей|ых|их)\s+){0,3}"# + materialName + #"\b"#
+    private static let making = #"\b(?:сделал[аи]?|сделан[аоы]?|изготовил[аи]?|изготовлен[аоы]?|создал[аи]?|создан[аоы]?|собрал[аи]?|собран[аоы]?|выточил[аи]?|выточен[аоы]?|вырезал[аи]?|вырезан[аоы]?|сшил[аи]?|сшит[аоы]?|отлил[аи]?|отлит[аоы]?|слепил[аи]?|слеплен[аоы]?)\b"#
+    private static func hasMaterial(_ span: String, subject: Set<String>, actor: Set<String>) -> Bool {
+        guard !subject.isEmpty else { return false }
+        // A material must belong to the requested object's noun phrase, rather
+        // than another component that merely mentions it (phone case, cover).
+        // When the maker verb is present, accept either subject–verb ordering.
+        let origin = #"\bиз\s+"#
+        guard let regex = try? NSRegularExpression(pattern: origin) else { return false }
+        let matches = regex.matches(in: span, range: NSRange(span.startIndex..., in: span))
+        for match in matches {
+            guard let bounds = Range(match.range, in: span) else { continue }
+            var object = String(span[..<bounds.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(span[bounds.upperBound...])
+            guard Self.matches(materialValue, value), !Self.matches(#"\b(?:не|никогда|если|хочу|планиру\w*|собираюсь|возможно|наверное|может быть|покрыт\w*|обшит\w*|облицован\w*)\b"#, object) else { continue }
+            if !actor.isEmpty && !Self.matches(making, object) { continue }
+            object = object.replacingOccurrences(of: making, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"\b(?:я|мы|сам|сама|самостоятельно|мой|моя|мое|мои|наш|наша|наше|наши)\b"#, with: " ", options: .regularExpression)
+            let tokens = SearchTerms.tokens(object)
+            if actor.isSubset(of: tokens), actor.isDisjoint(with: subject), tokens.subtracting(actor) == subject { return true }
+        }
+        return false
+    }
+    // A concrete placement may establish stored location even without the
+    // word "храню". Require a physical container and the direct object;
+    // do not infer location from a merely topical mention or investment.
+    private static let placementVerb = #"\b(?:вложил[аи]?|поместил[аи]?|вставил[аи]?|убрал[аи]?)\b"#
+    private static let physicalContainer = #"\b(?:в|во|на|под)\s+(?:[а-яa-z-]+(?:ую|юю|ый|ой|ую|ое|ее|ые|ие|ом|ем|ой|ей)\s+){0,3}(?:книг(?:у|е)|папк(?:у|е)|коробк(?:у|е)|короб(?:е)?|ящик(?:е)?|шкаф(?:у|е)?|пакет(?:е)?|сумк(?:у|е)|рюкзак(?:е)?|карман(?:е)?|кошелек|кошельк(?:е)|чехол|чехле|футляр(?:е)?|контейнер(?:е)?|конверт(?:е)?|шкатулк(?:у|е)|бан(?:ку|ке)|лоток|лотке|кассет(?:у|е)|пенал(?:е)?|полк(?:у|е)|стеллаж(?:е)?|сейф(?:е)?|альбом(?:е)?)\b"#
+    private static func hasLiteralPlacement(_ statement: String, subject: Set<String>) -> Bool {
+        guard !subject.isEmpty,
+              !Self.matches(#"\b(?:забрал[аи]?|вынул[аи]?|вытащил[аи]?|переложил[аи]?|потерял[аи]?|выбросил[аи]?|перенес[л]?[аи]?|не (?:вложил[аи]?|поместил[аи]?|вставил[аи]?|убрал[аи]?))\b"#, statement) else { return false }
+        let spans = statement.replacingOccurrences(of: #"[.!?;]\s+|,\s*(?:а|но|зато|однако|тогда как)\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
+        let verb = try! NSRegularExpression(pattern: placementVerb)
+        let location = try! NSRegularExpression(pattern: physicalContainer)
+        for span in spans {
+            guard !Self.matches(explicitlyOther, span.trimmingCharacters(in: .whitespaces)),
+                  !Self.matches(unknown, span),
+                  !Self.matches(#"\b(?:если|хочу|планиру\w*|собираюсь|возможно|наверное|может быть)\b"#, span),
+                  let action = verb.firstMatch(in: span, range: NSRange(span.startIndex..., in: span)),
+                  let actionRange = Range(action.range, in: span) else { continue }
+            let tail = String(span[actionRange.upperBound...])
+            guard let place = location.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+                  let placeRange = Range(place.range, in: tail) else { continue }
+            let direct = String(tail[..<placeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !direct.isEmpty {
+                // Direct object needs an exact target; a phone near the keys
+                // is no proof that the keys themselves were deposited there.
+                if SearchTerms.tokens(direct) == subject { return true }
+                continue
+            }
+            let prefix = String(span[..<actionRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            // Inverted object and explicit same-object conjunction: "key I
+            // labeled and put ...". Only accept the first noun phrase before
+            // a known inscription/organization action, or an exact prefix.
+            let prior = Self.first(#"^([^,;]+?)\s+(?:я\s+)?(?:записал[аи]?|подписал[аи]?|пометил[аи]?|рассортировал[аи]?)\b"#, prefix)
+            if SearchTerms.tokens(prior ?? prefix) == subject { return true }
+        }
+        return false
+    }
+    // A stated reason for another affirmative action does not explain an
+    // explicitly negated action. Match the denied predicate, target and
+    // reason in the same factual owner assertion. No model-generated proof.
+    private static func deniedVerbKey(_ word: String) -> String {
+        switch word {
+        case "хочу", "хочешь", "хочет", "хотим", "хотите", "хотят": return "хотеть"
+        case "могу", "можешь", "может", "можем", "можете", "могут": return "мочь"
+        default: return RussianInflection.verbKey(word)
+        }
+    }
+    private static func hasNegativeCause(_ span: String, verb: String, subject: Set<String>) -> Bool {
+        let reason = #"\b(?:потому что|так как|поскольку|из-за|по причине|чтобы)\s+[^.!?;]+"#
+        guard let regex = try? NSRegularExpression(pattern: reason),
+              let match = regex.firstMatch(in: span, range: NSRange(span.startIndex..., in: span)),
+              let bound = Range(match.range, in: span) else { return false }
+        let assertion = String(span[..<bound.lowerBound])
+        if Self.matches(#"\b(?:если|возможно|наверное|может быть|планиру\w*|собираюсь)\b"#, assertion) { return false }
+        guard let denied = Self.first(#"\b(?:я|мы)\s+(?:так и |еще |уже |никогда |ни разу )?не\s+([а-я-]+)\b"#, assertion),
+              deniedVerbKey(denied) == verb else { return false }
+        return !subject.isEmpty && subject.isSubset(of: SearchTerms.tokens(assertion))
+    }
+    // A quoted service price is evidence for its own service, not an item
+    // purchase or actual settlement. Map only explicit action families.
+    private static let serviceActions: [(String, String)] = [
+        (#"замен[аы]"#, #"замен(?:а|ы|у|е|ой|ить|ил[аи]?|ят|ит|ена|ены)"#),
+        (#"ремонт"#, #"ремонт(?:а|у|ом|ировать|ировал[аи]?)?|отремонтир(?:овать|овал[аи]?|ует)|почини(?:ть|л[аи]?|т)"#),
+        (#"установк[аи]"#, #"установ(?:ка|ки|ку|ке|ить|ил[аи]?|ят|ит|лена|лены)"#),
+        (#"настройк[аи]"#, #"настро(?:йка|йки|йку|йке|ить|ил[аи]?|ят|ит|ена|ены)"#),
+        (#"чистк[аи]"#, #"чист(?:ка|ки|ку|ке|ить|ил[аи]?)|почисти(?:ть|л[аи]?|т)"#),
+        (#"диагностик[аи]"#, #"диагностик(?:а|и|у|е)|диагностир(?:овать|овал[аи]?)"#)
+    ]
+    private static func serviceObjectKeys(_ tokens: Set<String>) -> Set<String> {
+        // Russian nouns such as ремешок / ремешка lose a fleeting vowel.
+        // Limit this normalization to the service object, not global search.
+        Set(tokens.map { token in
+            if token.count >= 5 && (token.hasSuffix("ок") || token.hasSuffix("ек")) {
+                return String(token.dropLast(2)) + "к"
+            }
+            return token
+        })
+    }
+    func hasDirectSubject(_ entry: SearchTerms) -> Bool {
+        if relation == .servicePrice {
+            return Self.serviceObjectKeys(subject).isSubset(of: Self.serviceObjectKeys(entry.words))
+        }
+        return subject.isSubset(of: entry.words)
+    }
+    private static func hasServiceQuote(_ span: String, subject: Set<String>, service: String) -> Bool {
+        let price = #"\b(?:за|стоит|стоил[аи]?|обойдется|обошл[ао]сь|оценил[аи]?|оценили|цен[аыу]|стоимость)\s*(?:—|:|=)?\s*"# + Self.quantity(#"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
+        guard !subject.isEmpty,
+              !Self.matches(#"\b(?:если|возможно|наверное|может быть|не (?:замен\w*|ремонт\w*|почин\w*|установ\w*|настро\w*|чист\w*|диагностир\w*))\b"#, span),
+              let serviceRegex = try? NSRegularExpression(pattern: #"\b(?:"# + service + #")\b"#),
+              let quoteRegex = try? NSRegularExpression(pattern: price) else { return false }
+        let range = NSRange(span.startIndex..., in: span)
+        for action in serviceRegex.matches(in: span, range: range) {
+            guard let bounds = Range(action.range, in: span) else { continue }
+            let tail = String(span[bounds.upperBound...])
+            guard let quote = quoteRegex.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+                  let value = Range(quote.range, in: tail) else { continue }
+            // Do not jump from a service to the price of an intervening
+            // purchase / different action. Exact service object before quote.
+            let object = String(tail[..<value.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.matches(#"\b(?:купил[аи]?|приобрел[аи]?|продал[аи]?|заказал[аи]?|доставк\w*|покупк\w*|а|но|или|и)\b"#, object) { continue }
+            if Self.serviceObjectKeys(SearchTerms.tokens(object).subtracting(Self.stop)) == Self.serviceObjectKeys(subject) { return true }
+        }
+        return false
+    }
+    // A named sport club is supported by a first-person allegiance, not by
+    // attending a nearby club. Do not infer the team from a generic activity.
+    private static let sportKinds = ["хоккей", "футбол", "баскетбол", "волейбол", "гандбол", "регби"]
+    private static func hasClubSupport(_ span: String, sport: String) -> Bool {
+        let sportPattern = #"\b"# + NSRegularExpression.escapedPattern(for: sport) + #"\w*\b"#
+        let action = #"\b(?:я (?:болею за|поддерживаю)|болею за|поддерживаю)\s+"#
+        guard Self.matches(sportPattern, span),
+              !Self.matches(#"\b(?:не (?:болею|поддерживаю)|если|возможно|наверное|планиру\w*|собираюсь)\b"#, span),
+              let after = Self.first(action + #"([^.!?;,]+)"#, span) else { return false }
+        // Explicit named club/team, not a bare category or pronoun.
+        let name = #"\b(?:клуб|команд[ау])\s+[«\"]?(?!(?:этот|эту|какой-то|какую-то|местный|местную|любимый|любимую|из|в|на|по|неизвест\w*)\b)[а-яa-z0-9][а-яa-z0-9-]+"#
+        return Self.matches(name, after)
+    }
+    private static func hasActualPurchasePrice(_ span: String, subject: Set<String>) -> Bool {
+        let action = #"\b(?:я (?:уже )?(?:купил[аи]?|приобрел[аи]?)|(?:купил[аи]?|приобрел[аи]?) я)\b"#
+        let amount = #"\bза\s+"# + Self.quantity(#"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
+        guard !subject.isEmpty, subject.isSubset(of: SearchTerms.tokens(span)),
+              !Self.matches(#"\b(?:если|хочу|планиру\w*|собираюсь|возможно|наверное|не (?:купил[аи]?|приобрел[аи]?))\b"#, span),
+              let actionRE = try? NSRegularExpression(pattern: action),
+              let amountRE = try? NSRegularExpression(pattern: amount),
+              let matched = actionRE.firstMatch(in: span, range: NSRange(span.startIndex..., in: span)),
+              let bounds = Range(matched.range, in: span) else { return false }
+        let before = String(span[..<bounds.lowerBound]), after = String(span[bounds.upperBound...])
+        guard let priced = amountRE.firstMatch(in: after, range: NSRange(after.startIndex..., in: after)),
+              let cost = Range(priced.range, in: after) else { return false }
+        let object = String(after[..<cost.lowerBound])
+        // The amount must be inside the actual purchase assertion, not a
+        // later purchase of another article or unrelated payment.
+        if Self.matches(#"\b(?:купил[аи]?|продал[аи]?|заплатил[аи]?|приобрел[аи]?|и)\b"#, object) { return false }
+        // A noun mentioned in a separate clause is not the purchased article.
+        // Accept a leading target noun phrase with optional descriptors;
+        // inverted order is permitted only when no other direct object follows.
+        func leadingSubject(_ phrase: String) -> Bool {
+            var remaining = subject
+            let pieces = phrase.split { !$0.isLetter && !$0.isNumber }
+            for piece in pieces {
+                let word = String(piece)
+                let tokens = SearchTerms.tokens(word)
+                let matched = remaining.intersection(tokens)
+                if !matched.isEmpty {
+                    remaining.subtract(matched)
+                    if remaining.isEmpty { return true }
+                    continue
+                }
+                if tokens.isEmpty || Self.matches(#"^[а-я-]+(?:ый|ая|ое|ые|ую|юю|ий|яя|ее|ие|ой|ей|ого|его|ому|ему|ых|их)$"#, word) ||
+                    Self.matches(#"^(?:вчера|сегодня|недавно|позавчера)$"#, word) { continue }
+                return false
+            }
+            return false
+        }
+        if leadingSubject(object) { return true }
+        let afterObject = object.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (afterObject.isEmpty || Self.matches(#"^(?:в|во|на|у|через|вчера|сегодня|недавно|позавчера)\b"#, afterObject)) && leadingSubject(before)
+    }
+    // Two adjacent contrast clauses may share an explicit owner and referent.
+    // Resolve only exact single-object bindings, never infer an arbitrary
+    // generic object from topical similarity or an unrelated actor.
+    private static func hasCarriedCompletion(_ statement: String, subject: Set<String>, stem: String) -> Bool {
+        guard !subject.isEmpty else { return false }
+        let action = NSRegularExpression.escapedPattern(for: stem) + #"(?:ла|ли|л)"#
+        let sentences = statement.replacingOccurrences(of: #"[.!?;]\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
+        for sentence in sentences {
+            let parts = sentence.replacingOccurrences(of: #",\s*(?:но|а|зато|однако)\s+"#, with: "\n", options: .regularExpression).components(separatedBy: "\n")
+            guard parts.count == 2,
+                  Self.matches(#"^я\s+"#, parts[0]),
+                  !Self.matches(#"\b(?:если|хочу|планиру\w*|собираюсь|возможно|наверное|может быть)\b"#, sentence) else { continue }
+            // The first clause identifies exactly one instrument through the
+            // stated activity; the second may refer back using its class.
+            let musical = Self.first(#"\b(?:игры|играть|играю) на\s+([^,;.!?]+)$"#, parts[0])
+            // Otherwise a direct explicit receipt/selection identifies the
+            // subject, with only a grammatical pronoun allowed thereafter.
+            let direct = Self.first(#"^я (?:купил[аи]?|взял[аи]?|получил[аи]?|заказал[аи]?|нашел[аи]?|выбрал[аи]?)\s+([^,;.!?]+)$"#, parts[0])
+            // A course subject can explicitly identify its exam in the
+            // second clause. The second clause must actually state the exam
+            // action; attending a course alone proves no exam completion.
+            let examClass = SearchTerms.tokens("экзамен")
+            let course = Self.first(#"\b(?:курсы|курс|занятия|обучение)\s+([^,;.!?]+)$"#, parts[0])
+            let courseExam = subject.isSuperset(of: examClass) && course.map {
+                !Self.matches(#"\b(?:и|или)\b"#, $0) && SearchTerms.tokens($0) == subject.subtracting(examClass)
+            } == true
+            var pronoun: String
+            if courseExam { pronoun = #"(?:его|ее|их|экзамен)"# }
+            else {
+                guard let object = musical ?? direct, !Self.matches(#"\b(?:и|или)\b"#, object), SearchTerms.tokens(object) == subject else { continue }
+                pronoun = musical == nil ? #"(?:его|ее|их)"# : #"(?:его|ее|их|инструмент)"#
+            }
+            let qualifier = #"(?:(?:еще|уже|пока|так и|ни разу|не)\s+)*"#
+            let assertion = #"^(?:я\s+)?"# + pronoun + #"\s+"# + qualifier + action + #"[.!]?$"#
+            let reversed = #"^(?:я\s+)?"# + qualifier + action + #"\s+"# + pronoun + #"[.!]?$"#
+            if Self.matches(assertion, parts[1]) || Self.matches(reversed, parts[1]) { return true }
+        }
+        return false
+    }
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
@@ -59,7 +288,10 @@ struct EvidenceSufficiency {
         // explicit subjects are hard anchors; unparsed subjects stay unknown.
         let temporal = Self.matches(Self.temporalHead, q)
         let eventPlace = Intent.capture(#"^где (?:проходит|проходят|будет|состоится)?\s*("# + Self.event + #")(?:\s+([^?!,;]+))?\??$"#, q)
-        let completed = Intent.capture(#"^(?:уже ли я|я уже)\s+([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)\??$"#, q)
+        let inverted = Intent.capture(#"^([а-я-]+?)(?:ла|ли|л)\s+ли\s+я\s+([^?!,;]+)\??$"#, q)
+        invertedCompletion = inverted != nil
+        invertedCompletionStem = inverted?.first
+        let completed = Intent.capture(#"^(?:уже ли я|я уже)\s+([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)\??$"#, q) ?? inverted
         let using = Intent.capture(#"^как(?:ой|ая|ое|ую|ие|им)\s+([^?!,;]+?)\s+я\s+(?:уже )?(использую|применяю|пользуюсь)\b(?:\s+([^?!,;]+))?"#, q)
         let playing = Intent.capture(#"^на как(?:ом|ой|их)\s+([^?!,;]+?)\s+я\s+уже\s+(играю)\b(?:\s+([^?!,;]+))?"#, q)
         let currentUse = using ?? playing
@@ -70,11 +302,17 @@ struct EvidenceSufficiency {
             !SearchTerms.tokens($0[2]).isEmpty } ?? false
         let sweetsPreference = Self.matches(#"^какие (?:сладости|десерты) (?:мне нравятся|я люблю|я предпочитаю)\b"#, q)
         let provenance = Self.first(#"^от кого у (?:меня|нас) ([^?!,;]+)"#, q)
+        // A recipient-obligation question has an explicit object even when
+        // the action's future recipient is the requested value. Carry that
+        // object into a coordinated yes/no completion question.
+        let recipientObject = Self.first(#"^кому (?:мне |нам )?(?:нужно|надо|следует) (?:отправить|передать|сдать|показать|направить|вернуть)\s+([^?!,;]+)\??$"#, q)
         let objectPlace = Self.first(#"^где (?:находится|находятся) (?:мой |моя |мое |мои )?([^?!,;]+)"#, q)
         // A past action asks for its own time, not any topical date.
         // Narrow explicit subject/recipient forms only; no inferred actor.
-        let past = temporal ? Intent.capture(#"^когда (я|мне) ([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)$"#,
-                                              q.trimmingCharacters(in: CharacterSet(charactersIn: "?"))) : nil
+        let pastQuestion = q.trimmingCharacters(in: CharacterSet(charactersIn: "?"))
+        let pronounPast = temporal ? Intent.capture(#"^когда (я|мне) (его|ее|их) ([а-я-]+?)(?:ла|ли|л)$"#, pastQuestion) : nil
+        let past = temporal ? (Intent.capture(#"^когда (я|мне) ([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)$"#, pastQuestion)
+            ?? pronounPast.map { [$0[0], $0[2], $0[1]] }) : nil
         let eventValues: [String]
         if Self.matches(#"^(?:в каком году|с какого года)"#, q) {
             eventValues = [#"\b(?:19|20)\d{2}\b"#]
@@ -99,6 +337,26 @@ struct EvidenceSufficiency {
             (.price, #"^(?:сколько (?:я )?(?:сто(?:и|я)\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
         ]
         let measure = measured.first { Self.matches($0.1, q) }
+        let purchasedObject = Self.first(#"^сколько стоил[аио]? (?:купленн(?:ый|ая|ое|ые)|приобретенн(?:ый|ая|ое|ые))\s+([^?!,;]+)\??$"#, q)
+        let supportedClub = Intent.capture(#"^(?:за )?ка(?:кой|кую)\s+([а-я-]+)\s+(клуб|команду)\s+я\s+(?:поддерживаю|болею)\??$"#, q)
+        sportRoot = supportedClub.flatMap { parts in Self.sportKinds.first(where: { parts[0].hasPrefix($0) }) }
+        let servicePrice = Intent.capture(#"^(?:сколько стоит|какова стоимость|какая цена)\s+([а-я-]+)\s+([^?!,;]+)\??$"#, q)
+        let serviceRule = servicePrice.flatMap { parts in
+            Self.serviceActions.first { Self.matches("^" + $0.0 + "$", parts[0]) }
+        }
+        servicePredicate = serviceRule?.1
+
+        // A property question names the object; the value is absent until a
+        // literal composition assertion names both the same object and material.
+        // This stricter assertion grammar is scoped to explicit owner-first-
+        // person questions. Ambiguous second-person historical labels remain
+        // on the legacy route, rather than silently re-identifying the owner.
+        let negativeCause = Intent.capture(#"^почему (?:я|мы) не ([а-я-]+)\s+([^?!,;]+)\??$"#, q)
+        negativeCauseVerb = negativeCause?.first.map(Self.deniedVerbKey)
+        let materialObject = Self.first(#"^из (?:чего|какого материала) (?:сделан[аоы]?|изготовлен[аоы]?|создан[аоы]?|сшит[аоы]?|собран[аоы]?)\s+([^?!,;]+)\??$"#, q)
+            ?? Self.first(#"^какой материал у\s+([^?!,;]+)\??$"#, q)
+        let materialActor = Intent.capture(#"^какой материал использовал[аи]?\s+([^?!,;]+?)\s+для (?:создания|изготовления)\s+([^?!,;]+)\??$"#, q)
+        materialActorSubject = SearchTerms.tokens(materialActor?.first ?? "")
         let sizeObject = Self.first(#"^(?:какого размера|какой размер)\s+([^?!,;]+?)(?:\s+я\s+(?:ношу|выбрал[аи]?|купил[аи]?))?\??$"#, q)
         let breedObject = Self.first(#"^(?:какой породы|какую породу)\s+([^?!,;]+?)(?:\s+я\s+(?:(?:в итоге|уже) )?(?:выбрал[аи]?|завел[аи]?|купил[аи]?))?\??$"#, q)
         // When the quantity is a count of physical units inside something,
@@ -113,7 +371,13 @@ struct EvidenceSufficiency {
         let broadTransaction = Intent.capture(#"^(?:что|какие (?:товары|вещи|предметы)|какую продукцию) я (продаю|покупаю)(?: (?:на|в|через) ([^?!,;]+))?\??$"#, q)
         let transaction = broadTransaction.map { [$0[1], $0[0]] }
             ?? Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
-        var phrase = sizeObject ?? breedObject ?? contained?.last ?? countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
+        let materialSubject: String? = materialObject ?? materialActor?.last
+        let priceSubject: String? = purchasedObject ?? (serviceRule == nil ? nil : servicePrice?.last)
+        let propertySubject: String? = priceSubject ?? materialSubject ?? sizeObject ?? breedObject
+        let objectSubject: String? = contained?.last ?? countObject ?? transaction?.first
+        let fallbackSubject: String? = Self.first(Self.possessive, q) ?? past?.last ?? objectPlace ?? eventPlace?.last
+        var phrase: String? = recipientObject ?? negativeCause?.last ?? propertySubject ?? objectSubject ?? fallbackSubject
+        if let sportRoot { phrase = sportRoot }
         if let completed { phrase = completed.last }
         if let currentUse { phrase = databaseUse ? currentUse[2] : currentUse[0] + " " + currentUse[2] }
         if let variety { phrase = variety }
@@ -149,12 +413,27 @@ struct EvidenceSufficiency {
         // Possessive adjectives describe ownership, not a second subject.
         // Normalize them only for the new literal slots before tokenization,
         // where a genitive (e.g. "моей") otherwise survives as a noun key.
-        if sizeObject != nil || breedObject != nil || contained != nil {
+        if purchasedObject != nil || serviceRule != nil || negativeCause != nil || materialObject != nil || materialActor != nil || sizeObject != nil || breedObject != nil || contained != nil {
             phrase = phrase?.replacingOccurrences(of: Self.possessivePrefix, with: "", options: .regularExpression)
         }
         let words = SearchTerms.tokens(phrase ?? "").subtracting(Self.stop)
         explicitSubject = words.isEmpty ? nil : phrase
         subject = words.isEmpty && refersBack ? inherited : words
+        // A transfer question requires the full event (object + destination),
+        // but a later pronoun refers to the transferred object, not the venue.
+        // Only split an explicit singular direct object of a known transfer.
+        if let past, past.count == 3, past[0] == "я",
+           Self.matches(#"^(?:отда|отправи|сда|забра|верну|переда|получи)$"#, past[1]),
+           let object = Self.first(#"^([^?!,;]+?)\s+(?:в|во|на|для|из|от|к|ко)\s+[^?!,;]+$"#, past[2]),
+           !Self.matches(#"\b(?:и|или)\b"#, object) {
+            let core = SearchTerms.tokens(object).subtracting(Self.stop)
+            referent = core.isEmpty ? subject : core
+        } else if let negativeCause, let phrase = negativeCause.last,
+                  let object = Self.first(#"^([^?!,;]+?)\s+(?:в|на)\s+"# + Self.timeValue + #"\??$"#, phrase) {
+            let core = SearchTerms.tokens(object).subtracting(Self.stop)
+            referent = core.isEmpty ? subject : core
+        } else { referent = subject }
+
 
         var r: Relation? = nil, patterns: [String] = [], predicate: String? = nil
         if temporal && Self.matches(Self.onset, q) {
@@ -186,6 +465,12 @@ struct EvidenceSufficiency {
             if Self.matches(#"собеседован|интервью"#, eventName) { predicate = #"собеседован|интервью"# }
             else if Self.matches(#"встреч|созвон|консультац"#, eventName) { predicate = #"встреч|созвон|консультац|планерк|совещан"# }
             patterns = [Self.venueValue, #"\b(?:место проведения|адрес)\s*(?:—|:)\s*[а-яa-z0-9][а-яa-z0-9-]+"#]
+        } else if purchasedObject != nil {
+            r = .purchasePrice
+        } else if sportRoot != nil {
+            r = .clubSupport
+        } else if servicePredicate != nil {
+            r = .servicePrice
         } else if let measure {
             r = measure.0; patterns = [Self.quantity(measure.2)]
             if r == .duration && Self.matches(#"^сколько (?:занимает|занимают|длится|длилось|продолжается)\b"#, q) {
@@ -199,6 +484,8 @@ struct EvidenceSufficiency {
                 predicate = #"мне плат\w*|мне заплат\w*|заработ\w*|зарплат\w*|оклад\w*|доход\w*|гонорар\w*|оплата за|без оплаты|волонтер\w*|\bя получал[аи]?\b|\bполучаю\b"#
                 patterns.append(#"\b(?:бесплат\w*|без оплаты|не платят)\b"#)
             }
+        } else if materialObject != nil || materialActor != nil {
+            r = .material
         } else if let contained, let noun = contained.first, !subject.isEmpty {
             r = .containedCount
             let root = NSRegularExpression.escapedPattern(for: RussianInflection.key(noun))
@@ -296,6 +583,8 @@ struct EvidenceSufficiency {
             r = .restrictedCategory
             predicate = #"\b(?:мне нрав[ия]тся|я люблю|я предпочитаю|мой любимый|мои любимые|моя любимая|мое любимое)\b"#
             patterns = [#"\b(?:десерт\w*|сладост\w*|пирог\w*|торт\w*|пирож\w*|морожен\w*|булоч\w*|печень\w*|цукат\w*|шоколад\w*|конфет\w*|мармелад\w*|зефир\w*|пастил\w*|леденц\w*|пахлав\w*|халв\w*)\b"#]
+        } else if negativeCauseVerb != nil {
+            r = .negativeCause
         } else if cause {
             r = .cause
             patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
@@ -343,11 +632,16 @@ struct EvidenceSufficiency {
 
     func permits(_ entry: SearchTerms, aliasSubject: Set<String> = []) -> Bool {
         let needed = aliasSubject.isEmpty ? subject : aliasSubject
+        if relation == .completedAction, let invertedCompletionStem,
+           Self.hasCarriedCompletion(entry.statement, subject: needed, stem: invertedCompletionStem) { return true }
+        if relation == .storage || relation == .objectLocation {
+            if Self.hasLiteralPlacement(entry.statement, subject: needed) { return true }
+        }
         // Require value and subject in a common assertion span, not separate
         // unrelated sentences. Exact metadata dates belong to the same entry.
         // Newly strict value slots require literal source text. A topic tag
         // or other metadata must never supply a missing property or relation.
-        let literalOnly = relation == .size || relation == .breed || relation == .containedCount || relation == .location
+        let literalOnly = relation == .size || relation == .breed || relation == .containedCount || relation == .location || relation == .material || relation == .negativeCause || relation == .servicePrice || relation == .purchasePrice || relation == .clubSupport || (relation == .completedAction && invertedCompletion)
         if literalOnly && needed.isEmpty { return false }
         var text = literalOnly ? entry.statement : entry.raw
         if literalOnly {
@@ -358,7 +652,7 @@ struct EvidenceSufficiency {
         return spans.contains { span in
             let words = span.trimmingCharacters(in: .whitespaces)
             if Self.matches(Self.explicitlyOther, words) {
-                if relation == .count || relation == .containedCount || relation == .breed || relation == .size || relation == .location || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income || relation == .databaseUse { return false }
+                if (relation == .completedAction && invertedCompletion) || relation == .purchasePrice || relation == .clubSupport || relation == .count || relation == .containedCount || relation == .breed || relation == .size || relation == .location || relation == .onset || relation == .restrictedCategory || relation == .objectLocation || relation == .income || relation == .databaseUse { return false }
                 if let ownerAction, relation != .donor {
                     let actual = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, span).map(RussianInflection.verbKey)
                     if actual != ownerAction { return false }
@@ -366,7 +660,7 @@ struct EvidenceSufficiency {
             }
             guard let relation else { return true }
             let terms = SearchTerms.tokens(span)
-            if relation != .count && !needed.isEmpty && !needed.isSubset(of: literalOnly ? terms : terms.union(entry.topic)) { return false }
+            if relation != .count && relation != .servicePrice && relation != .clubSupport && !needed.isEmpty && !needed.isSubset(of: literalOnly ? terms : terms.union(entry.topic)) { return false }
             if Self.matches(Self.unknown, span) { return false }
             if relation == .breed || relation == .size || relation == .location || relation == .containedCount {
                 if Self.matches(#"\b(?:если|хочу|планиру\w*|собираюсь|подбира\w*|выбира\w*|примеря\w*|возможно|наверное|может быть|не (?:купил[аи]?|приобрел[аи]?|выбрал[аи]?|определил[аи]?))\b"#, span) { return false }
@@ -409,6 +703,15 @@ struct EvidenceSufficiency {
                 if !needed.isSubset(of: terms) { return false }
             }
             if let relationPattern, !Self.matches(relationPattern, span) { return false }
+            if relation == .material { return Self.hasMaterial(span, subject: needed, actor: materialActorSubject) }
+            if relation == .servicePrice, let servicePredicate {
+                return Self.hasServiceQuote(span, subject: needed, service: servicePredicate)
+            }
+            if relation == .purchasePrice { return Self.hasActualPurchasePrice(span, subject: needed) }
+            if relation == .clubSupport, let sportRoot { return Self.hasClubSupport(span, sport: sportRoot) }
+            if relation == .negativeCause, let negativeCauseVerb {
+                return Self.hasNegativeCause(span, verb: negativeCauseVerb, subject: needed)
+            }
             if valuePatterns.isEmpty { return true }
             let evidence = (relation == .eventTime || relation == .duration) ? span + " " + entry.evidence.dropFirst(entry.raw.count) : span
             return valuePatterns.contains { Self.matches($0, evidence) }

@@ -62,7 +62,10 @@ enum MemoryRanker {
         let coordinated = question.replacingOccurrences(
             of: #"[,;?]\s*(?:а|и)\s+(?=(?:(?:ты|вы|я|мы)\s+(?!нет\b)|(?:мог|могла|могли|можешь|можете|можно|был|была|были|приходилось|доводилось)\s+ли\s+(?:ты|вы|я|мы|мне|тебе|нам|вам)\b))"#,
             with: "\n", options: [.regularExpression, .caseInsensitive])
-        let parts = coordinated.replacingOccurrences(
+        let inverted = coordinated.replacingOccurrences(
+            of: #"\s+(?:и|а|или)\s+(?=[а-яе-]+(?:ла|ли|л)\s+ли\s+я\b)"#,
+            with: "\n", options: [.regularExpression, .caseInsensitive])
+        let parts = inverted.replacingOccurrences(
             of: #"(?:[,;?]\s*(?:а |и )?|\s+(?:и|а|или) )(?=(?:как\w*|где|когда|зачем|кто|что|кого|кому|кем|ч[её]м|чей|чья|ч[её]е|чьи|куда|откуда|почему|сколько|(?:у|в|во|к|на|из|о|от|по|с|для|за|под|до) (?:кого|кому|кем|что|ч[её]м|ка\w*|чего|сколько))\b)|\s+(?:и|или) (?=[a-z]{2,}\b|у |ее |домашн)"#,
             with: "\n", options: [.regularExpression, .caseInsensitive])
             .split(separator: "\n").map(String.init)
@@ -147,7 +150,7 @@ enum MemoryRanker {
             let query = SearchTerms.tokens(part).union(proof.refersBack ? proof.subject : [])
             let numbers = query.filter { $0.count >= 3 && $0.allSatisfy(\.isNumber) }
             let checks = SearchTerms.Requirements(clause, typedRelation: proof.relation)
-            priorSubject = proof.subject
+            priorSubject = proof.referent
             let day = Intent.capture(#"\b(сегодня|завтра)\b"#, clause)?.first
             let target = day.map { Schedule.day(now, plus: $0 == "завтра" ? 1 : 0) }
             let dense = similarities[part] ?? [:]
@@ -191,10 +194,10 @@ enum MemoryRanker {
                     // subject carried from the previous request. Its unique
                     // exact direct proof may be missed by the dense window
                     // because the current clause contains only a pronoun.
-                    let carried = proof.refersBack && !proof.subject.isEmpty && proof.subject.isSubset(of: entry.words)
+                    let carried = proof.refersBack && !proof.subject.isEmpty && proof.hasDirectSubject(entry)
                     guard semanticWindow.contains(record.id) || carried, draft.kind == .fact,
                           proof.relation != nil, !proof.subject.isEmpty,
-                          proof.subject.isSubset(of: entry.words), proof.permits(entry) else { continue }
+                          proof.hasDirectSubject(entry), proof.permits(entry) else { continue }
                 }
                 let lexical = match.reduce(0.0) { partial, term in
                     partial + weights[term, default: 0] * (entry.topic.contains(term) ? 1.15 :
@@ -267,7 +270,7 @@ enum MemoryRanker {
                     let otherProof = rows.enumerated().contains { i, pair in
                         pair.0.id != rescued.record.id && pair.1.kind == .fact &&
                         checks.permits(index[i]) && numbers.isSubset(of: index[i].all) &&
-                        proof.subject.isSubset(of: index[i].words) && proof.permits(index[i])
+                        proof.hasDirectSubject(index[i]) && proof.permits(index[i])
                     }
                     if !otherProof {
                         groups.append(EvidenceGroup(required: [rescued], optional: []))
