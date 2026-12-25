@@ -243,10 +243,26 @@ package struct PersonalContext: Equatable, Sendable {
             return localClarification("Подходит несколько записей. Откройте запись для сверки или уточните, о какой именно идёт речь.",
                                       candidates: best.map { ($0.record, $0.data) }, mode: mode, audience: audience)
         }
+        // Ranking examines the entire approved record. A prefix is not a
+        // faithful evidence excerpt: the answer, negation, or qualifier may
+        // occur later. Keep compound/alias evidence atomic and never send a
+        // partial assertion. Until exact supporting spans can be proven, show
+        // the complete authorized cards locally instead of calling a model.
+        if best.contains(where: { hit in
+            let d = hit.data
+            return d.text.count > 360 ||
+                (d.course?.result.message.count ?? 0) > 180 ||
+                (d.vacancy?.stack.count ?? 0) > 160 ||
+                (d.kind == .hypothesis && d.verification.count > 100)
+        }) {
+            return localClarification(
+                "Найдены записи, которые не помещаются целиком в справку для модели. Чтобы не потерять важные сведения, ответ модели не запрошен. Откройте карточки для сверки.",
+                candidates: best.map { ($0.record, $0.data) }, mode: mode, audience: audience)
+        }
         let items = best.map { candidate in
             let d = candidate.data
             var value = ["kind": d.kind.rawValue, "status": d.confidence.rawValue,
-                         "text": String(d.text.prefix(360)), "category": d.category.rawValue]
+                         "text": d.text, "category": d.category.rawValue]
             if let date = d.due ?? d.course?.deadline ?? d.vacancy?.deadline { value["dueUTC"] = date.ISO8601Format() }
             if let b = d.booking {
                 if let date = b.start { value["startUTC"] = date.ISO8601Format() }
@@ -254,12 +270,12 @@ package struct PersonalContext: Equatable, Sendable {
                 value["travelEachWayMinutes"] = String(b.travel)
                 value["constraint"] = b.type.rawValue
             }
-            if let course = d.course { value["calculation"] = String(course.result.message.prefix(180)) }
+            if let course = d.course { value["calculation"] = course.result.message }
             if let job = d.vacancy {
                 value["stage"] = job.stage.rawValue
-                value["skills"] = String(job.stack.prefix(160))
+                value["skills"] = job.stack
             }
-            if d.kind == .hypothesis { value["test"] = String(d.verification.prefix(100)) }
+            if d.kind == .hypothesis { value["test"] = d.verification }
             return value
         }
         guard let data = try? Codec.encode(items) else { return .empty }

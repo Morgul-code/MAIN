@@ -91,7 +91,10 @@ import Testing
         let first = await search.context("Когда семинар?", records: rows, mode: .local)
         #expect(first?.ids == [rows[0].id] && search.indexed == 1 && search.usedVectors)
         let second = await search.context("Где найти эскиз?", records: rows, mode: .local)
-        #expect(second?.ids == [rows[1].id] && search.indexed == 1 && search.usedVectors)
+        // The long document is found lexically but cannot be forwarded as
+        // a clipped generator assertion; return its authorized local card.
+        #expect(second?.ids.isEmpty == true && second?.payload.isEmpty == true && second?.clarification != nil)
+        #expect(second?.sources.map(\.id) == [rows[1].id] && search.indexed == 1 && search.usedVectors)
     }
 
     @Test func isolationHasFixedBudgetAndNoPhantomVectors() async throws {

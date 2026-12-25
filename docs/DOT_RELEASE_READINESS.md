@@ -3,18 +3,18 @@
 2026-12-25. This branch is a synthetic-data local alpha, **not approved for
 personal data, real external operations, or M4**. Branch is separate
 from main. Latest completed native run as of this report:
-[51743642197](https://github.com/Morgul-code/MAIN/actions/runs/51743642197),
-commit c3603c16cfa8d65c43daded627cc174ccc7ed232.
+[51748309417](https://github.com/Morgul-code/MAIN/actions/runs/51748309417),
+commit 2176802ee9d4483221f9b6807750a6b058c4d992 (second attempt).
 
 ## Verified technical advances
 
-- 221 tests in 51 suites vs baseline 159 tests/4 failures, same native
+- 225 tests in 51 suites vs baseline 159 tests/4 failures, same native
   macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
   and restart with synthetic state passed; no physical MacBook test.
 - Retrieval: deterministic Russian inflection, subject/predicate/typed
   value checks, atomic alias packing, overload clarification, safe
   source inspection. Three open synthetic development corpora:
-  175/178 exact, 142/145 relevant records, 68/68 correctly empty, no false
+  176/178 exact, 143/145 relevant records, 68/68 correctly empty, no false
   rows. Pinned real local embedding; these are not independent acceptance.
 - Independent arithmetic oracle matched Planner.place in 250 varied
   synthetic cases. Read-only conversational calculations now share travel,
@@ -36,9 +36,18 @@ commit c3603c16cfa8d65c43daded627cc174ccc7ed232.
 The model-assisted 40-case opened Linux diagnostic improved correct-empty
 70% → 95% while retaining 71.43% recall; native historical recall decreased
 because two expected causal answers are not explicitly stated in the facts.
-One additional inflection/count failure was identified on native development
-data. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
+The additional inflection/count failure in the third native development
+set was fixed; all 48 cases now pass. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
 do not infer independent acceptance from test count.
+
+The pending embedding-recovery change after the verified source is described
+in [embedding recovery](DOT_EMBEDDING_RECOVERY.md). Six portable tests
+including a live pinned local-model scenario passed; native verification
+of that change remains distinct from the completed run.
+A further [payload-safety correction](DOT_PAYLOAD_SAFETY.md) avoids sending
+incomplete selected records to the generator. 45/45 portable tests pass;
+native Dialogue and real embedding recovery verification pending.
+
 
 ## Quality gates
 

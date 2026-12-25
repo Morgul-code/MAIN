@@ -168,6 +168,17 @@ def main():
                     return
                 incomplete = False
                 failed = False
+                # Exercise the actual pinned runtime overflow path in the same
+                # isolated synthetic environment; do not run it in private
+                # review mode or start another server.
+                try:
+                    run_test('DotEmbeddingRecoveryTests',
+                             dict(test_env, MAIN_DOT_LIVE_OVERFLOW='1'),
+                             work/'embedding-recovery.log')
+                    print('EMBEDDING_RECOVERY_NATIVE_OK', flush=True)
+                except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+                    print('EMBEDDING_RECOVERY_NATIVE INCOMPLETE', str(e), flush=True)
+                    incomplete = True
                 # Run each diagnostic independently, even if a different corpus is incomplete.
                 for name, dataset, marker, test, setting, gate in [
                     ('RETROSPECTIVE', old, 'RETRIEVE33', 'GuardedSearchTests', 'first', False),

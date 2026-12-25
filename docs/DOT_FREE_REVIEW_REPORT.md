@@ -125,5 +125,13 @@ third-person name. Unknown donors remain unknown.
 Signed Swift 6.4.2 portable tests: 42/42 across nine suites, including
 four actual retrieval scenarios (single and compound) and unchanged
 100 legacy lexical questions (86/86 records, 20/20 empty).
-Native hybrid verification pending for this candidate; no acceptance
-claim and no changes to thresholds or frozen corpora.
+Native verification completed at 2176802ee9d4483221f9b6807750a6b058c4d992
+([run 51748309417](https://github.com/Morgul-code/MAIN/actions/runs/51748309417),
+second attempt, job 159990080312): 225 tests / 51 suites passed, signed
+application and synthetic process restart passed. Real isolated model
+retrieval: 63/108 historical exact, 62/90 recall (68.89%), 62/70 positive
+precision (88.57%), 62/85 overall precision (72.94%), 21/36 correctly
+empty. Development: 176/178 exact, 143/145 recall, 68/68 empty, zero
+false rows; third set 48/48. Opened review-format smoke 12/12.
+Historical metrics unchanged; no independent acceptance and no changes
+to thresholds or frozen corpora.

@@ -60,8 +60,9 @@ Without the environment variable, only scripted tests run. Normal native
 test runs do not contact a model for this test. Never use a real profile.
 
 The previous native run (2176802, run 51748309417) was cancelled before
-allocation on its first attempt; a single free retry is in progress.
-This follow-up is separate from that run and awaits its own native check.
+allocation on its first attempt; its single free retry passed (225/225
+tests, signed build/restart, see release readiness). This follow-up is
+separate and awaits its own native check.
 
 ## Opened regression diagnostic
 
@@ -82,11 +83,11 @@ count regression fixed at 2176802. The historical gate remains failed.
 
 ## Next correctness check
 
-The current generator payload is limited to the first 360 characters of
+The preceding generator payload was limited to the first 360 characters of
 each selected record, even when ranking and slot verification used
 evidence at the end of a much longer record. A retrieval ID can therefore
-be correct while the generator receives no supporting fact. Prioritize
-a bounded, source-faithful assertion excerpt (or a local source-card
-clarification if a complete excerpt cannot fit), with separate tests for
-late facts, multiple clauses, alias proof, unrelated text, and permission
-revocation. Do not equate retrieval-ID metrics with answer correctness.
+be correct while the generator receives no supporting fact. The subsequent payload safety correction is documented in
+[DOT_PAYLOAD_SAFETY.md](DOT_PAYLOAD_SAFETY.md). Its live-test expectation
+now requires the lexical result to remain a local source card rather than
+forward clipped memory. Do not equate retrieval-ID metrics with answer
+correctness.
