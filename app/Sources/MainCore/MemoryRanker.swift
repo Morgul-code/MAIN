@@ -175,7 +175,8 @@ enum MemoryRanker {
             var directFallback: [Hit] = []
             for (i, pair) in rows.enumerated() {
                 let (record, draft) = pair, entry = index[i]
-                guard checks.permits(entry), numbers.isEmpty || numbers.isSubset(of: entry.all) else { continue }
+                guard checks.permits(entry), numbers.isEmpty || numbers.isSubset(of: entry.all),
+                      proof.relation != .documentedActivity || draft.kind == .fact else { continue }
                 if let target, draft.isTask {
                     guard let when = draft.booking?.start ?? draft.due, Schedule.day(when) == target else { continue }
                 }
@@ -195,8 +196,12 @@ enum MemoryRanker {
                     // exact direct proof may be missed by the dense window
                     // because the current clause contains only a pronoun.
                     let carried = proof.refersBack && !proof.subject.isEmpty && proof.hasDirectSubject(entry)
-                    guard semanticWindow.contains(record.id) || carried, draft.kind == .fact,
-                          proof.relation != nil, !proof.subject.isEmpty,
+                    // A closed activity claim can have no shared surface
+                    // noun with its source. Its literal owner/action/domain
+                    // proof itself is discovery, not untyped similarity.
+                    let closedActivity = proof.relation == .documentedActivity && proof.permits(entry)
+                    guard semanticWindow.contains(record.id) || carried || closedActivity, draft.kind == .fact,
+                          proof.relation != nil, !proof.subject.isEmpty || closedActivity,
                           proof.hasDirectSubject(entry), proof.permits(entry) else { continue }
                 }
                 let lexical = match.reduce(0.0) { partial, term in

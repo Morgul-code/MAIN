@@ -742,3 +742,59 @@ extension TypedEvidenceTests {
         #expect(Set(PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now).ids) == Set([rows[0].id, rows[1].id]))
     }
 }
+
+
+
+extension TypedEvidenceTests {
+    @Test func documentedPetPreparationRequiresOwnedAnimalFoodAndFrequency() {
+        let q = EvidenceSufficiency("Я регулярно готовлю еду для своего питомца?")
+        #expect(q.relation == .documentedActivity)
+        #expect(q.permits(SearchTerms(Draft("Каждое утро я нарезаю овощи для моего кролика."))))
+        #expect(q.permits(SearchTerms(Draft("Кошка моя любит кормиться мясом, поэтому я каждый день подготавливаю его в отдельном контейнере."))))
+        for source in ["Я купил корм для своего кролика.", "Я нарезаю овощи для моего кролика.", "Каждое утро я нарезаю овощи для завтрака, моя кошка спит.", "Мой брат регулярно готовит корм для моего кролика.", "Я планирую каждый день готовить корм для моей кошки."] {
+            #expect(!q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+        var tagged = Draft("Каждый день я готовлю чай."); tagged.topic = "Питомец корм"
+        #expect(!q.permits(SearchTerms(tagged)))
+    }
+
+    @Test func documentedResearchRequiresAuthorshipAndResearchDomain() {
+        let q = EvidenceSufficiency("Ты участвовал в составлении документов для научного исследования?")
+        #expect(q.relation == .documentedActivity)
+        #expect(q.permits(SearchTerms(Draft("Я помогала оформлять протоколы по исследованию качества воды."))))
+        for source in ["Я читал отчеты по исследованию качества воды.", "Я помогал готовить документы для издательства.", "Мой коллега составлял отчеты по исследованию.", "Я собираюсь оформлять отчеты по исследованию."] {
+            #expect(!q.permits(SearchTerms(Draft(source))), "\(source)")
+        }
+    }
+
+    @Test func documentedIllustrationDistinguishesCreationFromViewing() {
+        let q = EvidenceSufficiency("Ты рисуешь что-нибудь связанное с литературой?")
+        #expect(q.relation == .documentedActivity)
+        #expect(q.permits(SearchTerms(Draft("Вечерами увлекаюсь созданием иллюстраций к сказкам."))))
+        #expect(!q.permits(SearchTerms(Draft("Я нашел книгу с красивыми иллюстрациями."))))
+        #expect(!q.permits(SearchTerms(Draft("Я рисую иллюстрации для рекламы."))))
+        #expect(!q.permits(SearchTerms(Draft("Моя сестра рисует иллюстрации к сказкам."))))
+    }
+
+    @Test func documentedLearningRequiresDomainAndStatedDefensiveSkill() {
+        let q = EvidenceSufficiency("Как я улучшил защиту на тренировках по фехтованию?")
+        #expect(q.relation == .documentedActivity)
+        #expect(q.permits(SearchTerms(Draft("На тренировке я научился парировать выпад рапирой."))))
+        #expect(!q.permits(SearchTerms(Draft("На тренировке я научился наносить удар шпагой."))))
+        #expect(!q.permits(SearchTerms(Draft("На тренировке я научился блокировать удар в волейболе."))))
+        #expect(!q.permits(SearchTerms(Draft("Мой брат на тренировке научился парировать выпад рапирой."))))
+    }
+
+    @Test func genericActivityRecoversOnlyUniqueAuthorizedLiteralProof() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Я читал научно-популярные книги."),
+            Draft("В лаборатории я помогала оформлять протоколы по исследованию воды."),
+            Draft("Я оформлял материалы для издательства.")
+        ]).records
+        let question = "Ты участвовал в составлении документов для научного исследования?"
+        #expect(PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now).ids == [rows[1].id])
+        let missing = try f.snapshot([Draft("Я читал отчеты по исследованию воды."), Draft("Мой коллега оформлял отчеты по исследованию воды.")]).records
+        #expect(PersonalContext.retrieve(question, records: missing, mode: .local, now: f.now).ids.isEmpty)
+    }
+}

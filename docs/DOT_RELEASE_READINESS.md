@@ -273,3 +273,47 @@ Historical portable 69/90 recall, 69/79 positive precision, 69/93 overall,
 empty. No historical gate pass claimed. The reopened external regression
 passes the numeric thresholds but is NOT a fresh independent review or
 native acceptance. No private dataset or result is committed.
+
+### Second external review and native compound candidate (25 December)
+
+Frozen candidate `b9c1bfd` was evaluated natively by an external synthetic
+reviewer on 50 records and 80 distinct questions. Verified exact SHA256
+`2ccc31145bcfcf8c559fa657f730e6b9d6be6db67a8c0de684b2966081f08e29`,
+zero exact record/question overlap with the earlier private test. The
+owner supplied both artifacts privately after scoring. Recomputed all
+predictions: 57/64 relevant (89.06%), 57/59 positive precision, 57/60
+overall precision (95%), 29/30 correct empty, 73/80 exact. Gate false.
+36/36 single questions, 8/14 compound, 15/15 missing, 14/15 unseen.
+Independent label authorship is not certified by the runner. Both sets
+are now opened regressions; no raw private records or labels are committed.
+
+A separate portable development candidate achieved 60/64 (93.75%),
+60/62 overall (96.77%), 29/30 empty on the second opened set, and 62/64
+(96.875%), 62/62 precision, 30/30 empty on the first. All 178 developer
+questions were exact; historical 69/90 and 23/36 correct empty. Later
+isolated source changes added conservative recipient, same-owner
+referent, explicit purchase and club-support proof. 91/91 portable
+unit tests passed; the subsequent full private replay could not be
+collected because the cloud environment failed to attach. Those final
+private metrics are unknown, not claimed.
+
+Native run [51814757223](https://github.com/Morgul-code/MAIN/actions/runs/51814757223)
+on `6703f15` finished successfully: 286 tests in 55 suites, seven real
+embedding recovery tests, signed bundle and synthetic restart. Known
+development corpora 178/178 exact, 145/145 relevant, 68/68 empty; opened
+format smoke 12/12. Historical native 69/90 relevant (76.67%),
+69/79 positive precision (87.34%), 69/93 overall precision (74.19%),
+22/36 correct empty (61.11%), 71/108 exact. Original baseline on the
+same runner: four failures in 159 tests. Still **not accepted** for M3.3.
+
+Next experiment: explicit owner/action/domain evidence for generic
+activity questions. The proof may identify a unique source in the
+whole authorized scope even without shared lexical nouns. Four bounded
+activity families cover actual food preparation for an owned animal,
+research documentation, literary illustration creation, and learning
+a defensive sport skill. Topical similarity, mere observation,
+purchases, third-person actions, hypothetical claims, tags and
+hypotheses must not establish these claims. Native and historical
+results remain pending for this experiment. Historical disputed labels
+remain intact; a separately independent adjudication is required, not
+retuning the labels or suppressing the owner-versus-assistant guard.

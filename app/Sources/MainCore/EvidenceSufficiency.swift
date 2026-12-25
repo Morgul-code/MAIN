@@ -8,7 +8,7 @@ struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, eventLocation, location, capability, storage, objectLocation
         case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent, completedAction, currentUse, variety, provenance, databaseUse
-        case size, breed, containedCount, material, negativeCause, servicePrice, purchasePrice, clubSupport
+        case size, breed, containedCount, material, negativeCause, servicePrice, purchasePrice, clubSupport, documentedActivity
     }
     let relation: Relation?
     let subject: Set<String>
@@ -24,6 +24,7 @@ struct EvidenceSufficiency {
     private let invertedCompletionStem: String?
     private let servicePredicate: String?
     private let sportRoot: String?
+    private let documentedActivity: ActivityProof?
 
     private static let possessive = #"\b(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших)\s+([^?!,;]+)"#
     private static let possessivePrefix = #"^(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших|нашему|нашим|нашими|нашем|нашу)\s+"#
@@ -153,6 +154,9 @@ struct EvidenceSufficiency {
         })
     }
     func hasDirectSubject(_ entry: SearchTerms) -> Bool {
+        if relation == .documentedActivity, let documentedActivity {
+            return Self.hasDocumentedActivity(entry.statement, kind: documentedActivity)
+        }
         if relation == .servicePrice {
             return Self.serviceObjectKeys(subject).isSubset(of: Self.serviceObjectKeys(entry.words))
         }
@@ -271,6 +275,65 @@ struct EvidenceSufficiency {
         }
         return false
     }
+    // Closed activity claims: each one has a predicate, domain and literal
+    // object/role proof. A semantically nearby topic is never admission.
+    // These are generic activity questions, not named-entity lookups.
+    private enum ActivityProof {
+        case petFoodPreparation, researchDocumentation, literaryIllustration, learnedFencingDefense
+    }
+    private static func activityRule(_ q: String) -> ActivityProof? {
+        let pet = #"^(?:я|ты|вы)\s+(?:часто|регулярно|каждый день)\s+(?:готовлю|готовишь|готовите|подготавливаю|подготавливаешь)\s+(?:что-то|еду|корм|пищу)\s+для\s+(?:(?:своего|моего|домашнего)\s+)?(?:питомца|питомцев|животного)(?:\s+кроме воды)?\??$"#
+        let research = #"^(?:я|ты|вы)\s+(?:когда-нибудь\s+)?(?:участвовал[аи]?|помогал[аи]?)\s+в\s+(?:подготовке|составлении|оформлении)\s+(?:документации|документов|отчетов|материалов)\s+(?:для|по)\s+(?:научного проекта|научного исследования|исследования)\??$"#
+        let drawing = #"^(?:я|ты|вы)\s+(?:рисую|рисуешь|рисуете)\s+(?:что-то|что-нибудь)\s+связанн\w*\s+с\s+(?:книгами|литературой|рассказами|текстами)(?:\s+или совсем другое)?\??$"#
+        let defense = #"^как\s+(?:я|ты|вы)\s+улуч(?:ш)?ил[аи]?\s+(?:свою\s+)?защит[уы]\s+на\s+(?:занятиях|тренировках)\s+по\s+фехтованию\??$"#
+        if matches(pet, q) { return .petFoodPreparation }
+        if matches(research, q) { return .researchDocumentation }
+        if matches(drawing, q) { return .literaryIllustration }
+        if matches(defense, q) { return .learnedFencingDefense }
+        return nil
+    }
+    private static func hasDocumentedActivity(_ statement: String, kind: ActivityProof) -> Bool {
+        let spans = statement.replacingOccurrences(
+            of: #"[.!?;]\s+|,\s*(?:а|но|зато|однако|тогда как)\s+"#,
+            with: "\n", options: .regularExpression).components(separatedBy: "\n")
+        let uncertain = #"\b(?:если|хочу|планиру\w*|собираюсь|возможно|наверное|может быть|не (?:готов\w*|подготавлива\w*|нареза\w*|помог\w*|оформля\w*|составля\w*|писал[аи]?|рису\w*|увлека\w*|научил\w*|освоил[аи]?))\b"#
+        let food = #"(?:корм\w*|ед[ау]|пищ\w*|сухофрукт\w*|фрукт\w*|овощ\w*|зерн\w*|семен\w*|морков\w*|яблок\w*|мяс\w*|лакомств\w*)"#
+        let animal = #"(?:питом\w*|кот(?:а|у|ом)?|кошк\w*|собак\w*|попуг\w*|кролик\w*|хомяк\w*|морск\w* свинк\w*)"#
+        let possessivePet = #"(?:мой|моя|моего|моей|моему|свой|своего|своей|своему)\s+"# + animal
+        let frequency = #"\b(?:ежедневно|регулярно|часто|каждый день|каждое утро|каждый вечер|по утрам|по вечерам)\b"#
+        let adverb = #"(?:(?:каждый день|каждое утро|каждый вечер|регулярно|ежедневно|часто|иногда|раньше)\s+)?"#
+        for span in spans {
+            let words = span.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !matches(explicitlyOther, words), !matches(unknown, words),
+                  !matches(uncertain, words) else { continue }
+            switch kind {
+            case .petFoodPreparation:
+                guard matches(frequency, words) else { continue }
+                let preparation = #"\bя\s+"# + adverb + #"(?:готовлю|подготавливаю|нарезаю|смешиваю|отмеряю|раскладываю|готовил[аи]?|подготавливал[аи]?)\s+"#
+                // Direct food-for-owned-pet assertion, or explicit causal
+                // continuation of the unique owned animal's named food.
+                let direct = preparation + food + #"\s+для\s+"# + possessivePet + #"\b"#
+                let owned = #"\b(?:"# + possessivePet + "|" + animal + #"\s+(?:мой|моя))\b"#
+                let feeding = #"\b(?:кормиться|кормится|ест|любит есть)\s+"# + food + #"\b"#
+                let causal = #"\bпоэтому\s+"# + preparation + #"(?:их|его|ее)\b"#
+                if matches(direct, words) || (matches(owned, words) && matches(feeding, words) && matches(causal, words)) { return true }
+            case .researchDocumentation:
+                let action = #"\b(?:я\s+"# + adverb + #"(?:помогал[аи]?\s+(?:оформлять|составлять|готовить|писать)|оформлял[аи]?|составлял[аи]?|готовил[аи]?|писал[аи]?)|оформляю|составляю|готовлю|пишу)\s+"#
+                let document = #"(?:отчет\w*|протокол\w*|документ\w*|документаци\w*)\s+(?:по|для|об)\s+(?:исследован\w*|научн\w* проект\w*)\b"#
+                if matches(action + document, words) { return true }
+            case .literaryIllustration:
+                let creator = #"\b(?:я\s+"# + adverb + #"(?:рисовал[аи]?|создавал[аи]?)|рисую|создаю|увлекаюсь\s+(?:рисованием|созданием))\s+"#
+                let narrative = #"иллюстраци\w*\s+(?:к|для)\s+(?:сказк\w*|рассказ\w*|книг\w*|роман\w*|литературн\w* произведени\w*|текст\w*)\b"#
+                if matches(creator + narrative, words) { return true }
+            case .learnedFencingDefense:
+                let learned = #"\bя\s+(?:научился|научилась|освоил[аи]?)\s+(?:правильно\s+)?(?:парировать|отбивать|отбить|поймать|блокировать)\s+(?:удар\w*|выпад\w*|атак\w*)"#
+                if matches(#"\b(?:тренировк\w*|заняти\w*|фехтован\w*)\b"#, words),
+                   matches(#"\b(?:фехтован\w*|шпаг\w*|рапир\w*|сабл\w*)\b"#, words),
+                   matches(learned, words) { return true }
+            }
+        }
+        return false
+    }
     private static let timeValue = #"\b(?:[012]?\d:[0-5]\d|понедель\w*|вторник\w*|среду|средам|четверг\w*|пятниц\w*|суббот\w*|воскресен\w*|утром|вечером|завтра|сегодня|январ\w*|феврал\w*|март\w*|апрел\w*|мае|май|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"#
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
@@ -282,6 +345,7 @@ struct EvidenceSufficiency {
 
     init(_ raw: String, inherited: Set<String> = []) {
         let q = raw.normalized
+        documentedActivity = Self.activityRule(q)
         refersBack = Self.matches(Self.reference, q)
         ownerAction = Self.first(#"\bя (?:не )?([а-я-]+(?:у|ю|л|ла))\b"#, q).map(RussianInflection.verbKey)
         // Extract syntactic objects, not arbitrary top-ranked tokens. Only
@@ -588,6 +652,8 @@ struct EvidenceSufficiency {
         } else if cause {
             r = .cause
             patterns = [#"\b(?:потому что|так как|поскольку|из-за|по причине|причина|чтобы|поэтому)\b"#]
+        } else if documentedActivity != nil {
+            r = .documentedActivity
         } else if let categoryQuery, categoryQuery.count == 2 {
             let category = categoryQuery[1]
             r = .restrictedCategory
@@ -632,6 +698,9 @@ struct EvidenceSufficiency {
 
     func permits(_ entry: SearchTerms, aliasSubject: Set<String> = []) -> Bool {
         let needed = aliasSubject.isEmpty ? subject : aliasSubject
+        if relation == .documentedActivity, let documentedActivity {
+            return Self.hasDocumentedActivity(entry.statement, kind: documentedActivity)
+        }
         if relation == .completedAction, let invertedCompletionStem,
            Self.hasCarriedCompletion(entry.statement, subject: needed, stem: invertedCompletionStem) { return true }
         if relation == .storage || relation == .objectLocation {
