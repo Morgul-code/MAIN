@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Separate native synthetic experiment. Does not change frozen M3.3 files."""
+import argparse
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import urllib.request
 
 import m33_models as frozen
 from dot_score_retrieval import score
+from dot_review_dataset import read_dataset, query_only, review_result
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = '0.40.25'
@@ -49,7 +51,46 @@ def run_test(name, env, log):
     return output
 
 
+def review_test(dataset, work, test_env, candidate, corpus_sha, smoke=False):
+    # The test receives questions and facts only, never the source labels.
+    query_path=work / 'review-queries.json'
+    with query_path.open('x') as f:
+        json.dump(query_only(dataset), f, ensure_ascii=False)
+    query_path.chmod(0o600)
+    output=run_test('DotFirstPersonHybridTests',
+                    dict(test_env, MAIN_DOT_DATASET='review', MAIN_DOT_REVIEW_INPUT=str(query_path)),
+                    work/'review.log')
+    result=review_result(dataset, output, candidate=candidate, corpus_sha=corpus_sha,
+                         model=frozen.PINS[TAG], smoke=smoke)
+    result.update(runtime=RELEASE, runtime_archive_sha256=ARCHIVE_SHA)
+    return result
+
+
 def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('--review-dataset', type=Path)
+    p.add_argument('--sha256')
+    p.add_argument('--candidate')
+    p.add_argument('--output', type=Path)
+    p.add_argument('--validate-only', action='store_true')
+    args=p.parse_args()
+    review=None
+    if args.review_dataset:
+        os.umask(0o077)
+        if not args.sha256 or not args.candidate or (not args.validate_only and not args.output):
+            p.error('review requires --sha256, --candidate, and --output (or --validate-only)')
+        head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+        if head!=args.candidate or subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip():
+            raise RuntimeError('review requires a clean checkout of the exact candidate')
+        review=read_dataset(args.review_dataset,args.sha256,args.candidate)
+        if args.validate_only:
+            print('REVIEW_SCHEMA_OK', args.sha256, 'facts',len(review['facts']),'cases',len(review['cases']))
+            return
+        output_path=args.output.resolve()
+        if output_path.exists() or output_path.is_relative_to(ROOT.resolve()):
+            raise RuntimeError('choose a new output file outside the repository')
+    elif args.validate_only or args.sha256 or args.candidate or args.output:
+        p.error('review arguments require --review-dataset')
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise RuntimeError('native Apple Silicon only')
     holdout = ROOT / 'docs/DOT_M33_FIRST_PERSON_HOLDOUT.json'
@@ -112,6 +153,19 @@ def main():
                 print('REAL_EMBEDDING_OK', tags[0]['digest'], flush=True)
                 # Test processes inherit CI toolchain but never runtime profile credentials.
                 test_env = dict(os.environ, MAIN_M33_RUN='final', M33_OFFSET='0', MAIN_DOT_HYBRID='1', NO_PROXY='127.0.0.1,localhost')
+                test_env.pop('MAIN_DOT_REVIEW_INPUT', None)
+                if review is not None:
+                    review_env=dict(env, MAIN_DOT_HYBRID='1')
+                    if os.environ.get('DEVELOPER_DIR'):
+                        review_env['DEVELOPER_DIR']=os.environ['DEVELOPER_DIR']
+                    result=review_test(review, work, review_env, args.candidate,args.sha256)
+                    with output_path.open('x') as f:
+                        json.dump(result,f,ensure_ascii=False,indent=2)
+                    output_path.chmod(0o600)
+                    print('REVIEW_METRICS',json.dumps(result['metrics'],ensure_ascii=False),flush=True)
+                    if not result['gate_passed']:
+                        raise RuntimeError('review metric gate failed; local result saved')
+                    return
                 incomplete = False
                 failed = False
                 # Run each diagnostic independently, even if a different corpus is incomplete.
@@ -129,6 +183,20 @@ def main():
                     except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
                         print(name, 'INCOMPLETE', str(e), flush=True)
                         incomplete = True
+                # Exercise external-file route with an already opened subset.
+                try:
+                    opened=json.loads(holdout.read_text())
+                    positives=[c for c in opened['cases'] if c['ids']][:6]
+                    negatives=[c for c in opened['cases'] if not c['ids']][:6]
+                    smoke={'facts':opened['facts'],'cases':positives+negatives}
+                    head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+                    smoke_sha=hashlib.sha256(json.dumps(smoke,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+                    result=review_test(smoke,work,test_env,head,smoke_sha,smoke=True)
+                    result['opened_parent_sha256']=HOLDOUT_SHA
+                    print('REVIEW_FORMAT_SMOKE',json.dumps(result,ensure_ascii=False),flush=True)
+                except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+                    print('REVIEW_FORMAT_SMOKE INCOMPLETE',str(e),flush=True)
+                    incomplete=True
                 if incomplete or failed:
                     raise RuntimeError('hybrid diagnostic incomplete or gate failed')
             finally:

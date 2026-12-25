@@ -1,0 +1,81 @@
+# Private reviewer-run synthetic acceptance
+
+This runner enables genuinely unseen evaluation; it does not certify
+independence of labels or make the app production-ready. Preserve the
+historical M3.3 corpus and original targets.
+
+1. Use a separate **clean checkout** of the candidate branch on Apple
+   Silicon macOS with compatible Xcode/Swift. Record the full commit from
+   `git rev-parse HEAD`. A separate reviewer authors/checks synthetic
+   records and labels after freezing that candidate. Do not give the
+   developer questions or labels until evaluation is complete.
+2. Keep the synthetic review file outside the repository. No personal
+   records, credentials, actual accounts or API keys. Prepare distinct
+   invented profiles and run each separately. Format (tiny illustration,
+   not enough rows to validate):
+
+```json
+{
+  "author": "Independent synthetic reviewer",
+  "candidate": "<40-character frozen git commit>",
+  "facts": ["Синтетическое занятие по керамике в среду."],
+  "cases": [
+    {"q": "Когда у меня занятие по керамике?", "ids": [0], "group": "single"},
+    {"q": "Сколько стоит занятие?", "ids": [], "group": "missing"}
+  ]
+}
+```
+
+Indices zero-based. Each file requires 30–200 distinct synthetic facts,
+40–250 distinct questions, at least 12 single (one relevant row),
+8 compound (2–4 relevant rows), 10 missing (topic exists but requested
+information absent), 10 unseen (unrelated or unrecorded topic).
+Missing/unseen have empty IDs. Include wrong owners, predicates, aliases,
+hypothetical/obsolete values expressed in text, negation, and paraphrases.
+Verify entailment, not just common words, and hash before running.
+
+3. The separate reviewer runs locally with the pinned public runtime
+   and model; no cloud inference. If port 11438 is in use, the script
+   refuses rather than stopping the existing runtime. Do not supply
+   credentials or an existing MAIN profile.
+
+```sh
+CANDIDATE="$(git rev-parse HEAD)"
+DATASET="$HOME/synthetic-main-review.json"
+HASH="$(shasum -a 256 "$DATASET" | awk '{print $1}')"
+# Schema + exact hash, no inference (also works on Linux).
+python3 -B scripts/dot_native_hybrid.py --review-dataset "$DATASET" \
+  --candidate "$CANDIDATE" --sha256 "$HASH" --validate-only
+# Native Apple Silicon evaluation; local output only, must not exist yet.
+python3 -B scripts/dot_native_hybrid.py --review-dataset "$DATASET" \
+  --candidate "$CANDIDATE" --sha256 "$HASH" --output "$HOME/main-review-result.json"
+```
+
+The Python scorer reads labels locally; Swift receives a private temporary
+file containing only questions and facts, not expected IDs/labels. Actual
+MemorySearch and original pinned EmbeddingGemma are used. Runtime and query
+inputs are disposable. A clean checkout is required to prevent unrecorded
+code changes; output must be outside the repository. Result JSON includes
+actual prediction IDs, clarifications, latency, candidate/data/model hashes
+and aggregate scores, no fact or question text. No external publication.
+Malformed/incomplete logs fail, never a partial pass.
+
+Gate requires positive precision >=85%, recall >=90%, correct empty >=90%,
+and separately overall precision >=85%. Clarification is **not** a correct
+empty answer. The original frozen corpus and thresholds do not change.
+A failed metric run writes its result and exits nonzero. A numerical pass
+does not establish independence; the runner explicitly cannot verify that.
+Share aggregate results with the developer first, not the corpus. Once
+opened, a corpus is regression, never unseen again.
+
+Normal CI now also executes a 12-question smoke through the label-free
+external-file route using a previously opened synthetic dataset. This
+smoke is explicitly marked non-independent and cannot pass this gate.
+
+## Verification status
+
+Four Python unit-test groups passed on Linux: manifest and query-only input,
+invalid schema/labels, complete log strictness, overall vs positive precision
+and clarification exclusion. Native external-file smoke must still run
+before claiming end-to-end harness confirmation. No independently authored
+corpus has yet been supplied or scored.

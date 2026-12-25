@@ -17,11 +17,26 @@ import Testing
         for _ in 0..<4 { root.deleteLastPathComponent() }
         let dataset: String
         switch ProcessInfo.processInfo.environment["MAIN_DOT_DATASET"] {
+        case "review": dataset = ""
         case "third": dataset = "docs/DOT_M33_THIRD_HOLDOUT.json"
         case "second": dataset = "docs/DOT_M33_SECOND_HOLDOUT.json"
         default: dataset = "docs/DOT_M33_FIRST_PERSON_HOLDOUT.json"
         }
-        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: root.appendingPathComponent(dataset)))
+        let url: URL
+        if dataset.isEmpty {
+            let path = try #require(ProcessInfo.processInfo.environment["MAIN_DOT_REVIEW_INPUT"])
+            try #require(path.hasPrefix("/"))
+            url = URL(fileURLWithPath: path)
+        } else {
+            url = root.appendingPathComponent(dataset)
+        }
+        let attributes = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        try #require(attributes.isRegularFile == true)
+        try #require((attributes.fileSize ?? Int.max) <= 1_000_000)
+        let bytes = try Data(contentsOf: url)
+        try #require(bytes.count <= 1_000_000)
+        let data = try JSONDecoder().decode(Input.self, from: bytes)
+        try #require(data.facts.count <= 200 && data.cases.count <= 250)
         let f = Examples()
         let rows = try f.snapshot(data.facts.map { Draft($0) }).records
         let search = MemorySearch()
