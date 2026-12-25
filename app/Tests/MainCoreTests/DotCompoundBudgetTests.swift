@@ -50,4 +50,16 @@ import Testing
         #expect(shorter.clarification == nil)
         #expect(Set(shorter.ids) == Set(rows.prefix(3).map(\.id)))
     }
+    @Test func coordinatedPronounQuestionsAreIndependentButContrastIsNot() throws {
+        let q = "Ты помнишь мой кларнет, а ты помнишь мой ноутбук?"
+        #expect(MemoryRanker.clauses(q) == ["Ты помнишь мой кларнет", "ты помнишь мой ноутбук?"])
+        #expect(MemoryRanker.clauses("Где мой ремень, а мог ли я оставить ключи в шкафу?").count == 2)
+        #expect(MemoryRanker.clauses("Почему я выбрал стул, а не табурет?").count == 1)
+        #expect(MemoryRanker.clauses("Где лежат мои перчатки и шапка?").count == 1)
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Мой кларнет лежит в футляре"),
+                                   Draft("Мой ноутбук заряжается на столе")]).records
+        let actual = PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now)
+        #expect(Set(actual.ids) == Set(rows.map(\.id)) && actual.clarification == nil)
+    }
 }

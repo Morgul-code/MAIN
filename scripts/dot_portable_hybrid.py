@@ -20,6 +20,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='main-hybrid-portable-') as name:
         work = Path(name)
         prepare(work)
+        stage_trace = '--trace-stages' in sys.argv
+        if stage_trace:
+            from dot_stage_trace import instrument_ranker, stage_report
+            ranker = work/'core/MemoryRanker.swift'
+            ranker.write_text(instrument_ranker(ranker.read_text()))
         (work/'tests/Diagnostics.swift').unlink()
         (work/'tests/Inflection.swift').unlink()
         shutil.copyfile(TESTS/'EvidenceSufficiencyTests.swift', work/'tests/EvidenceSufficiencyTests.swift')
@@ -96,22 +101,43 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         test = test.replace(between(test, '        var root = URL(fileURLWithPath:', '        let f = Examples()'),
                             '        let path = try #require(ProcessInfo.processInfo.environment["DOT_DATASET"])\n'
                             '        let data = try JSONDecoder().decode(Input.self, from: Data(contentsOf: URL(fileURLWithPath: path)))\n')
+        if stage_trace:
+            # Trace indices are meaningful only when permission filtering
+            # leaves the entire synthetic fixture in its original order, or
+            # excludes it altogether. Do not silently misattribute a row.
+            marker = 'try #require(search.usedVectors && search.indexed == allowed.count)'
+            assert marker in test
+            test = test.replace(marker, marker + '\n                try #require(allowed.map { $0.0.id } == rows.map(\\.id))')
         (work/'tests/Hybrid.swift').write_text(test)
         allowed = ('M3.3_MEMORY_BLIND.json', 'DOT_M33_FIRST_PERSON_HOLDOUT.json', 'DOT_M33_SECOND_HOLDOUT.json', 'DOT_M33_THIRD_HOLDOUT.json')
         datasets = os.environ.get('DOT_CORPORA', ','.join(allowed[:2])).split(',')
         if not datasets or any(x not in allowed for x in datasets):
             raise ValueError('only known synthetic corpora permitted')
         for dataset in datasets:
-            env = dict(os.environ, MAIN_DOT_HYBRID='1', DOT_DATASET=str(ROOT/'docs'/dataset), NO_PROXY='127.0.0.1,localhost')
+            from dot_review_dataset import query_only
+            corpus = json.loads((ROOT/'docs'/dataset).read_text())
+            query_path = work / 'query-input.json'
+            query_path.write_text(json.dumps(query_only(corpus), ensure_ascii=False))
+            env = dict(os.environ, MAIN_DOT_HYBRID='1', DOT_DATASET=str(query_path), NO_PROXY='127.0.0.1,localhost')
             # This adapter deliberately excludes cloud authorization/provider
             # routes; it must not claim unrelated native tests pass.
-            args = ['swift','test','--jobs','3','--filter','DotFirstPersonHybridTests',*sys.argv[1:]]
-            result = subprocess.run(args,cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=360)
+            args = ['swift','test','--jobs','3','--filter','DotFirstPersonHybridTests',*[a for a in sys.argv[1:] if a != '--trace-stages']]
+            try:
+                result = subprocess.run(args,cwd=work,env=env,stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT,text=True,timeout=600 if stage_trace else 360)
+            except subprocess.TimeoutExpired as e:
+                partial = e.stdout or b''
+                print(partial.decode(errors='replace') if isinstance(partial, bytes) else partial, flush=True)
+                raise RuntimeError(f'{dataset} incomplete: timeout; no final score') from e
             print(result.stdout,flush=True)
             if result.returncode:
                 raise RuntimeError(f'{dataset} incomplete: {result.returncode}')
-            summary = score(json.loads((ROOT/'docs'/dataset).read_text()),result.stdout,'DOTRETRIEVE')
+            summary = score(corpus,result.stdout,'DOTRETRIEVE')
             print('PORTABLE_HYBRID',dataset,json.dumps(summary,ensure_ascii=False),flush=True)
+            if stage_trace:
+                print('PORTABLE_STAGES', dataset,
+                      json.dumps(stage_report(corpus,result.stdout),
+                                 ensure_ascii=False), flush=True)
 
 
 if __name__ == '__main__':

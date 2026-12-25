@@ -55,7 +55,14 @@ enum MemoryRanker {
     private static let clauseLimit = 4
 
     private static func allClauses(_ question: String) -> [String] {
-        let parts = question.replacingOccurrences(
+        // A coordinated second question can start with an explicit subject
+        // ("а ты ...?") or an inverted yes/no question ("а мог ли я ...?"),
+        // not just an interrogative word. Do not split ordinary contrast
+        // ("а не ...") or an unpunctuated subject/object list.
+        let coordinated = question.replacingOccurrences(
+            of: #"[,;?]\s*(?:а|и)\s+(?=(?:(?:ты|вы|я|мы)\s+(?!нет\b)|(?:мог|могла|могли|можешь|можете|можно|был|была|были|приходилось|доводилось)\s+ли\s+(?:ты|вы|я|мы|мне|тебе|нам|вам)\b))"#,
+            with: "\n", options: [.regularExpression, .caseInsensitive])
+        let parts = coordinated.replacingOccurrences(
             of: #"(?:[,;?]\s*(?:а |и )?|\s+(?:и|а|или) )(?=(?:как\w*|где|когда|зачем|кто|что|кого|кому|кем|ч[её]м|чей|чья|ч[её]е|чьи|куда|откуда|почему|сколько|(?:у|в|во|к|на|из|о|от|по|с|для|за|под|до) (?:кого|кому|кем|что|ч[её]м|ка\w*|чего|сколько))\b)|\s+(?:и|или) (?=[a-z]{2,}\b|у |ее |домашн)"#,
             with: "\n", options: [.regularExpression, .caseInsensitive])
             .split(separator: "\n").map(String.init)

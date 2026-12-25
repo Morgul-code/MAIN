@@ -125,7 +125,12 @@ struct EvidenceSufficiency {
                 "|" + action + " " + actor + ")"
             patterns = eventValues
         } else if temporal, let e = Self.first("(" + Self.event + ")", q) {
-            r = .eventTime; predicate = "\\b" + NSRegularExpression.escapedPattern(for: String(e.prefix(min(e.count, 6)))) + #"\w*\b"#
+            // Match inflection-invariant event stems rather than an arbitrary
+            // six-character slice that may include a declension ending.
+            let stems = ["экзамен", "зачет", "тренировк", "заняти", "семинар", "репетиц",
+                         "спектакл", "концерт", "лекци", "заседани"]
+            let stem = stems.first(where: e.hasPrefix) ?? RussianInflection.key(e)
+            r = .eventTime; predicate = "\\b" + NSRegularExpression.escapedPattern(for: stem) + #"\w*\b"#
             if Self.matches(#"собеседован|интервью"#, e) { predicate = #"собеседован|интервью"# }
             else if Self.matches(#"встреч|созвон|консультац"#, e) { predicate = #"встреч|созвон|консультац|планерк|совещан"# }
             patterns = eventValues

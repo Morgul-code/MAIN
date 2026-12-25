@@ -246,4 +246,12 @@ extension TypedEvidenceTests {
         let restricted = EvidenceSufficiency("Какие льняные ткани я покупаю?")
         #expect(!restricted.permits(SearchTerms(Draft("Я покупаю шерстяную ткань."))))
     }
+    @Test func eventPredicateDoesNotIncludeCaseEnding() throws {
+        let lecture = EvidenceSufficiency("Во сколько моя лекция по биологии?")
+        #expect(lecture.relation == .eventTime)
+        #expect(lecture.permits(SearchTerms(Draft("Я зарегистрировался на лекции по биологии в 13:15."))))
+        #expect(!lecture.permits(SearchTerms(Draft("Я зарегистрировался на лекции по химии в 13:15."))))
+        let session = EvidenceSufficiency("Когда мое заседание комиссии?")
+        #expect(session.permits(SearchTerms(Draft("На заседании комиссии я буду в четверг."))))
+    }
 }

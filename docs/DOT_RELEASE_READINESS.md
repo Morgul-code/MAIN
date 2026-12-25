@@ -76,6 +76,15 @@ unchanged. 51/51 portable tests passed. This is not a native or independent
 acceptance result. The corrected packing test verifies the original budget
 and the new no-truncation behavior.
 
+[Stage diagnosis](DOT_RETRIEVAL_STAGES.md) using the actual pinned local
+model reports historical portable recall 62/90 → 69/90, seven recovered,
+after fixing independent clause boundaries; positive precision 87.34%,
+overall 74.19%, 22/36 correctly empty. Third development corpus 48/48
+again. Synthetic-only trace identifies 88/90 in the wider candidate
+union; it is not acceptance. 53 portable lexical tests passed. Native
+metrics for this change still pending.
+
+
 
 
 ## Quality gates
