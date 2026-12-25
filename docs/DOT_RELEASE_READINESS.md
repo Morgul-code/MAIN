@@ -55,8 +55,26 @@ The latest candidate adds [local search coverage](DOT_SEARCH_COVERAGE.md)
 and [explicit unconfirmed-memory handling](DOT_EXPLICIT_RECALL.md).
 Offline production-dialogue regression passed 5/5, including the
 corrected source-card count assertion and new no-result guard.
-A new free native run is needed for this combined candidate; the previously
-verified source and metrics above are still the most recent macOS result.
+Combined candidate 9df270dd8bc62241236cd96c6745a293cf813e6e
+([run 51766055451](https://github.com/Morgul-code/MAIN/actions/runs/51766055451))
+did allocate a native Mac. The signed release build and two-process restart
+passed, including the actual Client explicit recall with no model/write.
+The native test runner reported 239 tests / 52 suites, one failed assertion
+and one opt-in live test skipped: the old ContextTests packing assertion
+expected four silently truncated 600-character records. The new safety
+contract intentionally returns complete local source cards instead. The
+test is replaced by two checks, preserving the four-record budget for
+short complete JSON and requiring no generator payload for long rows.
+All five native dialogue tests, scripted embedding recovery and
+MemorySearchTests passed; SwiftUI built. The real isolated model/historical
+step was gated off by that one failed assertion, so no new native retrieval
+metrics or all-green claim. 2176802 remains the last fully verified native
+source. [Developer matrix](DOT_METAMORPHIC_MEMORY.md): frozen 160 lexical probes,
+136/160 baseline and 157/160 after general typed corrections; 48/48
+mandatory permission checks unchanged, all 100 previous lexical cases
+unchanged. 51/51 portable tests passed. This is not a native or independent
+acceptance result. The corrected packing test verifies the original budget
+and the new no-truncation behavior.
 
 
 

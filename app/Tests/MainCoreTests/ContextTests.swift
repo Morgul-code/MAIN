@@ -49,9 +49,18 @@ import Testing
         #expect(throws: DomainError.forbidden) { try shared.validate() }
         local.audience = account
         #expect(throws: DomainError.forbidden) { try local.validate() }
+        // Preserve the original four-record budget for complete short rows.
+        // Long selected rows may no longer be silently clipped.
+        let short = try fixtures((1...10).map { Draft("Макет \($0) " + String(repeating: "я", count: 120)) })
+        let packed = PersonalContext.retrieve("Макет", records: short, mode: .local)
+        #expect(packed.ids.count == 4 && packed.clarification == nil && packed.sources.count == 4)
+        let encoded = try #require(JSONSerialization.jsonObject(with: Data(packed.payload.utf8)) as? [[String: String]])
+        #expect(encoded.count == 4 && Set(encoded.compactMap { $0["text"] }) ==
+                Set(short.filter { packed.ids.contains($0.id) }.compactMap { $0.current?.text }))
         let many = try fixtures((1...10).map { Draft("Макет \($0) " + String(repeating: "я", count: 600)) })
         let selected = PersonalContext.retrieve("Макет", records: many, mode: .local)
-        #expect(selected.ids.count == 4 && !selected.payload.contains(String(repeating: "я", count: 361)))
+        #expect(selected.ids.isEmpty && selected.payload.isEmpty && selected.clarification != nil)
+        #expect(selected.sources.count == 4 && Set(selected.sources.map(\.id)).isSubset(of: Set(many.map(\.id))))
     }
 
     @Test func contradictionsAndHypotheses() throws {

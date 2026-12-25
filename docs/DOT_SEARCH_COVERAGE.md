@@ -59,7 +59,9 @@ python3 scripts/dot_portable_dialogue.py
 All portable adapters are synthetic. The dialogue adapter explicitly
 denies every cloud and real HTTP route and excludes candidate extraction;
 it preserves the production local streaming and archive logic. The native
-cloud-authorization/coverage and actual SwiftUI build are pending.
+cloud-authorization/coverage tests and actual SwiftUI build passed in
+[run 51766055451](https://github.com/Morgul-code/MAIN/actions/runs/51766055451).
+Visual operation on the owner's physical device remains unverified.
 
 The old candidate 71dabf8's real pinned model rerun already passed 6/6
 (5.346 s) on Linux with long-document lexical recovery and a local source

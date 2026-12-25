@@ -99,6 +99,19 @@ struct Examples {
     source_tests = (TESTS / 'DotSourceNavigationTests.swift').read_text()
     source_tests = source_tests[:source_tests.index('    @MainActor @Test func workspaceSourceCannotBeReusedAfterRevocationOrReconnect')] + '}\n'
     (work / 'tests/DotSourceNavigationTests.swift').write_text(source_tests)
+    # Exercise exact packing/privacy budget case; only fixture construction is
+    # adapted because the portable environment lacks the native policy store.
+    context_tests = (TESTS / 'ContextTests.swift').read_text()
+    budget = between(context_tests, '        // Preserve the original four-record budget', '    @Test func contradictionsAndHypotheses')
+    (work / 'tests/ContextPackingTests.swift').write_text("""import Foundation
+import MainDomain
+import Testing
+@testable import MainCore
+@MainActor struct ContextPackingTests {
+    private func fixtures(_ data: [Draft]) throws -> [Record] { try Examples().snapshot(data).records }
+    @Test func completeRowsOrLocalCards() throws {
+""" + budget + '}\n')
+    shutil.copyfile(TESTS / 'DotMetamorphicMemoryTests.swift', work / 'tests/DotMetamorphicMemoryTests.swift')
     (work / 'Package.swift').write_text('''// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name:"PortableMAIN", targets:[.target(name:"MainDomain",path:"domain"),

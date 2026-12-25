@@ -189,4 +189,61 @@ extension TypedEvidenceTests {
             #expect(Set(result.ids) == Set(expected.map { rows[$0].id }), Comment(rawValue: question))
         }
     }
+    @Test func pastActionTimeRequiresTheSameActionOwnerAndTemporalValue() throws {
+        let q = "Когда я подписал договор?"
+        let proof = EvidenceSufficiency(q)
+        #expect(proof.relation == .pastEvent)
+        for text in ["Я подписал договор.", "Я подписал договор. Вечером прочитал письмо.",
+                     "Коллега подписал договор в пятницу.", "Я не подписал договор в пятницу.",
+                     "Я подписал заявление в пятницу. Договор лежит на столе."] {
+            #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
+        }
+        #expect(proof.permits(SearchTerms(Draft("Я подписал договор в пятницу."))))
+        let received = EvidenceSufficiency("Когда мне вручили медаль?")
+        #expect(received.relation == .pastEvent)
+        #expect(!received.permits(SearchTerms(Draft("Мне вручили медаль на церемонии."))))
+        #expect(!received.permits(SearchTerms(Draft("Брату вручили медаль в мае."))))
+        #expect(received.permits(SearchTerms(Draft("Мне вручили медаль в мае."))))
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Я подписал договор."), Draft("Я подписал заявление в пятницу.")]).records
+        #expect(PersonalContext.retrieve(q, records: rows, mode: .local, now: f.now) == .empty)
+    }
+
+    @Test func namedEventRequiresItsOwnSubject() throws {
+        let proof = EvidenceSufficiency("В какой день заседание комиссии?")
+        #expect(proof.relation == .eventTime)
+        #expect(!proof.permits(SearchTerms(Draft("Заседание клуба в четверг."))))
+        #expect(proof.permits(SearchTerms(Draft("Заседание комиссии в пятницу."))))
+    }
+    @Test func alternateSlotGrammarStillRequiresRequestedValueAndSubject() throws {
+        let cases: [(String, EvidenceSufficiency.Relation, String, String)] = [
+            ("Сколько стоят мои глиняные кувшины?", .price,
+             "Мои глиняные кувшины стоят 900 рублей.", "У меня три глиняные кувшина."),
+            ("Какой высоты мой шкаф?", .dimension,
+             "Высота моего шкафа 190 см.", "Высота моего стола 80 см."),
+            ("Где лежит синяя перчатка?", .storage,
+             "Синяя перчатка лежит в сумке.", "Красная перчатка лежит в ящике."),
+            ("Сколько фарфоровых блюдец у меня?", .count,
+             "У меня пять фарфоровых блюдец.", "У брата пять стеклянных блюдец.")
+        ]
+        for (question, relation, positive, negative) in cases {
+            let proof = EvidenceSufficiency(question)
+            #expect(proof.relation == relation, "\(question)")
+            #expect(proof.permits(SearchTerms(Draft(positive))), "\(positive)")
+            #expect(!proof.permits(SearchTerms(Draft(negative))), "\(negative)")
+        }
+    }
+    @Test func broadTransactionRequiresOwnerObjectAndNamedVenue() throws {
+        for question in ["Что я покупаю в мастерской?", "Какие товары я покупаю в мастерской?"] {
+            let proof = EvidenceSufficiency(question)
+            #expect(proof.relation == .ownerTransaction)
+            #expect(proof.permits(SearchTerms(Draft("В мастерской я покупаю льняную ткань."))))
+            for text in ["В мастерской я продаю льняную ткань.", "В мастерской мой брат покупает льняную ткань.",
+                         "Я покупаю льняную ткань в магазине.", "Я покупаю в мастерской.", "В мастерской я не покупаю ткань."] {
+                #expect(!proof.permits(SearchTerms(Draft(text))), "\(text)")
+            }
+        }
+        let restricted = EvidenceSufficiency("Какие льняные ткани я покупаю?")
+        #expect(!restricted.permits(SearchTerms(Draft("Я покупаю шерстяную ткань."))))
+    }
 }

@@ -7,7 +7,7 @@ import Foundation
 struct EvidenceSufficiency {
     enum Relation: Equatable {
         case attribute, age, temperature, brand, actor, donor, eventTime, location, capability, storage
-        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction
+        case mass, duration, distance, volume, price, onset, restrictedCategory, cause, dimension, income, count, ownerTransaction, pastEvent
     }
     let relation: Relation?
     let subject: Set<String>
@@ -26,8 +26,8 @@ struct EvidenceSufficiency {
     private static func quantity(_ unit: String) -> String {
         #"(?<![\p{L}\d:])"# + number + #"(?:\s+"# + number + #")*\s*(?:"# + unit + #")(?![\p{L}\d])"#
     }
-    private static let temporalHead = #"^(?:когда|во сколько|в котором часу|на какой день|на какую дату|на какой месяц|в каком (?:году|месяце)|какого числа|с какого года)\b"#
-    private static let event = #"\b(?:собеседован\w*|интервью|экзамен\w*|зачет\w*|встреч\w*|созвон\w*|консультац\w*|тренировк\w*|заняти\w*|семинар\w*)\b"#
+    private static let temporalHead = #"^(?:когда|во сколько|в котором часу|на какой день|в какой день|на какую дату|на какой месяц|в каком (?:году|месяце)|какого числа|с какого года)\b"#
+    private static let event = #"\b(?:собеседован\w*|интервью|экзамен\w*|зачет\w*|встреч\w*|созвон\w*|консультац\w*|тренировк\w*|заняти\w*|семинар\w*|репетиц\w*|спектакл\w*|концерт\w*|лекци\w*|заседани\w*)\b"#
     private static let unknown = #"\b(?:неизвест\w*|не указан\w*|не указыва\w*|не записан\w*|не помню|не знаю|нет данных|без данных|без указания|не уточнен\w*|не сообщен\w*)\b"#
     private static let whereValue = #"\b(?:в|во|на|у|около|рядом с|возле|под|между|через|из)\s+(?!\d|рубл|минут|час|день|сумм|подарок|прошл|будущ|этом)[а-яa-z][а-яa-z-]+"#
     private static let onset = #"\b(?:начал[аи]?|начина\w*|приступил[аи]?|стал[аи]? заниматься|впервые|с тех пор)\b"#
@@ -48,6 +48,10 @@ struct EvidenceSufficiency {
         // Extract syntactic objects, not arbitrary top-ranked tokens. Only
         // explicit subjects are hard anchors; unparsed subjects stay unknown.
         let temporal = Self.matches(Self.temporalHead, q)
+        // A past action asks for its own time, not any topical date.
+        // Narrow explicit subject/recipient forms only; no inferred actor.
+        let past = temporal ? Intent.capture(#"^когда (я|мне) ([а-я-]+?)(?:ла|ли|л)\s+([^?!,;]+)$"#,
+                                              q.trimmingCharacters(in: CharacterSet(charactersIn: "?"))) : nil
         let eventValues: [String]
         if Self.matches(#"^(?:в каком году|с какого года)"#, q) {
             eventValues = [#"\b(?:19|20)\d{2}\b"#]
@@ -66,17 +70,22 @@ struct EvidenceSufficiency {
             (.mass, #"^(?:сколько вес\w*|какой вес|какова масса|сколько килограмм\w*)\b"#, #"кг|килограмм\w*|г|грамм\w*|тонн\w*"#),
             (.duration, #"^(?:сколько (?:минут|часов|секунд|времени)|как долго|какая (?:длительность|продолжительность))\b"#, #"минут\w*|час(?:а|ов)?|секунд\w*|дне[йм]|день|дня|недел\w*|месяц\w*"#),
             (.distance, #"^(?:сколько (?:метров|километров)|какое расстояние)\b"#, #"км|километр\w*|метр\w*|м"#),
-            (.dimension, #"^(?:(?:какая|каков[аы]?|какие) (?:длина|ширина|высота|толщина|габариты))\b"#, #"мм|см|м|км|миллиметр\w*|сантиметр\w*|метр\w*|километр\w*|дюйм\w*"#),
+            (.dimension, #"^(?:(?:какая|каков[аы]?|какие) (?:длина|ширина|высота|толщина|габариты)|какой (?:длины|ширины|высоты|толщины))\b"#, #"мм|см|м|км|миллиметр\w*|сантиметр\w*|метр\w*|километр\w*|дюйм\w*"#),
             (.income, #"^(?:сколько (?:мне |я )?(?:платят|зарабатыва\w*|заработа\w*|получаю)|какую сумму (?:я )?заработа\w*|како\w* (?:доход|зарплата|оклад|гонорар))\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#),
             (.volume, #"^(?:како\w* (?:объем|вместимость|емкость)|сколько литров)\b"#, #"мл|литр\w*|л|гб|gb|тб|tb"#),
-            (.price, #"^(?:сколько (?:я )?(?:стои\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
+            (.price, #"^(?:сколько (?:я )?(?:сто(?:и|я)\w*|заплати\w*|отдал\w*|плачу|потрат\w*|денег)|как\w* (?:цен\w*|стоимост\w*)|во сколько (?:обош\w*|обход\w*)|почем)\b"#, #"руб(?:\.|л\w*)?|евро|доллар\w*|копе\w*|₽|€|\$"#)
         ]
         let measure = measured.first { Self.matches($0.1, q) }
         let countObject = Self.first(#"^сколько у (?:меня|нас) ([^?!,;]+)"#, q)
+            ?? Self.first(#"^сколько ([^?!,;]+?) у (?:меня|нас)\??$"#, q)
         let cause = Self.matches(#"^(?:почему|по какой причине|из-за чего)\b"#, q)
         let categoryQuery = Intent.capture(#"^что (?:я )?(выращива\w*|готовл\w*|ем|покупа\w*|собира\w*) из ([а-я-]+)"#, q)
-        let transaction = Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
-        var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q)
+        // A generic "what goods" query asks for a transaction object, not
+        // a literal word "goods". Preserve an explicitly named venue.
+        let broadTransaction = Intent.capture(#"^(?:что|какие (?:товары|вещи|предметы)|какую продукцию) я (продаю|покупаю)(?: (?:на|в|через) ([^?!,;]+))?\??$"#, q)
+        let transaction = broadTransaction.map { [$0[1], $0[0]] }
+            ?? Intent.capture(#"^ка(?:кие|кую|кой|кое)\s+([^?!,;]+?)\s+я (продаю|продал[аи]?|покупаю|купил[аи]?|приобрел[аи]?)\b"#, q)
+        var phrase = countObject ?? transaction?.first ?? Self.first(Self.possessive, q) ?? past?.last
         if phrase == nil, let measure, [.mass, .volume, .price, .temperature, .dimension].contains(measure.0) {
             phrase = Self.first(measure.1 + #"\s*(?:у |в |за |моего |моей )?([^?!,;]+)"#, q)
         }
@@ -86,13 +95,16 @@ struct EvidenceSufficiency {
         if phrase == nil, temporal && Self.matches(Self.onset,q) {
             phrase = Self.first(Self.onset + #"\s+(?:заниматься |изучать |посещать |ходить на |учить )?([^?!,;]+)"#, q)
         }
-        let actionObject = #"\b(?:храню|хранится|хранятся|купил[аи]?|покупаю|подарил[аи]?|подарили|вручил[аи]?|вручили)\s+(?:мне |нам |я )?([^?!,;]+)"#
+        let actionObject = #"\b(?:храню|хранится|хранятся|лежит|лежат|держу|купил[аи]?|покупаю|подарил[аи]?|подарили|вручил[аи]?|вручили)\s+(?:мне |нам |я )?([^?!,;]+)"#
         if phrase == nil { phrase = Self.first(actionObject, q) }
         if phrase == nil {
             phrase = Self.first(#"\b(?:цвет\w*|расцветк\w*|окраск\w*|марк\w*|бренд\w*|температур\w*|владелец|владелиц\w*|преподавател\w*|учител\w*)\s+([^?!,;]+)"#, q)
         }
         if phrase == nil {
             phrase = Self.first(Self.event + #"\s+(?:в|во|по|с|у|на)\s+([^?!,;]+)"#, q)
+        }
+        if phrase == nil, temporal {
+            phrase = Self.first(Self.event + #"\s+([^?!,;]+)"#, q)
         }
         if let p = phrase {
             phrase = p.components(separatedBy: "?").first
@@ -104,6 +116,13 @@ struct EvidenceSufficiency {
         var r: Relation? = nil, patterns: [String] = [], predicate: String? = nil
         if temporal && Self.matches(Self.onset, q) {
             r = .onset; predicate = Self.onset
+            patterns = eventValues
+        } else if let past, past.count == 3, past[0] == "я" || ["подар", "вруч"].contains(where: past[1].hasPrefix) {
+            r = .pastEvent
+            let action = NSRegularExpression.escapedPattern(for: past[1]) + #"(?:ла|ли|л)\b"#
+            let actor = past[0]
+            predicate = #"\b(?:"# + actor + " " + action +
+                "|" + action + " " + actor + ")"
             patterns = eventValues
         } else if temporal, let e = Self.first("(" + Self.event + ")", q) {
             r = .eventTime; predicate = "\\b" + NSRegularExpression.escapedPattern(for: String(e.prefix(min(e.count, 6)))) + #"\w*\b"#
@@ -140,6 +159,12 @@ struct EvidenceSufficiency {
             r = .ownerTransaction
             // A familiar product or venue is not proof of buying/selling it.
             // These are direction-sensitive verbs; never treat sell as buy.
+            if broadTransaction != nil {
+                // A stated first-person predicate alone or a venue is not
+                // an object. Accept a direct following content phrase only.
+                patterns = [#"\b"# + NSRegularExpression.escapedPattern(for: transaction[1]) +
+                    #"\s+(?!(?:на|в|во|у|по|через|для|с|от|к|обычно|часто|редко|иногда|много|мало|сегодня|завтра|сейчас|всегда|ничего|что-то|кое-что)\b)[а-яa-z][а-яa-z-]+\b"#]
+            }
             switch transaction[1] {
             case "продаю": predicate = #"\bпродаю\b"#
             case "покупаю": predicate = #"\bпокупаю\b"#

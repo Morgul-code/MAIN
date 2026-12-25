@@ -47,7 +47,10 @@ blocked record exists.
   one opt-in real-model test skipped. Total 56 executed portable tests.
 - Native synthetic restart smoke extended to exercise actual Client.submit
   with no provider running, checking no operation, no receipt, no source
-  and no journal/cursor/queue change. Pending macOS execution.
+  and no journal/cursor/queue change. Native signed restart actually passed in
+  [run 51766055451](https://github.com/Morgul-code/MAIN/actions/runs/51766055451),
+  as did all five native dialogue tests. The full suite still had one
+  unrelated obsolete packing assertion; see release readiness.
 - MainApp SwiftUI, PersonalClient and M1Smoke source syntax parsed on Linux;
   this is not a native typecheck or UI test.
 
