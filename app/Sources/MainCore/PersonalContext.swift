@@ -11,8 +11,38 @@ package struct PersonalContext: Equatable, Sendable {
         package let id: UUID
         package let reference, label, provenance: String
         package let tentative: Bool
+        fileprivate let owner: UUID
+        fileprivate let revision: Int
+        fileprivate let mode: Mode
+        fileprivate let registration: String?
+        fileprivate var scope: UUID?
+        fileprivate var generation: Int?
+        fileprivate var session: UUID?
+
+        // The provenance label is not an authority or a model-controlled link.
+        // Resolve only the exact live origin in the same workspace generation.
+        func resolve(records: [Record], owner: UUID, scope: UUID, generation: Int,
+                     mode: Mode, audience: String?, session: UUID? = nil, now: Date) -> Record? {
+            guard self.owner == owner, self.scope == scope, self.generation == generation,
+                  self.mode == mode, mode != .demo,
+                  mode != .cloud || (registration != nil && registration == audience &&
+                                     self.session != nil && self.session == session),
+                  records.allSatisfy({ $0.owner == owner }) else { return nil }
+            return PersonalContext.authorizedRows(records, mode: mode, audience: audience, now: now)
+                .first { $0.0.id == id && $0.0.revision == revision }?.0
+        }
     }
     private(set) var sources: [Source] = []
+
+    func bindingSources(scope: UUID, generation: Int, session: UUID? = nil) -> Self {
+        var copy = self
+        for index in copy.sources.indices {
+            copy.sources[index].scope = scope
+            copy.sources[index].generation = generation
+            copy.sources[index].session = session
+        }
+        return copy
+    }
     private let destination: Mode?
     private let registration: String?
     package static let empty = PersonalContext(ids: [], payload: "", clarification: nil, destination: nil, registration: nil)
@@ -131,7 +161,8 @@ package struct PersonalContext: Equatable, Sendable {
             return Source(id: row.id, reference: Intent.reference(row) + " · версия \(row.revision)",
                           label: d.kind.rawValue + " · " + d.confidence.rawValue,
                           provenance: d.source + " · " + Intent.dateText(d.observed),
-                          tentative: d.kind == .hypothesis)
+                          tentative: d.kind == .hypothesis, owner: row.owner, revision: row.revision,
+                          mode: mode, registration: mode == .cloud ? audience : nil)
         }
         return result
     }

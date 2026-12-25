@@ -25,6 +25,22 @@ import Observation
         libraryOpen = true
     }
 
+    func openMemorySource(_ source: PersonalContext.Source) {
+        guard !locked else { return }
+        let account = chat.provider as? PlanProvider
+        guard let workspace, let record = workspace.recordForSource(source, mode: mode, audience: account?.audience,
+                                                                        session: account?.sessionID),
+              let data = record.current else {
+            actionMessage = "Источник изменился, недоступен или больше не разрешён. Сверьте актуальные записи в разделе «Память»."
+            return
+        }
+        panel.switchTo(data.isTask ? .tasks : .memories)
+        panel.select(record)
+        panel.message = "Источник ответа · версия \(record.revision). Открыто для просмотра."
+        actionMessage = nil
+        libraryOpen = true
+    }
+
     func togglePrivate() {
         guard !locked, chat.draft.isEmpty, chat.exchanges.isEmpty else { return }
         conversation = Conversation()

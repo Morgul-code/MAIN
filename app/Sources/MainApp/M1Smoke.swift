@@ -46,7 +46,23 @@ import MainDomain
                   ws.records.contains(where: { $0.current?.text == "Тестовый проект «Орион»" }),
                   ws.journal.contains(where: { $0.result == .cancelled && $0.verb == .removeTask }),
                   create || client.chat.exchanges.isEmpty else { throw DomainError.damaged }
-            await ws.offline()
+            if !create {
+                client.chat.reset(to: client.local)
+                guard let context = await ws.evidence("Тестовый проект Орион", mode: .local, audience: nil,
+                                                       session: nil, useVectors: false, isCurrent: { true }),
+                      let source = context.sources.first,
+                      ws.record(source.id)?.current?.text == "Тестовый проект «Орион»" else { throw DomainError.missing }
+                let cursor = ws.cursor, journal = ws.journal.count
+                client.openMemorySource(source)
+                guard client.libraryOpen, client.panel.current?.id == source.id, !client.panel.editing,
+                      ws.cursor == cursor, ws.journal.count == journal, ws.queue.isEmpty, ws.approval == nil
+                else { throw DomainError.damaged }
+                client.libraryOpen = false
+                await ws.offline()
+                client.openMemorySource(source)
+                guard !client.libraryOpen, client.actionMessage != nil else { throw DomainError.damaged }
+                print("PASS local source navigation · matching live version only, no write, no model")
+            } else { await ws.offline() }
             if !create {
                 // Exercise the real chat entry point after a process restart,
                 // using persisted journal metadata with no provider running.

@@ -215,6 +215,9 @@ struct Content: View {
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     Text(verbatim: source.reference + " · " + source.label)
                                                     Text(verbatim: source.provenance).foregroundStyle(Theme.secondary)
+                                                    Button("Открыть источник") { main.openMemorySource(source) }
+                                                        .buttonStyle(.link).disabled(main.locked)
+                                                        .accessibilityHint("Открывает проверенную запись на Mac, без запроса к модели")
                                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                             }
                                         }.font(.caption).textSelection(.enabled)

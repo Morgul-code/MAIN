@@ -1,0 +1,42 @@
+# Verified source navigation
+
+The chat already showed local provenance labels, but they were not actionable.
+The owner could see a record reference and version without being able to open
+the exact source directly. Copying a short ID into search can be ambiguous.
+
+Each genuine retrieval source now carries internal origin metadata: owner,
+record ID/revision, destination and registration. The workspace binds these
+sources to a fresh in-memory instance identifier, current generation and
+provider session. These fields are neither part of the model payload nor of
+saved chat. The new "Открыть источник" button is produced by trusted UI code,
+not from any text returned by a model.
+
+Opening a source resolves its full ID against the workspace's usable records,
+rechecks owner, instance, generation, version, mode, cloud registration/session,
+current authorization, expiry, blocked categories and pending/derived state.
+No fetch, inference, new permission, mutation or receipt is issued. If changes,
+reconnection, expiry or revocation render a source stale, the UI refuses and
+points to the owner-controlled memory section rather than selecting a different
+record with the same short ID. Selecting a valid source opens its details, not
+an edit or approval; any later user editing still goes through existing policy.
+
+## Evidence
+
+Signed Linux Swift 6.4.2 isolated portable test: 23/23 tests passed, including
+the new source-resolution group (wrong workspace/generation, owner, mode,
+registration and session; missing/duplicate/deleted/revoked/expired records;
+revision change; exact smoke query). Existing lexical diagnostics remain
+86/86 relevant records and 20/20 empty, with no change to any retrieval ranking
+or frozen label. The extra source metadata is absent from the model payload.
+App and workspace Swift sources passed frontend syntax parsing.
+
+Native integration tests verify exact source, no operation, block during
+approval, cancellation, edit, revocation/repermission, disconnect and new
+workspace. The signed two-process smoke now additionally invokes the actual
+client source-opening entry point against a synthetic record, checks correct
+panel selection and unchanged cursor/journal/queue, then verifies refusal
+after disconnection. Native runtime and UI compilation are pending; portable
+evidence does not establish these results.
+
+This improvement makes evidence inspection more practical; it does not
+resolve historical retrieval acceptance or authorize personal data.

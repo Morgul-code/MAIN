@@ -69,6 +69,8 @@ private struct Replica: Codable {
     package private(set) var receipt: ActionReceipt?
     private var replacing: UUID?
     package let search = MemorySearch()
+    // Never persist a source navigation capability across workspace instances.
+    private let sourceScope = UUID()
     package var usedSemanticSearch: Bool { search.usedVectors }
     package private(set) var generation = 0 {
         didSet { search.invalidate(usableRecords) }
@@ -93,7 +95,14 @@ private struct Replica: Codable {
               rows == usableRecords else { search.clear(); return nil }
         let fresh = PersonalContext.allowed(question, records: rows, mode: mode, audience: audience, now: Date())
         guard Set(context.ids).isSubset(of: Set(fresh.map { $0.0.id })) else { search.clear(); return nil }
-        return context
+        return context.bindingSources(scope: sourceScope, generation: version, session: session)
+    }
+
+    package func recordForSource(_ source: PersonalContext.Source, mode: Mode,
+                                 audience: String?, session: UUID? = nil, now: Date = Date()) -> Record? {
+        guard !busy, approval == nil else { return nil }
+        return source.resolve(records: usableRecords, owner: keys.owner, scope: sourceScope,
+                              generation: generation, mode: mode, audience: audience, session: session, now: now)
     }
 
     package init(directory: URL, keys: ProfileKeys, server: any ServerConnection) throws {
