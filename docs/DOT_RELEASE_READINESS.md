@@ -3,12 +3,12 @@
 2026-12-25. This branch is a synthetic-data local alpha, **not approved for
 personal data, real external operations, or M4**. Branch is separate
 from main. Latest completed native run as of this report:
-[51706121088](https://github.com/Morgul-code/MAIN/actions/runs/51706121088),
-commit 00fb7d7d21bf506918efbd5d47ace4174d0116d8.
+[51713193732](https://github.com/Morgul-code/MAIN/actions/runs/51713193732),
+commit 95c4ccd4c981854cd1c59d7414bf24b9cbc720bf.
 
 ## Verified technical advances
 
-- 205 tests in 45 suites vs baseline 159 tests/4 failures, same native
+- 212 tests in 49 suites vs baseline 159 tests/4 failures, same native
   macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
   and restart with synthetic state passed; no physical MacBook test.
 - Retrieval: deterministic Russian inflection, subject/predicate/typed
@@ -19,6 +19,9 @@ commit 00fb7d7d21bf506918efbd5d47ace4174d0116d8.
 - Independent arithmetic oracle matched Planner.place in 250 varied
   synthetic cases. Read-only conversational calculations now share travel,
   buffer and active-block constraints with the actual validator.
+- Exact read-only card lookup in actual app, no generator. Dependency graph
+  handles cycles, stale/queued/revoked parents and 512-node shared DAG (9 ms
+  on CI Mac); pending deletion suspends personalization.
 - Local operation status, source permission/revocation, oversize backup
   recovery and explicit omitted plan items tested on native Mac runner.
 - Two experimental verification methods rejected: Qwen3 1.7B partial

@@ -50,3 +50,11 @@ fixture's kind (preference) to create a legitimate same-title collision
 between different record kinds. The same collision and permission assertions
 remain. Native hybrid evaluation was skipped because of the fixture error.
 A new native run is required before marking the whole suite green.
+
+## Successful native retry
+
+Run [51713193732](https://github.com/Morgul-code/MAIN/actions/runs/51713193732)
+at 95c4ccd4c981854cd1c59d7414bf24b9cbc720bf: 212 tests in 49 suites passed,
+including DotExactMemoryTests and DotExactWorkspaceTests. Signed release and
+two-process create/verify passed; actual smoke log confirmed exact saved card
+in actual chat with no generator. Historical M3.3 hybrid metrics unchanged.

@@ -48,3 +48,14 @@ its descendants. Cycle, identity, scope/revision tests passed. Actual
 native workspace entry point, persistence policy and full historical
 hybrid recheck are pending. The initial recursion was inspected, not
 run on a pathological 512-node input.
+
+## Native verification
+
+Run [51713193732](https://github.com/Morgul-code/MAIN/actions/runs/51713193732),
+commit 95c4ccd4c981854cd1c59d7414bf24b9cbc720bf: 212/212 tests (49 suites).
+DotEvidenceGraphTests and DotPendingEvidenceTests passed; the 512-node
+graph measured 9.00 ms on this runner. Signed bundle and synthetic
+two-process restart passed. Real isolated four-corpus retrieval unchanged:
+historical 65/108 exact, 64/90 recall, 64/72 positive precision, 64/87 overall,
+21/36 correct empty; opened development 176/178 exact, 143/145 recall,
+68/68 empty, zero false rows. Historical M3.3 remains failed.
