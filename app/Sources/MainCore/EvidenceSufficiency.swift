@@ -19,6 +19,7 @@ struct EvidenceSufficiency {
     private let ownerAction: String?
 
     private static let possessive = #"\b(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших)\s+([^?!,;]+)"#
+    private static let possessivePrefix = #"^(?:мой|моя|мое|мои|моего|моей|мою|моих|моем|моим|моими|наш|наша|наше|наши|нашего|нашей|наших|нашему|нашим|нашими|нашем|нашу)\s+"#
     private static let reference = #"\b(?:его|ее|их|она|он|они|этот|эта|это|эти|туда|там)\b"#
     private static let stop = SearchTerms.tokens("который который мне нужен какой размер марка бренд цвет температура возраст год вес объем цена срок модель имя любимый находиться сегодня завтра именно где когда купить покупать хранить подарок дарить храниться название называться уметь операция способность весить масса длиться продолжаться занимать стоимость стоить заплатить за цена объем вместимость емкость")
     // Distinguish units from arbitrary numerals and clock readings. Number
@@ -142,6 +143,12 @@ struct EvidenceSufficiency {
         }
         if let p = phrase {
             phrase = p.components(separatedBy: "?").first
+        }
+        // Possessive adjectives describe ownership, not a second subject.
+        // Normalize them only for the new literal slots before tokenization,
+        // where a genitive (e.g. "моей") otherwise survives as a noun key.
+        if sizeObject != nil || breedObject != nil || contained != nil {
+            phrase = phrase?.replacingOccurrences(of: Self.possessivePrefix, with: "", options: .regularExpression)
         }
         let words = SearchTerms.tokens(phrase ?? "").subtracting(Self.stop)
         explicitSubject = words.isEmpty ? nil : phrase

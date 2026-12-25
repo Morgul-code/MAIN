@@ -462,6 +462,8 @@ extension TypedEvidenceTests {
     @Test func literalSizeDoesNotTreatPriceOrDistanceAsDimension() {
         let q = EvidenceSufficiency("Какой размер моей толстовки?")
         #expect(q.relation == .size)
+        #expect(q.subject == EvidenceSufficiency("Какой размер толстовки?").subject)
+        #expect(!q.permits(SearchTerms(Draft("Моя рубашка размера L."))))
         #expect(!q.permits(SearchTerms(Draft("Толстовку я купил за 6300 рублей."))))
         #expect(!q.permits(SearchTerms(Draft("В толстовке я пробежал 20 м."))))
         #expect(!q.permits(SearchTerms(Draft("Размер скидки на толстовку 35%."))))
