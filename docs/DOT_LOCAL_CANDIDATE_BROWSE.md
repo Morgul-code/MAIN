@@ -33,3 +33,12 @@ unchanged. Native workspace/UI build verification remains required. The native i
 checks local card resolution, no model request, no write, no archived
 exchange, grant revocation and offline behavior, and direct proposal
 rejection for the four read-only command categories.
+
+Separate actual portable scripted-HTTP dialogue regression passed 6/6:
+new `/поиск` test confirms authorized candidate cards, ordinary valid
+evidence cannot bypass explicit-command dispatch, zero provider calls
+for a direct command, no saved dialogue, and a later normal provider
+request contains neither candidate record nor command. All prior five
+dialogue regressions remain intact. Seven changed native Swift files
+also passed syntax parsing with Swift 6.4.2 (not macOS typechecking).
+Native build and workspace integration remain pending.

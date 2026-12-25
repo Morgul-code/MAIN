@@ -162,4 +162,35 @@ import Testing
         #expect(!json.contains(PersonalContext.unconfirmedRecall) && !json.contains(question))
         #expect(SavedDialogue.eligible(chat, confidential: false).map(\.question) == [ordinary[0]])
     }
+
+    @Test func explicitBrowseNeverReachesProviderOrSavedHistory() async throws {
+        let f = Examples()
+        let rows = try f.snapshot([Draft("Учебный проект называется Меридиан.")]).records
+        let question="/поиск учебный проект"
+        #expect(PersonalContext.retrieve(question,records:rows,mode:.local,now:f.now) == .empty)
+        let candidate=PersonalContext.candidateReply("учебный проект",records:rows,mode:.local,now:f.now)
+        #expect(candidate.sources.map(\.id)==[rows[0].id])
+        let http=StubHTTP(); try http.localCatalog()
+        let provider=LocalProvider(endpoint:LocalProvider.origin,http:http);try await provider.check()
+        let chat=Dialogue(provider)
+        chat.localReply(question,candidate.answer,sources:candidate.sources)
+        #expect(chat.exchanges.last?.localOperation==true && chat.exchanges.last?.contextCount==1)
+        #expect(SavedDialogue.eligible(chat,confidential:false).isEmpty)
+        // Bypass normal UI dispatch as an adversarial test. Even a supplied
+        // confirmed evidence payload cannot turn a read-only browse into chat.
+        let ordinary=PersonalContext.retrieve("Учебный проект Меридиан",records:rows,mode:.local,now:f.now)
+        #expect(!ordinary.ids.isEmpty)
+        chat.draft=question
+        #expect(chat.send(personal:ordinary)==nil && http.sent.count==1)
+        #expect(chat.exchanges.last?.localOperation==true)
+        try http.localCatalog()
+        http.linesToSend=[#"{"message":{"content":"Обычный ответ."},"done":true,"done_reason":"stop"}"#]
+        chat.draft="Расскажи анекдот"
+        await chat.send()?.value
+        let request=try #require(http.sent.last?.httpBody)
+        let json=String(decoding:request,as:UTF8.self)
+        #expect(!json.contains("Меридиан") && !json.contains(question))
+        #expect(SavedDialogue.eligible(chat,confidential:false).map(\.question)==["Расскажи анекдот"])
+    }
+
 }
