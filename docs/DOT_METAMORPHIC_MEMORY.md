@@ -72,3 +72,7 @@ portable adapter as well: four complete short records with exact JSON;
 four local source cards and zero model payload for oversized rows.
 The corrected packing test passed. Native signed bundle and restart
 already succeeded; current combined source awaits native full run.
+
+## Native confirmation
+
+Native run 51770778522 (cbd7012, job 160056130185) reproduced the lexical 157/160 variation matrix with identical per-category counts, all 48 permission checks, native test/build/restart pass. This remains developer diagnostic, not independent acceptance.

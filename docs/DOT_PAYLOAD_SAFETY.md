@@ -58,3 +58,7 @@ not a correct empty answer or a complete factual answer.
 
 No external account or personal record used. Frozen retrieval metrics
 and thresholds are unchanged. This mitigation does not close M3.3.
+
+## Native confirmation
+
+Native run 51770778522 (cbd7012, job 160056130185) passed the corrected ContextTests packing contract and all 244 test declarations (one opt-in live skip), signed build/restart and the separate live embedding suite. No clipped record sent.

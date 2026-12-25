@@ -3,18 +3,18 @@
 2026-12-25. This branch is a synthetic-data local alpha, **not approved for
 personal data, real external operations, or M4**. Branch is separate
 from main. Latest completed native run as of this report:
-[51748309417](https://github.com/Morgul-code/MAIN/actions/runs/51748309417),
-commit 2176802ee9d4483221f9b6807750a6b058c4d992 (second attempt).
+[51770778522](https://github.com/Morgul-code/MAIN/actions/runs/51770778522),
+commit cbd7012fcb8c929c4b874da712bba67d23bcf767 (second attempt, job 160056130185).
 
 ## Verified technical advances
 
-- 225 tests in 51 suites vs baseline 159 tests/4 failures, same native
+- 244 tests in 53 suites, no failures (one opt-in live test skipped in the normal run), vs baseline 159 tests/4 failures, same native
   macOS/Swift 6.4.2 toolchain. Signed build, independent process creation
   and restart with synthetic state passed; no physical MacBook test.
 - Retrieval: deterministic Russian inflection, subject/predicate/typed
   value checks, atomic alias packing, overload clarification, safe
   source inspection. Three open synthetic development corpora:
-  176/178 exact, 143/145 relevant records, 68/68 correctly empty, no false
+  175/178 exact, 142/145 relevant records, 68/68 correctly empty, no false
   rows. Pinned real local embedding; these are not independent acceptance.
 - Independent arithmetic oracle matched Planner.place in 250 varied
   synthetic cases. Read-only conversational calculations now share travel,
@@ -36,17 +36,17 @@ commit 2176802ee9d4483221f9b6807750a6b058c4d992 (second attempt).
 The model-assisted 40-case opened Linux diagnostic improved correct-empty
 70% → 95% while retaining 71.43% recall; native historical recall decreased
 because two expected causal answers are not explicitly stated in the facts.
-The additional inflection/count failure in the third native development
-set was fixed; all 48 cases now pass. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
+The previous third set had 48/48; cbd7012 introduced one inflection
+regression (lecture case ending), 47/48. This was fixed in 22c9f04 with
+48/48 actual Linux hybrid; native confirmation of the newer source remains pending. See [free review report](DOT_FREE_REVIEW_REPORT.md). Keep both metrics;
 do not infer independent acceptance from test count.
 
-The pending embedding-recovery change after the verified source is described
-in [embedding recovery](DOT_EMBEDDING_RECOVERY.md). Six portable tests
-including a live pinned local-model scenario passed; native verification
-of that change remains distinct from the completed run.
+The [embedding recovery](DOT_EMBEDDING_RECOVERY.md) change is now verified
+on native Mac: 7/7 in the explicitly enabled live suite,
+EMBEDDING_RECOVERY_NATIVE_OK; existing overflow and permission protections pass.
 A further [payload-safety correction](DOT_PAYLOAD_SAFETY.md) avoids sending
-incomplete selected records to the generator. 45/45 portable tests pass;
-native Dialogue and real embedding recovery verification pending.
+incomplete selected records to the generator. The revised packing assertion
+and native Dialogue pass in run 51770778522.
 
 The two native attempts for 71dabf8 ([run 51758417069](https://github.com/Morgul-code/MAIN/actions/runs/51758417069))
 both ended before runner allocation (jobs 160007610607 and 160019526764).
@@ -68,8 +68,8 @@ short complete JSON and requiring no generator payload for long rows.
 All five native dialogue tests, scripted embedding recovery and
 MemorySearchTests passed; SwiftUI built. The real isolated model/historical
 step was gated off by that one failed assertion, so no new native retrieval
-metrics or all-green claim. 2176802 remains the last fully verified native
-source. [Developer matrix](DOT_METAMORPHIC_MEMORY.md): frozen 160 lexical probes,
+metrics or all-green claim from that run. Subsequently cbd7012 passed
+all native test, build/restart and embedding steps in run 51770778522. [Developer matrix](DOT_METAMORPHIC_MEMORY.md): frozen 160 lexical probes,
 136/160 baseline and 157/160 after general typed corrections; 48/48
 mandatory permission checks unchanged, all 100 previous lexical cases
 unchanged. 51/51 portable tests passed. This is not a native or independent
@@ -82,7 +82,10 @@ after fixing independent clause boundaries; positive precision 87.34%,
 overall 74.19%, 22/36 correctly empty. Third development corpus 48/48
 again. Synthetic-only trace identifies 88/90 in the wider candidate
 union; it is not acceptance. 53 portable lexical tests passed. Native
-metrics for this change still pending.
+metrics for this change still pending. The prior cbd7012 native run
+produced 63/108 exact, 62/90 recall, 62/70 positive precision,
+62/85 overall precision, 21/36 empty; three development sets 175/178
+exact, 142/145 recall, 68/68 empty, no false rows, 12/12 format smoke.
 
 
 

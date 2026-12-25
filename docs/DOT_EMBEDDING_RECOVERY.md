@@ -97,3 +97,7 @@ the actual pinned Linux runtime: 6/6 passed in 5.346 s. The long row is
 found lexically and exposed only as an authorized local source card.
 The later search-coverage candidate retains this behavior; its new live
 coverage assertion awaits native testing.
+
+## Native confirmation
+
+Native run 51770778522 (cbd7012, job 160056130185) actually passed the opt-in live embedding suite: 7/7 in 4.877 seconds, EMBEDDING_RECOVERY_NATIVE_OK. Signed build/restart passed.
