@@ -40,3 +40,15 @@ evidence does not establish these results.
 
 This improvement makes evidence inspection more practical; it does not
 resolve historical retrieval acceptance or authorize personal data.
+
+## First native attempt
+
+[Run 51705434420](https://github.com/Morgul-code/MAIN/actions/runs/51705434420),
+commit f1c24bc6b6fe04c305ce3b38588d64e7fc648829, did not build. The separate
+MainApp target's smoke test could not read the MainCore PersonalContext
+sources property because its getter had internal visibility. The source
+metadata remains fileprivate; expose only the existing read-only package
+getter (setter stays private). This is not a new provider payload, permission,
+or public API. The next native run must still verify the actual workspace
+test, bundle signature and process-level source navigation before marking
+this work complete.

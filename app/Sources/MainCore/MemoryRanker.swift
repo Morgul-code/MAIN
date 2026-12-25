@@ -52,16 +52,22 @@ enum MemoryRanker {
     // Score each independent request. A rare word in one clause should not
     // displace the answer to another clause. Do not send query text to a model
     // to decide which clauses exist.
-    static func clauses(_ question: String) -> [String] {
+    private static let clauseLimit = 4
+
+    private static func allClauses(_ question: String) -> [String] {
         let parts = question.replacingOccurrences(
             of: #"(?:[,;?]\s*(?:а |и )?|\s+(?:и|а|или) )(?=(?:как\w*|где|когда|зачем|кто|что|кого|кому|кем|ч[её]м|чей|чья|ч[её]е|чьи|куда|откуда|почему|сколько|(?:у|в|во|к|на|из|о|от|по|с|для|за|под|до) (?:кого|кому|кем|что|ч[её]м|ка\w*|чего|сколько))\b)|\s+(?:и|или) (?=[a-z]{2,}\b|у |ее |домашн)"#,
             with: "\n", options: [.regularExpression, .caseInsensitive])
             .split(separator: "\n").map(String.init)
-        return Array(parts.prefix(4))
+        return parts
+    }
+
+    static func clauses(_ question: String) -> [String] {
+        Array(allClauses(question).prefix(clauseLimit))
     }
 
     static func rank(_ question: String, _ rows: [(Record, Draft)], _ now: Date,
-                     cached: [UUID: SearchTerms], similarities: [String: [UUID: Double]]) -> (hits: [Hit], ambiguous: Bool) {
+                     cached: [UUID: SearchTerms], similarities: [String: [UUID: Double]]) -> (hits: [Hit], ambiguous: Bool, exceedsBudget: Bool) {
         let generic = SearchTerms.tokens("предпочитать день место делать первый второй дом брать нравиться часто любимый получать")
         var frequency: [String: Int] = [:]
         let index = rows.map { row, draft in
@@ -185,6 +191,11 @@ enum MemoryRanker {
             }
             groups.append(EvidenceGroup(required: [first], optional: extra))
         }
-        return (pack(groups), ambiguous)
+        let required = Set(groups.flatMap { $0.required.map(\.record.id) })
+        // A partial pack must not be presented as a complete answer. The
+        // four-record budget includes both parts of every alias proof.
+        let exceedsBudget = !groups.isEmpty &&
+            (allClauses(question).count > clauseLimit || required.count > clauseLimit)
+        return (pack(groups), ambiguous, exceedsBudget)
     }
 }

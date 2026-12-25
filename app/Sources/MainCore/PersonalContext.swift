@@ -32,7 +32,7 @@ package struct PersonalContext: Equatable, Sendable {
                 .first { $0.0.id == id && $0.0.revision == revision }?.0
         }
     }
-    private(set) var sources: [Source] = []
+    package private(set) var sources: [Source] = []
 
     func bindingSources(scope: UUID, generation: Int, session: UUID? = nil) -> Self {
         var copy = self
@@ -118,6 +118,11 @@ package struct PersonalContext: Equatable, Sendable {
         let selection = MemoryRanker.rank(question, allowed, now, cached: cached, similarities: similarities)
         let best = selection.hits
         guard !best.isEmpty else { return .empty }
+        if selection.exceedsBudget {
+            return .init(ids: [], payload: "", clarification:
+                "Вопрос состоит из слишком многих частей для надёжной проверки памяти. Разделите его на несколько коротких вопросов.",
+                destination: mode, registration: audience)
+        }
         for candidate in best where candidate.data.kind == .fact {
             let d = candidate.data
             let key = d.category.rawValue + "/" + d.topic.normalized
