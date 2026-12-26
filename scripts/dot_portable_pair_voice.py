@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="main-pair-voice-") as name:
     for path in (work/'tests').glob('*.swift'):
         path.unlink()
     (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
-    for name in ('Commands', 'Conversation', 'AgentServiceReadRequest', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'AgentMemoryTool', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
+    for name in ('Commands', 'Conversation', 'AgentChatCommand', 'AgentServiceReadRequest', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'AgentMemoryTool', 'AgentLoop', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History',
                  'DualChatPair', 'TemporaryDialogue', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
@@ -58,8 +58,10 @@ enum vDSP {
     func cancel()
     func stop() async
     var failureWasClassifier: Bool { get }
+    func setPlaybackText(_ text: String)
+    func takeDetectedPhrase() -> String?
 }
-extension InterruptionInput { var failureWasClassifier: Bool { false } }
+extension InterruptionInput { var failureWasClassifier: Bool { false }; func setPlaybackText(_ text: String) {}; func takeDetectedPhrase() -> String? { nil } }
 @MainActor final class BargeInCapture: InterruptionInput {
     func start(device: String, triggered: @escaping @MainActor @Sendable () -> Void, failed: @escaping @MainActor @Sendable () -> Void) async throws { fatalError("No physical input permitted") }
     func cancel() {}
@@ -85,8 +87,9 @@ enum PiperRenderer {
 }
 ''')
     shutil.copyfile(root/'app/Tests/MainAppTests/PairVoiceTests.swift',work/'tests/PairVoiceTests.swift')
+    shutil.copyfile(root/'app/Tests/MainAppTests/SpokenFormattingTests.swift',work/'tests/SpokenFormattingTests.swift')
     detector_tests=(root/'app/Tests/MainAppTests/VoiceInterruptionTests.swift').read_text()
     (work/'tests/InterruptionDetectorTests.swift').write_text('import Testing\n@testable import MainApp\n' + between(detector_tests, 'struct InterruptionDetectorTests', '@MainActor private final class InterruptionTestInput'))
     package=(work/'Package.swift').read_text().replace('.testTarget(name:"PortableTests",dependencies:["MainCore","MainDomain"],path:"tests")','.target(name:"MainApp",dependencies:["MainCore"],path:"app"), .testTarget(name:"PortableTests",dependencies:["MainApp","MainCore","MainDomain"],path:"tests")')
     (work/'Package.swift').write_text(package)
-    subprocess.run(['swift','test','--jobs','3','--filter','PairVoiceTests|InterruptionDetectorTests',*sys.argv[1:]], cwd=work, check=True)
+    subprocess.run(['swift','test','--jobs','3','--filter','PairVoiceTests|InterruptionDetectorTests|SpokenFormattingTests',*sys.argv[1:]], cwd=work, check=True)

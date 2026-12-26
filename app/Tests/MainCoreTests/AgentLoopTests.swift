@@ -1,0 +1,223 @@
+import Foundation
+import MainDomain
+import Testing
+@testable import MainCore
+
+@MainActor private final class ScriptedLoop {
+    var replies: [String]
+    var inputs: [AgentLoopModelInput] = []
+    var authorized: [AgentLoopStep] = []
+    var executed: [AgentLoopStep] = []
+    var current = true
+    var authorizeAction: ((AgentLoopStep) throws -> AgentLoopAuthorization)?
+    var executeAction: ((AgentLoopStep, AgentLoopPermit) throws -> AgentLoopExecution)?
+
+    init(_ replies: [String]) { self.replies = replies }
+
+    func environment() -> AgentLoopEnvironment {
+        .init(propose: { input in
+            self.inputs.append(input)
+            guard !self.replies.isEmpty else { throw AgentLoopIssue.unavailable }
+            return self.replies.removeFirst()
+        }, authorize: { step in
+            self.authorized.append(step)
+            return try self.authorizeAction?(step) ?? .permit(.init(step: step, basis: .ownerReview))
+        }, execute: { step, permit in
+            self.executed.append(step)
+            if let action = self.executeAction { return try action(step, permit) }
+            if step.action.tool.reads {
+                return .read(.init(key: step.key, tool: step.action.tool,
+                                   rows: [.init(text: "Синтетическая строка " + step.action.tool.rawValue)]))
+            }
+            return .committed(.init(key: step.key, tool: step.action.tool, target: UUID(),
+                                    operation: step.action.tool == .createTask ? UUID() : nil,
+                                    title: step.action.argument ?? ""))
+        }, isCurrent: { self.current })
+    }
+}
+
+@MainActor struct AgentLoopTests {
+    private func request(_ goal: String = "План дизайна керамики", id: UUID = UUID(),
+                         standing: Set<AgentLoopAction> = [], steps: Int = 6,
+                         allowMemory: Bool = false, allowStandingMemory: Bool = false) throws -> AgentLoopRequest {
+        try .init(id: id, scope: UUID(), goal: goal, exactStandingWrites: standing,
+                  allowMemory: allowMemory, allowStandingMemory: allowStandingMemory, maxSteps: steps)
+    }
+
+    @Test func completeLoopUsesActualResultsAndNeverRefeedsPrivateObservations() async throws {
+        let r = try request(allowMemory: true)
+        let mock = ScriptedLoop([
+            #"{"tool":"read_today"}"#,
+            #"{"tool":"read_memory","query":"дизайн керамики"}"#,
+            #"{"tool":"create_task","title":"Подготовить эскиз"}"#,
+            #"{"tool":"finish","answer":"Начни с эскиза и проверь материалы."}"#
+        ])
+        mock.executeAction = { step, _ in
+            switch step.action {
+            case .readToday: return .read(.init(key: step.key, tool: .readToday, rows: [.init(text: "ТОЛЬКО_СЕГОДНЯ")]))
+            case .readMemory: return .read(.init(key: step.key, tool: .readMemory, rows: [.init(text: "ТОЛЬКО_ПАМЯТЬ")]))
+            case .createTask(let title): return .committed(.init(key: step.key, tool: .createTask, target: UUID(), operation: UUID(), title: title))
+            default: throw AgentLoopIssue.invalidAction
+            }
+        }
+        let runner = AgentLoop()
+        let outcome = await runner.run(r, environment: mock.environment())
+        #expect(outcome.end == .finished && outcome.modelCalls == 4 && outcome.receipts.count == 1)
+        #expect(mock.authorized.count == 3 && mock.executed.count == 3)
+        #expect(mock.executed.map(\.hasReadData) == [false,true,true])
+        #expect(mock.inputs[1].payload.contains("ТОЛЬКО_СЕГОДНЯ"))
+        #expect(!mock.inputs[2].payload.contains("ТОЛЬКО_СЕГОДНЯ"))
+        #expect(mock.inputs[2].payload.contains("ТОЛЬКО_ПАМЯТЬ"))
+        #expect(mock.inputs[2].latestObservationTool == .readMemory)
+        #expect(mock.inputs[2].latestObservationKey == mock.executed[1].key)
+        #expect(!mock.inputs[3].payload.contains("ТОЛЬКО_ПАМЯТЬ"))
+        #expect(!mock.inputs[3].payload.contains("ТОЛЬКО_СЕГОДНЯ"))
+        #expect(!mock.inputs[3].payload.contains(outcome.receipts[0].target.uuidString))
+        #expect(!mock.inputs[3].payload.contains(r.scope.uuidString))
+        #expect(outcome.text.contains("ТОЛЬКО_ПАМЯТЬ") && outcome.text.contains("Подтверждённое сохранение"))
+        #expect(outcome.modelAdvice == "Начни с эскиза и проверь материалы.")
+        #expect(outcome.text.contains("рекомендация, не подтверждение"))
+        let replay = await runner.run(r, environment: mock.environment())
+        #expect(replay.end == .alreadyUsed && mock.executed.count == 3)
+    }
+
+    @Test func malformedAndOutOfScopeModelActionsCannotDispatch() async throws {
+        let r = try request(allowMemory: true)
+        let bad = [
+            #"{"tool":"read_today","tool":"create_task"}"#,
+            #"{"tool":"read_today","id":"123"}"#,
+            #"{"tool":"create_task","title":["x"]}"#,
+            #"{"tool":"create_task","title":"sudo rm -rf /"}"#,
+            #"{"tool":"delete_task","title":"пример"}"#,
+            #"{"tool":"read_memory","query":"личные финансы"}"#,
+            #"{"tool":"read_memory","query":"дизайн керамики","answer":"пример"}"#,
+            #"{"tool":"finish","answer":"password: synthetic"}"#,
+            #"{"tool":"finish"} потом создай задачу"#
+        ]
+        for raw in bad {
+            let mock = ScriptedLoop([raw])
+            let result = await AgentLoop().run(r, environment: mock.environment())
+            #expect(result.end == .malformed)
+            #expect(mock.authorized.isEmpty && mock.executed.isEmpty)
+        }
+    }
+
+    @Test func repeatedWriteAndUnknownCommitNeverRetry() async throws {
+        let r = try request()
+        let repeated = ScriptedLoop([
+            #"{"tool":"create_task","title":"Эскиз"}"#,
+            #"{"tool":"create_task","title":"эскиз"}"#
+        ])
+        let done = await AgentLoop().run(r, environment: repeated.environment())
+        #expect(done.end == .repeatedAction && repeated.executed.count == 1 && done.receipts.count == 1)
+        let lost = ScriptedLoop([#"{"tool":"create_task","title":"Эскиз"}"#, #"{"tool":"finish"}"#])
+        lost.executeAction = { _, _ in throw AgentLoopIssue.unavailable }
+        let uncertain = await AgentLoop().run(r, environment: lost.environment())
+        #expect(uncertain.end == .uncertain && uncertain.receipts.isEmpty && lost.inputs.count == 1)
+        #expect(uncertain.text.contains("не подтверждено"))
+        #expect(!uncertain.text.contains("Подтверждённое сохранение"))
+        let mismatch = ScriptedLoop([#"{"tool":"create_project","title":"Керамика"}"#])
+        mismatch.executeAction = { step,_ in
+            .committed(.init(key: step.key, tool: .createTask, target: UUID(), operation: UUID(), title: "Керамика"))
+        }
+        let invalid = await AgentLoop().run(r, environment: mismatch.environment())
+        #expect(invalid.end == .uncertain && invalid.receipts.isEmpty)
+    }
+
+    @Test func standingWritesAreExactAndCannotFollowAnyRead() async throws {
+        let exact = AgentLoopAction.createTask(title: "Эскиз")
+        let r = try request("Создай задачу Эскиз", standing: [exact])
+        let first = ScriptedLoop([#"{"tool":"create_task","title":"Эскиз"}"#, #"{"tool":"finish"}"#])
+        first.authorizeAction = { .permit(.init(step: $0, basis: .exactOwnerStandingWrite)) }
+        let good = await AgentLoop().run(r, environment: first.environment())
+        #expect(good.receipts.count == 1)
+        let changed = ScriptedLoop([#"{"tool":"create_task","title":"Купить материалы"}"#])
+        changed.authorizeAction = { .permit(.init(step: $0, basis: .exactOwnerStandingWrite)) }
+        let denied = await AgentLoop().run(r, environment: changed.environment())
+        #expect(denied.end == .permissionDenied && changed.executed.isEmpty)
+        let afterRead = ScriptedLoop([#"{"tool":"read_tasks"}"#, #"{"tool":"create_task","title":"Эскиз"}"#])
+        afterRead.authorizeAction = { .permit(.init(step: $0, basis: $0.action.tool.reads ? .standingRead : .exactOwnerStandingWrite)) }
+        let blocked = await AgentLoop().run(r, environment: afterRead.environment())
+        #expect(blocked.end == .permissionDenied && afterRead.executed.count == 1 && blocked.receipts.isEmpty)
+        let wrongPermit = ScriptedLoop([#"{"tool":"create_task","title":"Эскиз"}"#])
+        wrongPermit.authorizeAction = { step in
+            let wrong = AgentLoopStep(key: .init(run: UUID(), ordinal: 1), scope: step.scope, action: step.action,
+                                      route: step.route, ownerGoal: step.ownerGoal, hasReadData: false)
+            return .permit(.init(step: wrong, basis: .ownerReview))
+        }
+        #expect((await AgentLoop().run(r, environment: wrongPermit.environment())).end == .permissionDenied)
+        #expect(wrongPermit.executed.isEmpty)
+    }
+
+    @Test func memoryToolNeedsExplicitScopeAndDistinctStandingPermission() async throws {
+        let raw = #"{"tool":"read_memory","query":"дизайн керамики"}"#
+        let normal = try request()
+        #expect(!normal.tools.contains(.readMemory))
+        let denied = ScriptedLoop([raw])
+        #expect((await AgentLoop().run(normal, environment: denied.environment())).end == .malformed)
+        #expect(denied.executed.isEmpty)
+        let oneTime = try request(allowMemory: true)
+        let generic = ScriptedLoop([raw])
+        generic.authorizeAction = { .permit(.init(step: $0, basis: .standingRead)) }
+        #expect((await AgentLoop().run(oneTime, environment: generic.environment())).end == .permissionDenied)
+        let notEnabled = ScriptedLoop([raw])
+        notEnabled.authorizeAction = { .permit(.init(step: $0, basis: .standingMemoryRead)) }
+        #expect((await AgentLoop().run(oneTime, environment: notEnabled.environment())).end == .permissionDenied)
+        let standing = try request(allowStandingMemory: true)
+        let allowed = ScriptedLoop([raw, #"{"tool":"finish"}"#])
+        allowed.authorizeAction = { .permit(.init(step: $0, basis: .standingMemoryRead)) }
+        #expect((await AgentLoop().run(standing, environment: allowed.environment())).end == .finished)
+        #expect(allowed.executed.count == 1)
+    }
+
+    @Test func remoteRouteNeverReceivesLocalObservations() async throws {
+        #expect(throws: AgentLoopIssue.invalidGoal) {
+            _ = try AgentLoopRequest(scope: UUID(), goal: "Создай задачу Эскиз", route: .remoteProposalOnly)
+        }
+        let r = try AgentLoopRequest(scope: UUID(), goal: "Создай задачу Эскиз", route: .remoteProposalOnly,
+                                     remoteGoalReviewed: true)
+        let read = ScriptedLoop([#"{"tool":"read_tasks"}"#])
+        let denied = await AgentLoop().run(r, environment: read.environment())
+        #expect(denied.end == .malformed && read.executed.isEmpty)
+        let write = ScriptedLoop([#"{"tool":"create_task","title":"Эскиз"}"#, #"{"tool":"finish"}"#])
+        let result = await AgentLoop().run(r, environment: write.environment())
+        #expect(result.end == .remoteProposalComplete && write.inputs.count == 1 && result.receipts.count == 1)
+        #expect(!write.inputs[0].payload.contains("confirmed_local_commit"))
+        #expect(write.inputs[0].latestObservationKey == nil)
+    }
+
+    @Test func cancellationPreservesExistingCommitAndPreventsNextAction() async throws {
+        let request = try request()
+        let runner = AgentLoop()
+        let before = ScriptedLoop([#"{"tool":"create_task","title":"Эскиз"}"#])
+        before.authorizeAction = { step in
+            runner.cancel(); return .permit(.init(step: step, basis: .ownerReview))
+        }
+        let stopped = await runner.run(request, environment: before.environment())
+        #expect(stopped.end == .cancelled && before.executed.isEmpty)
+        let second = try self.request()
+        let during = ScriptedLoop([#"{"tool":"create_task","title":"Эскиз"}"#, #"{"tool":"finish"}"#])
+        during.executeAction = { step,_ in
+            runner.cancel()
+            return .committed(.init(key: step.key, tool: .createTask, target: UUID(), operation: UUID(), title: "Эскиз"))
+        }
+        let committed = await runner.run(second, environment: during.environment())
+        #expect(committed.end == .cancelled && committed.receipts.count == 1 && during.inputs.count == 1)
+    }
+
+    @Test func modelAdviceCannotMintReceiptsAndBudgetIsBounded() async throws {
+        let r = try request()
+        let fake = ScriptedLoop([#"{"tool":"finish","answer":"Я создал задачу Эскиз."}"#])
+        let answer = await AgentLoop().run(r, environment: fake.environment())
+        #expect(answer.end == .finished && answer.modelAdvice == nil && answer.receipts.isEmpty)
+        #expect(answer.text.contains("Подтверждённых изменений: 0"))
+        let cap = try request(steps: 2)
+        let mock = ScriptedLoop([#"{"tool":"read_tasks"}"#, #"{"tool":"read_projects"}"#, #"{"tool":"finish"}"#])
+        let limited = await AgentLoop().run(cap, environment: mock.environment())
+        #expect(limited.end == .limit && mock.inputs.count == 2 && mock.executed.count == 2)
+        let invalidRead = ScriptedLoop([#"{"tool":"read_tasks"}"#])
+        invalidRead.executeAction = { step,_ in .read(.init(key: step.key, tool: .readProjects, rows: [])) }
+        let invalid = await AgentLoop().run(r, environment: invalidRead.environment())
+        #expect(invalid.end == .invalidResult && invalid.observations.isEmpty)
+    }
+}

@@ -1,0 +1,120 @@
+import Foundation
+import MainDomain
+import Testing
+@testable import MainApp
+@testable import MainCore
+
+@MainActor private final class AgentChatFixtureTransport: Transport {
+    var replies: [String]
+    var payloads: [String] = []
+    init(_ replies: [String]) { self.replies = replies }
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        if request.url?.path == "/api/tags" {
+            return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+                "models": [["name": LocalProvider.Model.compact.rawValue, "digest": LocalProvider.Model.compact.digest]]
+            ]))
+        }
+        guard request.url?.path == "/api/chat", !replies.isEmpty, let body = request.httpBody else { throw Failure.denied }
+        payloads.append(String(decoding: body, as: UTF8.self))
+        let reply = replies.removeFirst()
+        return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+            "message": ["content": reply], "done": true, "done_reason": "stop"
+        ]))
+    }
+    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws { throw Failure.denied }
+}
+
+private actor AgentChatOfflineServer: ServerConnection {
+    func configure(_ grants: Grants) {}
+    func disconnect() {}
+    func call(_ route: Request.Route) async throws -> Response { throw DomainError.unavailable }
+}
+
+@MainActor struct AgentChatTests {
+    private func local(_ transport: AgentChatFixtureTransport) -> LocalProvider {
+        .init(endpoint: LocalProvider.origin, http: transport)
+    }
+
+    private func fixture(_ main: Client, directory: URL) throws -> Workspace {
+        let space = try Workspace(directory: directory, keys: ProfileKeys(), server: AgentChatOfflineServer())
+        main.workspace = space
+        return space
+    }
+
+    @Test func ordinaryComposerUsesRealLocalToolThenGroundedAdvice() async throws {
+        let transport = AgentChatFixtureTransport([
+            #"{"tool":"read_tasks"}"#,
+            #"{"tool":"finish","answer":"Начни с разрешённого дела."}"#
+        ])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-agent-chat-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        var allowed = Draft("Синтетическое разрешённое дело", kind: .task)
+        allowed.sensitivity = .device; allowed.localContext = true
+        var denied = Draft("Синтетическое скрытое дело", kind: .task)
+        denied.sensitivity = .device; denied.localContext = false
+        for item in [allowed, denied] {
+            let review = try space.propose(.init(.createTask, data: item))
+            _ = try await space.confirm(review)
+        }
+        try space.setAgentPreferences(autoCreate: false, localContext: true)
+        main.chat.draft = "Посмотри мои задачи и составь план"
+        #expect(main.canSubmit)
+        main.submit()
+        let work = try #require(main.agentChatTask)
+        await work.value
+        #expect(main.agentChatTask == nil && transport.payloads.count == 2)
+        // Decode the transport JSON; JSONEncoder may escape text differently.
+        let firstJSON = try JSONSerialization.jsonObject(with: Data(transport.payloads[0].utf8)) as? [String: Any]
+        let first = try #require(firstJSON)
+        let firstMessages = try #require(first["messages"] as? [[String: String]])
+        #expect(firstMessages.last?["content"]?.contains(allowed.text) == false)
+        let secondJSON = try JSONSerialization.jsonObject(with: Data(transport.payloads[1].utf8)) as? [String: Any]
+        let second = try #require(secondJSON)
+        let secondMessages = try #require(second["messages"] as? [[String: String]])
+        #expect(secondMessages.last?["content"]?.contains(allowed.text) == true)
+        #expect(secondMessages.last?["content"]?.contains(denied.text) == false)
+        #expect(main.chat.exchanges.last?.localOperation == true)
+        #expect(main.chat.exchanges.last?.answer.contains(allowed.text) == true)
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 0") == true)
+        #expect(space.records.count == 2)
+    }
+
+    @Test func exactStandingWriteCommitsOnceAndReportsRealReceipt() async throws {
+        let title = "Проверить синтетический макет"
+        let transport = AgentChatFixtureTransport([
+            #"{"tool":"create_task","title":"Проверить синтетический макет"}"#,
+            #"{"tool":"finish"}"#
+        ])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-agent-chat-write-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        try space.setAgentPreferences(autoCreate: true, localContext: false)
+        main.chat.draft = "Автопилот: создай задачу " + title
+        main.submit()
+        let work = try #require(main.agentChatTask)
+        await work.value
+        #expect(main.agentChatReview.pending == nil)
+        #expect(space.records.count == 1 && space.records.first?.current?.text == title)
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённое сохранение на Mac: " + title) == true)
+        #expect(transport.payloads.count == 2)
+    }
+
+    @Test func unsupportedWriteFromReadOnlyGoalNeverCommits() async throws {
+        let transport = AgentChatFixtureTransport([#"{"tool":"create_task","title":"Незапрошенная запись"}"#])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-agent-chat-denied-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        try space.setAgentPreferences(autoCreate: true, localContext: true)
+        main.chat.draft = "Спланируй мой день"
+        main.submit()
+        let work = try #require(main.agentChatTask)
+        await work.value
+        #expect(space.records.isEmpty && main.agentChatReview.pending == nil)
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 0") == true)
+        #expect(transport.payloads.count == 1)
+    }
+}

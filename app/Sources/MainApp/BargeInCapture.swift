@@ -1,6 +1,6 @@
 import AppKit
 import AVFoundation
-import SoundAnalysis
+import Speech
 import CoreMedia
 import os
 
@@ -15,32 +15,43 @@ import os
     /// foreground authorization are still valid. Capture/permission loss
     /// must stop the conversation, not just automatic interruption.
     var failureWasClassifier: Bool { get }
+    func setPlaybackText(_ text: String)
+    func takeDetectedPhrase() -> String?
 }
 
 extension InterruptionInput {
     var failureWasClassifier: Bool { false }
+    func setPlaybackText(_ text: String) {}
+    func takeDetectedPhrase() -> String? { nil }
 }
 
 /// Only a foreground, explicitly enabled voice conversation creates this
-/// object. Short PCM windows are classified locally using macOS SoundAnalysis;
-/// nothing enters transcription, a recording file or a network request. No
-/// permission prompts here; an unavailable speech classifier fails closed.
-final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SNResultsObserving, @unchecked Sendable {
+/// object. The installed local DictationTranscriber evaluates progressive
+/// words, with energy coincidence and a conservative playback-echo check.
+/// No recording file, transcript archive, model request or permission prompt.
+/// An unavailable local speech model fails closed to manual interruption.
+final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.main.interruption.level", qos: .userInitiated)
     private let session = AVCaptureSession()
     private let stopped = OSAllocatedUnfairLock(initialState: false)
     private let classifierFailed = OSAllocatedUnfairLock(initialState: false)
+    private let detectedPhrase = OSAllocatedUnfairLock<String?>(initialState: nil)
+    @MainActor func takeDetectedPhrase() -> String? {
+        detectedPhrase.withLock { phrase in defer { phrase = nil }; return phrase }
+    }
     @MainActor var failureWasClassifier: Bool {
         classifierFailed.withLock { $0 } && MacDictation.foreground && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     }
-    private let format = AVAudioFormat(commonFormat: .pcmFormatInt16,
-                                       sampleRate: 16_000, channels: 1, interleaved: true)!
+    private var format: AVAudioFormat?
     private var detector = InterruptionDetector()
-    private var soundRequest: SNClassifySoundRequest?
-    private var soundAnalyzer: SNAudioStreamAnalyzer?
-    private var soundFormat: AVAudioFormat?
-    private var speechLabel: String?
-    private var framePosition: AVAudioFramePosition = 0
+    private var playbackText = ""
+    private let audio = AsyncThrowingStream<AnalyzerInput, Error>.makeStream(bufferingPolicy: .bufferingOldest(128))
+    @MainActor private var analysisTask: Task<Void, Never>?
+    @MainActor private var recognizer: RussianDictation?
+
+    @MainActor func setPlaybackText(_ text: String) {
+        queue.async { [self] in playbackText = text }
+    }
     private var observers: [NSObjectProtocol] = []
     private var trigger: (@MainActor @Sendable () -> Void)?
     private var failure: (@MainActor @Sendable () -> Void)?
@@ -53,6 +64,40 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw VoiceError.permission
         }
+        let local: RussianDictation
+        do {
+            local = try await RussianDictation(progressive: true)
+        } catch { throw VoiceError.speechDetection }
+        do {
+            try await local.analyzer.prepareToAnalyze(in: local.format)
+            try Task.checkCancellation()
+        } catch {
+            await local.analyzer.cancelAndFinishNow()
+            throw VoiceError.speechDetection
+        }
+        guard MacDictation.foreground, !stopped.withLock({ $0 }) else {
+            await local.analyzer.cancelAndFinishNow()
+            throw CancellationError()
+        }
+        recognizer = local
+        let stream = audio.stream
+        analysisTask = Task { [weak self] in
+            do {
+                try await local.monitor(stream) { [weak self] text, start, duration, isFinal in
+                    self?.queue.async { [weak self] in
+                        guard let self, !stopped.withLock({ $0 }) else { return }
+                        if detector.recognized(text, during: playbackText, start: start, duration: duration, isFinal: isFinal) {
+                            detectedPhrase.withLock { $0 = String(text.prefix(500)) }
+                            finish(failed: false)
+                        }
+                    }
+                }
+                if !Task.isCancelled { self?.finish(failed: true, classifier: true) }
+            } catch {
+                if !Task.isCancelled { self?.finish(failed: true, classifier: true) }
+            }
+        }
+        let captureFormat = local.format
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { [self] in
                 do {
@@ -61,14 +106,10 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
                           !stopped.withLock({ $0 }) else { throw VoiceError.input }
                     trigger = triggered
                     failure = failed
-                    // This is the documented built-in classifier, not the
-                    // SpeechDetector module whose result sequence reports only
-                    // errors. Validate the label against the installed classifier.
-                    soundRequest = try Self.makeSpeechRequest()
-                    speechLabel = soundRequest?.knownClassifications.first { $0.lowercased() == "speech" }
+                    format = captureFormat
                     let input = try AVCaptureDeviceInput(device: chosen)
                     let output = AVCaptureAudioDataOutput()
-                    output.audioSettings = format.settings
+                    output.audioSettings = captureFormat.settings
                     output.setSampleBufferDelegate(self, queue: queue)
                     guard session.canAddInput(input) else { throw VoiceError.input }
                     session.addInput(input)
@@ -104,11 +145,7 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard !stopped.withLock({ $0 }) else { return }
         do {
-            // The input's hardware format can differ from audioSettings,
-            // especially for Bluetooth microphones. Energy measurement does
-            // not need conversion to the dictation model's exact format.
-            guard let description = sample.formatDescription else { throw VoiceError.input }
-            let actual = AVAudioFormat(cmAudioFormatDescription: description)
+            guard let actual = format else { throw VoiceError.input }
             let buffer = try RussianDictation.pcm(sample, format: actual)
             let n = Int(buffer.frameLength)
             guard n > 0, actual.sampleRate > 0, actual.channelCount > 0 else { throw VoiceError.input }
@@ -123,66 +160,10 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
                 energy += x * x
             }
             detector.observe(rms: min(1, sqrt(energy / Double(n))), seconds: Double(n) / actual.sampleRate)
-            if soundAnalyzer == nil {
-                guard let soundRequest else { throw VoiceError.speechDetection }
-                let analyzer = SNAudioStreamAnalyzer(format: actual)
-                do { try analyzer.add(soundRequest, withObserver: self) }
-                catch { throw VoiceError.speechDetection }
-                soundAnalyzer = analyzer
-                soundFormat = actual
+            if case .dropped = audio.continuation.yield(AnalyzerInput(buffer: buffer)) {
+                finish(failed: true, classifier: true)
             }
-            // A mid-stream device/format change invalidates this analyzer's
-            // audio clock. Stop instead of mixing incomparable time ranges.
-            guard soundFormat?.isEqual(actual) == true, !stopped.withLock({ $0 }) else { throw VoiceError.input }
-            soundAnalyzer?.analyze(buffer, atAudioFramePosition: framePosition)
-            framePosition += AVAudioFramePosition(n)
-        } catch { finish(failed: true, classifier: error as? VoiceError == .speechDetection) }
-    }
-
-    /// Native-only test may create this request without opening a microphone.
-    static func makeSpeechRequest() throws -> SNClassifySoundRequest {
-        do {
-            let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-            guard request.knownClassifications.contains(where: { $0.lowercased() == "speech" }) else {
-                throw VoiceError.speechDetection
-            }
-            // Apple recommends a one-second starting window for its built-in
-            // classifier. Check the installed model's constraint before setting
-            // it; a different unsupported model must not trigger by RMS alone.
-            let desired = CMTime(seconds: 1.0, preferredTimescale: 1000)
-            let supportsDesired: Bool
-            switch request.windowDurationConstraint {
-            case .durationRange(let range):
-                supportsDesired = CMTimeCompare(desired, range.start) >= 0 && CMTimeCompare(desired, CMTimeRangeGetEnd(range)) <= 0
-            case .enumeratedDurations(let durations):
-                supportsDesired = durations.contains { CMTimeCompare($0, desired) == 0 }
-            @unknown default: supportsDesired = false
-            }
-            if supportsDesired { request.windowDuration = desired }
-            guard (0.5...1.5).contains(CMTimeGetSeconds(request.windowDuration)) else { throw VoiceError.speechDetection }
-            request.overlapFactor = 0.5
-            return request
-        } catch { throw VoiceError.speechDetection }
-    }
-
-    func request(_ request: any SNRequest, didProduce result: any SNResult) {
-        guard let classification = result as? SNClassificationResult else { return }
-        // Read immutable primitive values before hopping to the capture queue;
-        // never retain or share the framework's audio/classification objects.
-        let confidence = classification.classifications.first(where: { $0.identifier.lowercased() == "speech" })?.confidence ?? 0
-        let start = CMTimeGetSeconds(classification.timeRange.start)
-        let duration = CMTimeGetSeconds(classification.timeRange.duration)
-        queue.async { [weak self] in
-            guard let self, !stopped.withLock({ $0 }), speechLabel != nil else { return }
-            if detector.speech(confidence: confidence, start: start, duration: duration) { finish(failed: false) }
-        }
-    }
-
-    func request(_ request: any SNRequest, didFailWithError error: any Error) { finish(failed: true, classifier: true) }
-    func requestDidComplete(_ request: any SNRequest) {
-        // The stream is supposed to be active throughout speech playback.
-        // An unexpected classifier termination must not enable an RMS fallback.
-        finish(failed: true, classifier: true)
+        } catch { finish(failed: true) }
     }
 
     private func finish(failed: Bool, classifier: Bool = false) {
@@ -207,16 +188,17 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
         observers.removeAll()
         trigger = nil
         failure = nil
-        soundAnalyzer?.removeAllRequests()
-        soundAnalyzer = nil
-        soundRequest = nil
-        soundFormat = nil
-        speechLabel = nil
+        audio.continuation.finish()
+        playbackText = ""
+        format = nil
         if session.isRunning { session.stopRunning() }
     }
 
     @MainActor func cancel() {
         stopped.withLock { $0 = true }
+        detectedPhrase.withLock { $0 = nil }
+        analysisTask?.cancel()
+        if let recognizer { Task { await recognizer.analyzer.cancelAndFinishNow() } }
         queue.async { [self] in shutDown() }
     }
 
@@ -225,6 +207,9 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async { continuation.resume() }
         }
+        await analysisTask?.value
+        analysisTask = nil
+        recognizer = nil
     }
 }
 

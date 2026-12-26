@@ -72,6 +72,7 @@ private struct Replica: Codable {
     // to read personal fact cards. Older profiles default to disabled.
     var agentMemoryStanding: Bool?
     var agentServiceGrants: [AgentServiceStoredGrant]?
+    var agentLoopProjectRead: Bool?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -523,6 +524,71 @@ private struct Replica: Codable {
     package func isAgentLocalContextCurrent(_ context: AgentLocalContext, confidential: Bool,
                                             now: Date = Date()) -> Bool {
         !confidential && !networked && context == agentLocalContext(confidential: false, now: now)
+    }
+
+    package var agentLoopProjectRead: Bool { replica.agentLoopProjectRead ?? false }
+
+    package func setAgentLoopProjectRead(_ enabled: Bool) throws {
+        guard !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        guard enabled != agentLoopProjectRead else { return }
+        var copy = replica; copy.agentLoopProjectRead = enabled
+        try persist(copy)
+        generation += 1
+    }
+
+    package enum AgentChatReadScope: Equatable, Sendable { case today, tasks, projects }
+
+    /// The agent sees a limited, version-bound local projection, instead of
+    /// unrestricted dayBrief or project files. A separate opt-in covers titles
+    /// and counters of local projects, never project text copies.
+    package struct AgentChatReadSnapshot: Equatable, Sendable {
+        package let kind: AgentChatReadScope
+        package let lines: [String]
+        fileprivate let scope: UUID
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+    }
+
+    package func agentChatRead(_ kind: AgentChatReadScope, confidential: Bool,
+                               now: Date = Date()) throws -> AgentChatReadSnapshot {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        var lines: [String] = []
+        switch kind {
+        case .today, .tasks:
+            guard agentUseLocalContext, grants.tasks else { throw DomainError.forbidden }
+            let rows = operationalRecords(confidential: false, now: now)
+            let permitted = Set(PersonalContext.authorizedRows(rows, mode: .local, audience: nil, now: now)
+                .filter { _, d in d.isTask && !d.done && ![.finance, .feelings, .relationships, .sport].contains(d.category) &&
+                    !AgentMissionModelContract.suspect(d.text) }.map { $0.0.id })
+            let review = taskTriage(confidential: false, now: now)
+            guard review.available else { throw DomainError.unavailable }
+            let eligible = review.items.filter { permitted.contains($0.id) && (kind == .tasks || $0.today || $0.overdue) }
+            lines = eligible.prefix(6).compactMap { item in
+                guard let draft = item.record.current else { return nil }
+                let description = String(draft.text.prefix(140))
+                let detail = item.due.map { " · срок " + Intent.dateText($0) } ?? ""
+                let state = item.labels.prefix(2).joined(separator: ", ")
+                return description + detail + (state.isEmpty ? "" : " · " + state)
+            }
+            lines.insert("Подтверждённые доступные задачи: " + String(eligible.count) + "; показано " + String(lines.count) + ". Не полный список всех задач.", at: 0)
+        case .projects:
+            guard agentLoopProjectRead else { throw DomainError.forbidden }
+            let available = projects(confidential: false).filter { !AgentMissionModelContract.suspect($0.title) }
+            lines = available.prefix(6).map { project in
+                project.title + " · " + project.status.rawValue + " · шаги " + String(project.steps.filter(\.done).count) + "/" + String(project.steps.count)
+            }
+            lines.insert("Доступных проектов: " + String(available.count) + "; показано " + String(lines.count) + ". Только названия и счётчики.", at: 0)
+        }
+        guard lines.allSatisfy({ !$0.isEmpty && $0.count <= 260 && !AgentMissionModelContract.suspect($0) })
+        else { throw DomainError.invalid }
+        return .init(kind: kind, lines: lines, scope: navigationIdentity, generation: generation, grants: grants)
+    }
+
+    package func isAgentChatReadCurrent(_ snapshot: AgentChatReadSnapshot,
+                                        confidential: Bool, now: Date = Date()) -> Bool {
+        guard !confidential, snapshot.scope == navigationIdentity,
+              snapshot.generation == generation, snapshot.grants == grants else { return false }
+        return (try? agentChatRead(snapshot.kind, confidential: confidential, now: now)) == snapshot
     }
 
     /// One-use, short-lived review for a bounded device-local creation batch.

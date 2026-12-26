@@ -15,13 +15,13 @@ with tempfile.TemporaryDirectory(prefix="main-agent-service-read-") as name:
     for path in (work/'tests').glob('*.swift'):
         path.unlink()
     (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
-    for name in ('Commands', 'Conversation', 'AgentServiceReadRequest', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
+    for name in ('Commands', 'Conversation', 'AgentChatCommand', 'AgentServiceReadRequest', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History', 'TemporaryDialogue',
                  'AgentServiceRead', 'GmailReader', 'GmailDisplay', 'TodoistReader', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
         shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
     # M6.0 adds these dependencies to Conversation and LocalProvider.
-    for name in ('AgentMission', 'AgentMissionModelContract', 'AgentMemoryTool', 'AppCapabilitiesQuery'):
+    for name in ('AgentMission', 'AgentMissionModelContract', 'AgentMemoryTool', 'AgentLoop', 'AppCapabilitiesQuery'):
         if (CORE/(name+'.swift')).exists():
             shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
     (work/'core/Dialogue.swift').write_text('import MainDomain\n' + (CORE/'Dialogue.swift').read_text())

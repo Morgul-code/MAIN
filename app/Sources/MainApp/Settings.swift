@@ -22,7 +22,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.1")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.2")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -78,6 +78,14 @@ struct ProviderSettings: View {
                 Text("Ответы берутся из встроенных сценариев. Введите /ошибка для имитации потери сети или /лимит для проверки отказа по квоте.")
             case .cloud: cloud
             case .gemini: geminiSettings
+            }
+            if !main.inLab && !main.confidential && main.mode != .demo {
+                Button { main.settings = false; main.cloudflarePreviewOpen = true } label: {
+                    Label("Cloudflare GPT-OSS · отдельный диалог", systemImage: "cloud")
+                }.buttonStyle(PlanActionStyle()).disabled(main.locked)
+            }
+            if !main.inLab && !main.confidential && main.mode != .demo, let space = main.workspace, !space.networked {
+                AgentChatPermissions(space: space, main: main)
             }
             Text("Поиск по смыслу выполняется на Mac. Если доступна EmbeddingGemma, она обрабатывает запрос и записи с разрешением на локальный контекст. Для ChatGPT дополнительно требуется доступ текущей регистрации.")
                 .font(.callout).foregroundStyle(Theme.secondary)

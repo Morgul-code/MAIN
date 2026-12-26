@@ -92,7 +92,7 @@ struct VoiceStatus: View {
                 if !voice.conversational || voice.reviewRequired { Button("В черновик  ⇧⌘R") { voice.finish() }.buttonStyle(.link) }
             case .speaking:
                 if voice.monitoringInterruption {
-                    Label("Распознаю наличие речи", systemImage: "mic.fill").foregroundStyle(Theme.warning)
+                    Label("Распознаю слова для перебивания", systemImage: "mic.fill").foregroundStyle(Theme.warning)
                 } else if voice.preparingInterruption {
                     Label("Включаю микрофон перебивания…", systemImage: "mic").foregroundStyle(Theme.secondary)
                 } else if voice.conversational && !voice.voiceInterruptionEnabled {
@@ -145,7 +145,7 @@ struct VoiceSettings: View {
             Toggle("Разрешить диктовку и разговор", isOn: $voice.microphoneEnabled)
             Toggle("Перебивать голосом (эксперимент)", isOn: $voice.voiceInterruptionEnabled)
                 .disabled(!voice.microphoneEnabled)
-            Text("Детектор оценивает наличие человеческой речи, а не только громкость. Только во время явно запущенного разговора. Наушники рекомендуются: подавление эха и распознавание конкретных слов не подтверждены. После перебивания проверьте черновик и отправьте; разговор продолжится сам.")
+            Text("Перебивание ждёт распознанных на Mac слов и проверяет, не совпадают ли они с озвучиваемым ответом. Только во время явно запущенного разговора. Наушники рекомендуются: акустическое эхо и точность ещё требуют проверки. После перебивания проверьте первые распознанные слова, дополните черновик и отправьте; разговор продолжится сам.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             Picker("Микрофон", selection: $voice.device) {
                 Text("Системный").tag("")

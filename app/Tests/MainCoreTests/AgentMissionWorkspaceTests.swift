@@ -90,6 +90,24 @@ import Testing
         #expect(ws.agentLocalContext(confidential: false).items.isEmpty)
     }
 
+    @Test func agentChatProjectGrantAndReadProjectionAreBoundToProfileAndRevision() throws {
+        let lab = Lab()
+        defer { lab.clean() }
+        let ws = try lab.workspace(lab.server())
+        let id = try ws.createProject(title: "Synthetic project title", goal: "Hidden project details", confidential: false)
+        #expect(throws: DomainError.forbidden) { _ = try ws.agentChatRead(.projects, confidential: false) }
+        try ws.setAgentLoopProjectRead(true)
+        let snapshot = try ws.agentChatRead(.projects, confidential: false)
+        #expect(snapshot.lines.joined().contains("Synthetic project title"))
+        #expect(!snapshot.lines.joined().contains("Hidden project details"))
+        #expect(ws.isAgentChatReadCurrent(snapshot, confidential: false))
+        let project = try #require(ws.projects(confidential: false).first)
+        try ws.editProject(id, revision: project.revision, edit: .details("Renamed", "Other details"), chat: Dialogue(LocalProvider()), confidential: false)
+        #expect(!ws.isAgentChatReadCurrent(snapshot, confidential: false))
+        try ws.setAgentLoopProjectRead(false)
+        #expect(throws: DomainError.forbidden) { _ = try ws.agentChatRead(.projects, confidential: false) }
+    }
+
     @Test func standingOptInCreatesProjectAndTasksTogetherWithoutAllowingOtherOperations() throws {
         let lab = Lab()
         defer { lab.clean() }

@@ -134,6 +134,13 @@ import Observation
                                              schema: AgentMemoryTool.proposalSchema, maxTokens: 160, valid: valid)
     }
 
+    package func proposeAgentLoop(_ input: AgentLoopModelInput, valid: @escaping @MainActor () -> Bool,
+                                  authorizeDispatch: @escaping @MainActor () -> Bool) async throws -> String {
+        guard valid(), input.payload.utf8.count <= 14_000 else { throw Failure.denied }
+        return try await structuredCandidate(input.payload, instructions: input.instructions, schema: input.schema,
+                                             maxTokens: 760, valid: valid, authorizeDispatch: authorizeDispatch)
+    }
+
     private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable],
                                      maxTokens: Int = 320, valid: @escaping @MainActor () -> Bool = { true },
                                      authorizeDispatch: @escaping @MainActor () -> Bool = { true }) async throws -> String {

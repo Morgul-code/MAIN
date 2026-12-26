@@ -52,7 +52,7 @@ struct PairVoiceControls: View {
                 case .processing: Label("Распознаю на Mac…", systemImage: "waveform")
                 case .speaking:
                     HStack {
-                        Label(voice.rendering ? "Готовлю голос…" : (voice.monitoringInterruption ? "Говорю · слушаю перебивание" : "Озвучиваю ответ"), systemImage: "speaker.wave.2")
+                        Label(voice.rendering ? "Готовлю голос…" : (voice.monitoringInterruption ? "Говорю · распознаю слова для перебивания" : "Озвучиваю ответ"), systemImage: "speaker.wave.2")
                         Button("Перебить") { voice.interruptSpeaking() }.buttonStyle(.link)
                     }
                 case .idle:
@@ -67,7 +67,7 @@ struct PairVoiceControls: View {
         }.font(.caption2).foregroundStyle(Theme.secondary)
             .onChange(of: lane.selected) { controller.stop(lane: lane) }
             .onChange(of: lane.dialogue.conversationID) { controller.stop(lane: lane) }
-            .onChange(of: lane.dialogue.provider.capabilities.ready) { if !lane.dialogue.provider.capabilities.ready { controller.stop(lane: lane) } }
+            .onChange(of: lane.dialogue.provider.capabilities.ready) { if !lane.dialogue.provider.capabilities.ready { controller.providerUnavailable(in: lane) } }
     }
 }
 

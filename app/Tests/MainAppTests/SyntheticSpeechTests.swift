@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Speech
+import os
 import MainCore
 import Testing
 @testable import MainApp
@@ -48,6 +49,38 @@ struct SyntheticSpeechTests {
         let recognized = try await Self.recognize(path)
         #expect(recognized.contains("погода"))
         #expect(recognized.contains("завтра"))
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MAIN_TEST_RU_SPEECH"] == "1"))
+    func progressiveLocalWordsWithoutMicrophone() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
+        defer { try? FileManager.default.removeItem(at: path) }
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-v", "Milena", "-o", path.path, "Подожди секунду. Сегодня отличная погода."]
+        try say.run()
+        say.waitUntilExit()
+        try #require(say.terminationStatus == 0)
+        let dictation = try await RussianDictation(progressive: true)
+        try await dictation.analyzer.prepareToAnalyze(in: dictation.format)
+        let asset = AVURLAsset(url: path)
+        let reader = try AVAssetReader(asset: asset)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let output = AVAssetReaderTrackOutput(track: try #require(tracks.first), outputSettings: dictation.format.settings)
+        reader.add(output)
+        try reader.start()
+        let audio = AsyncThrowingStream<AnalyzerInput, Error>.makeStream()
+        while let sample = output.copyNextSampleBuffer() {
+            audio.continuation.yield(try RussianDictation.frame(sample, format: dictation.format))
+        }
+        try #require(reader.status == .completed)
+        audio.continuation.finish()
+        let recognized = OSAllocatedUnfairLock(initialState: [(String, Double, Double)]())
+        try await dictation.monitor(audio.stream) { words, start, duration, _ in
+            recognized.withLock { $0.append((words.lowercased(), start, duration)) }
+        }
+        let rows = recognized.withLock { $0 }
+        #expect(rows.contains { $0.0.contains("подожди") && $0.1 >= 0 && $0.2 > 0 })
     }
 
     private static func recognize(_ path: URL) async throws -> String {
@@ -129,8 +162,9 @@ struct SyntheticSpeechTests {
         }
         let task = try #require(sink.task)
         try await task.value
-        for _ in 0..<100 where voice.conversational { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(input.starts == 2 && input.detectsPauses && !voice.conversational)
+        for _ in 0..<100 where !voice.reviewRequired { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(input.starts == 2 && input.detectsPauses && voice.conversational && voice.reviewRequired)
+        client.interrupt()
         #expect(client.chat.exchanges.count == 1)
         let turn = try #require(client.chat.exchanges.first)
         #expect(turn.prompt.contains("трава") && turn.state == .complete && !turn.localOperation)

@@ -1,8 +1,4 @@
 import Foundation
-#if os(macOS)
-import SoundAnalysis
-import CoreMedia
-#endif
 import MainCore
 @testable import MainApp
 import Testing
@@ -57,17 +53,26 @@ struct InterruptionDetectorTests {
         #expect(!stale)
     }
 
-    #if os(macOS)
-    @Test func installedSoundClassifierExposesSpeechOrCleanlyDeclines() throws {
-        // No audio device or recording is used. On systems where the native
-        // model isn't available, production automatic interruption must fail closed.
-        do {
-            let request = try BargeInCapture.makeSpeechRequest()
-            #expect(request.knownClassifications.contains { $0.lowercased() == "speech" })
-            #expect((0.5...1.5).contains(CMTimeGetSeconds(request.windowDuration)))
-        } catch { #expect(error as? VoiceError == .speechDetection) }
+    @Test func recognizedWordsRejectNoiseAndPlaybackEcho() {
+        var meter = InterruptionDetector()
+        warmup(&meter)
+        for _ in 0..<4 { meter.observe(rms: 0.04, seconds: 0.08) }
+        let noise = meter.recognized("...", during: "Сегодня прекрасная погода", start: 0.31, duration: 0.32)
+        let echo = meter.recognized("прекрасная погода", during: "Сегодня прекрасная погода", start: 0.31, duration: 0.32)
+        let user = meter.recognized("подожди секунду", during: "Сегодня прекрасная погода", start: 0.31, duration: 0.32)
+        #expect(!noise && !echo && user)
     }
-    #endif
+
+    @Test func recognizedWordsRequireRecentEnergyAndRejectShortHallucination() {
+        var meter = InterruptionDetector()
+        warmup(&meter)
+        let silence = meter.recognized("подожди", during: "Ответ", start: 0.1, duration: 0.2)
+        for _ in 0..<4 { meter.observe(rms: 0.04, seconds: 0.08) }
+        let short = meter.recognized("а", during: "Ответ", start: 0.31, duration: 0.32)
+        let stale = meter.recognized("послушай меня", during: "Ответ", start: 0.01, duration: 0.20)
+        #expect(!silence && !short && !stale)
+    }
+
 }
 
 @MainActor private final class InterruptionTestInput: DictationInput {

@@ -390,7 +390,7 @@ private actor OfflineVoiceTestServer: ServerConnection {
         #expect(main.chat.draft == "Не отправлять" && main.chat.exchanges.isEmpty && output.words.isEmpty)
     }
 
-    @Test func turnTakingStopsOnSilence() async throws {
+    @Test func turnTakingPausesWithoutEndingOnSilence() async throws {
         let second = Input()
         second.text = " "
         let main = client(next: second)
@@ -408,8 +408,10 @@ private actor OfflineVoiceTestServer: ServerConnection {
         output.completions.first?()
         try await wait { main.voice.phase == .recording }
         second.deliver()
-        try await wait { !main.voice.conversational }
-        #expect(second.cancelled && provider.requests == 1 && main.voice.notice == VoiceError.silence.rawValue)
+        try await wait { main.voice.phase == .idle && main.voice.reviewRequired }
+        #expect(second.cancelled && provider.requests == 1 && main.voice.conversational)
+        #expect(main.voice.notice?.contains(VoiceError.silence.rawValue) == true)
+        main.interrupt()
     }
 
     @Test(arguments: [true, false])

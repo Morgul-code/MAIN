@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Speech
+import CoreMedia
 import os
 
 @MainActor final class MacDictation: DictationInput {
@@ -67,10 +68,10 @@ struct RussianDictation {
     let format: AVAudioFormat
     private let transcriber: DictationTranscriber
 
-    init() async throws {
+    init(progressive: Bool = false) async throws {
         guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ru-RU")),
               await DictationTranscriber.installedLocales.contains(locale) else { throw VoiceError.language }
-        let module = DictationTranscriber(locale: locale, preset: .longDictation)
+        let module = DictationTranscriber(locale: locale, preset: progressive ? .progressiveShortDictation : .longDictation)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw VoiceError.language
         }
@@ -96,6 +97,32 @@ struct RussianDictation {
         guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(count),
             into: buffer.mutableAudioBufferList) == noErr else { throw VoiceError.input }
         return buffer
+    }
+
+    /// No transcript is retained by this playback-only monitor. Emit only
+    /// local partial/final words and their audio range for interruption gating.
+    func monitor(_ audio: AsyncThrowingStream<AnalyzerInput, Error>,
+                 result: @escaping @Sendable (String, Double, Double, Bool) -> Void) async throws {
+        async let analysis: Void = {
+            do {
+                if let end = try await analyzer.analyzeSequence(audio) {
+                    try await analyzer.finalizeAndFinish(through: end)
+                } else { await analyzer.cancelAndFinishNow() }
+            } catch {
+                await analyzer.cancelAndFinishNow()
+                throw error
+            }
+        }()
+        do {
+            for try await item in transcriber.results {
+                try Task.checkCancellation()
+                result(String(item.text.characters), CMTimeGetSeconds(item.range.start), CMTimeGetSeconds(item.range.duration), item.isFinal)
+            }
+            try await analysis
+        } catch {
+            await analyzer.cancelAndFinishNow()
+            throw error
+        }
     }
 
     func transcribe(_ audio: AsyncThrowingStream<AnalyzerInput, Error>) async throws -> String {

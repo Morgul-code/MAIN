@@ -42,19 +42,31 @@ enum SpokenText {
         replace(#"!\[([^\]]*)\]\([^\n)]*\)"#) { $0[1].isEmpty ? "Изображение в тексте." : $0[1] }
         replace(#"\[([^\]]+)\]\([^\n)]*\)"#) { $0[1] }
         replace(#"https?://[^\s<>]+"#) { _ in "ссылка в тексте" }
-        replace(#"(?s)\\\[.*?\\\]|\\\(.*?\\\)|\$\$.*?\$\$"#) { _ in "Формула в тексте." }
+        // A JSON payload is useful visually, not read key-by-key. Only
+        // replace syntactically valid objects/arrays, including multiline
+        // and inline JSON; ordinary brackets/parentheses keep their prose.
+        text = withoutJSON(text)
+        replace(#"(?s)\\\[(.*?)\\\]|\\\((.*?)\\\)|\$\$(.*?)\$\$|(?<!\$)\$([^\n$]+)\$(?!\$)"#) { match in
+            let formula = match.dropFirst().first(where: { !$0.isEmpty }) ?? ""
+            return simpleMath(formula) ?? "Формула в тексте."
+        }
         replace(#"(?m)^\h*\|?[\h|:\-]{3,}\|?\h*$"#) { _ in "" }
         replace(#"(?m)^\h*(?:#+\h+|[-•>]\h+|\d+[.)]\h+)"#) { _ in "" }
         replace(#"\*\*|__|~~|`+"#) { _ in "" }
         replace(#"(?<!\w)[*_]([^\n*_]+)[*_](?!\w)"#) { $0[1] }
-        replace(#"(?<=\s|[0-9])\+(?=\s|[0-9])"#) { _ in " плюс " }
-        replace(#"(?<=\s|[0-9])=(?=\s|[0-9])"#) { _ in " равно " }
+        replace(#"(?<=[\p{L}0-9])\h*\+\h*(?=[\p{L}0-9])"#) { _ in " плюс " }
+        replace(#"(?<=[\p{L}0-9])\h*=\h*(?=[\p{L}0-9])"#) { _ in " равно " }
         replace(#"(?<=\w|\s)(?:<=|≤)(?=\w|\s)"#) { _ in " меньше или равно " }
         replace(#"(?<=\w|\s)(?:>=|≥)(?=\w|\s)"#) { _ in " больше или равно " }
         replace(#"(?<=\w|\s)<(?=\w|\s)"#) { _ in " меньше " }
         replace(#"(?<=\w|\s)>(?=\w|\s)"#) { _ in " больше " }
-        replace(#"(?<=\d)[*×](?=\d)"#) { _ in " умножить на " }
-        replace(#"(?<=\d)/(?=\d)"#) { _ in " разделить на " }
+        replace(#"(?<=\d)\h*[*×]\h*(?=\d)"#) { _ in " умножить на " }
+        replace(#"(?<=\d)\h*[/÷]\h*(?=\d)"#) { _ in " разделить на " }
+        replace(#"(?<=\d)(?:\h*−\h*|\h+-\h+)(?=\d)"#) { _ in " минус " }
+        replace(#"(?<=[\p{L}0-9])\h*\^\h*2\b"#) { _ in " в квадрате" }
+        replace(#"(?<=[\p{L}0-9])\h*\^\h*3\b"#) { _ in " в кубе" }
+        replace(#"(?<=[\p{L}0-9])\h*\^\h*(?=\d)"#) { _ in " в степени " }
+        replace(#"(?<!\w)−(?=\d)"#) { _ in "минус " }
 
         replace(#"[{}\[\]()]|\\|[<>]"#) { _ in " " }
         replace(#"\h*\|\h*"#) { _ in ", " }
@@ -103,4 +115,53 @@ enum SpokenText {
             return value.last?.isPunctuation == false ? value + "." : value
         }.joined(separator: "\n")
     }
+
+    private static func simpleMath(_ original: String) -> String? {
+        var expression = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A deliberately small grammar; arbitrary LaTeX remains visible in
+        // the transcript instead of being pronounced incorrectly.
+        expression = expression.replacingOccurrences(of: #"\\frac\{([\p{L}0-9]+)\}\{([\p{L}0-9]+)\}"#, with: "$1 разделить на $2", options: .regularExpression)
+        expression = expression.replacingOccurrences(of: #"\\sqrt\{([\p{L}0-9]+)\}"#, with: "корень из $1", options: .regularExpression)
+        for (command, word) in [("\\times", " умножить на "), ("\\cdot", " умножить на "), ("\\div", " разделить на "), ("\\leq", " меньше или равно "), ("\\geq", " больше или равно ")] {
+            expression = expression.replacingOccurrences(of: command, with: word)
+        }
+        guard !expression.isEmpty, expression.count <= 100,
+              expression.allSatisfy({ $0.isLetter || $0.isNumber || $0.isWhitespace || "+-=−×÷*/^.,≤≥<>".contains($0) }) else { return nil }
+        expression = expression.replacingOccurrences(of: "-", with: " минус ")
+        expression = expression.replacingOccurrences(of: "*", with: " умножить на ")
+        expression = expression.replacingOccurrences(of: "/", with: " разделить на ")
+        return expression
+    }
+
+    private static func withoutJSON(_ text: String) -> String {
+        let chars = Array(text)
+        var output = "", i = 0
+        while i < chars.count {
+            guard chars[i] == "{" || chars[i] == "[" else { output.append(chars[i]); i += 1; continue }
+            var stack: [Character] = [], quote = false, escaped = false, end: Int?
+            for j in i..<min(chars.count, i + 32_768) {
+                let c = chars[j]
+                if quote {
+                    if escaped { escaped = false }
+                    else if c == "\\" { escaped = true }
+                    else if c == "\"" { quote = false }
+                    continue
+                }
+                if c == "\"" { quote = true }
+                else if c == "{" { stack.append("}") }
+                else if c == "[" { stack.append("]") }
+                else if c == "}" || c == "]" {
+                    guard stack.popLast() == c else { break }
+                    if stack.isEmpty { end = j; break }
+                }
+            }
+            if let end, let data = String(chars[i...end]).data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data), object is [String: Any] || object is [Any] {
+                output += " Структурированные данные в тексте. "
+                i = end + 1
+            } else { output.append(chars[i]); i += 1 }
+        }
+        return output
+    }
+
 }

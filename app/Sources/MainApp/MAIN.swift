@@ -51,7 +51,7 @@ import MainDomain
     let chat: Dialogue
     let voice: VoiceSession
     let mock = MockProvider()
-    let local = LocalProvider()
+    let local: LocalProvider
     let gemini: GeminiChatProvider
     let plan: PlanProvider
     let profileNamespace: ProfileNamespace
@@ -66,7 +66,7 @@ import MainDomain
         importing?.cancel()
         importing = nil
     }
-    var locked: Bool { importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -88,6 +88,11 @@ import MainDomain
     var agentMissionRequest: AgentMissionRequest?
     var agentServiceReadRequest: AgentServiceReadRequest?
     var localImageOpen = false
+    var cloudflarePreviewOpen = false
+    let agentLoop = AgentLoop()
+    let agentChatReview = AgentChatReviewGate()
+    var agentChatTask: Task<Void, Never>?
+    var agentChatStatus: String?
     var historyOpen = false
     var selectedDialogue: UUID?
     var archiveMessage: String?
@@ -193,7 +198,8 @@ import MainDomain
     private var launched = false
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
-    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider()) {
+    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider(), local: LocalProvider = LocalProvider()) {
+        self.local = local
         self.voice = voice
         self.gemini = gemini
         let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/daily-v1")
@@ -229,17 +235,21 @@ import MainDomain
 
     private func sendRecognition() {
         guard foreground(), canDictate, canSubmit else {
-            voice.stop()
-            voice.notice = "Текст оставлен в черновике. Проверьте модель и сообщение."
+            if !foreground() || !voice.microphoneEnabled { voice.stop() }
+            else { voice.pauseConversation("Текст оставлен в черновике. Проверьте модель и сообщение.") }
             return
         }
         submit()
         if voice.conversational {
-            let work = extraction
+            let work = extraction ?? agentChatTask, turn = voice.stateToken
             Task { [weak self] in
                 await work?.value
-                guard let self, voice.conversational, voice.phase == .idle, !chat.streaming else { return }
-                voice.stop()
+                guard let self, voice.stateToken == turn, voice.conversational, voice.phase == .idle, !chat.streaming else { return }
+                // Local commands and provider failures may return without a
+                // playable response. Do not silently end the active session.
+                if !voice.reviewRequired && !confirming && pendingAction == nil && geminiApproval == nil {
+                    voice.pauseConversation("Разговор на паузе. Нажмите микрофон или отправьте черновик.")
+                }
             }
         }
     }
@@ -247,8 +257,8 @@ import MainDomain
     func listenAgain() {
         guard foreground(), canDictate, !locked, !chat.hasDraft, !voice.muted,
               mode != .demo, chat.provider.capabilities.ready else {
-            voice.stop()
-            voice.notice = "Разговор остановлен. Проверьте черновик, модель и звук."
+            if !foreground() || !voice.microphoneEnabled || voice.muted { voice.stop() }
+            else { voice.pauseConversation("Разговор на паузе. Проверьте черновик, модель и звук.") }
             return
         }
         voice.begin(in: chat, conversationMode: true)
@@ -257,8 +267,8 @@ import MainDomain
     func listenAfterBargeIn() {
         guard foreground(), canDictate, !locked, !chat.hasDraft, !voice.muted,
               mode != .demo, chat.provider.capabilities.ready else {
-            voice.stop()
-            voice.notice = "Разговор остановлен. Проверьте черновик, модель и звук."
+            if !foreground() || !voice.microphoneEnabled || voice.muted { voice.stop() }
+            else { voice.pauseConversation("Разговор на паузе. Проверьте черновик, модель и звук.") }
             return
         }
         voice.begin(in: chat, conversationMode: voice.conversational, reviewBeforeSend: true)
@@ -273,6 +283,7 @@ import MainDomain
 
     func toggleDictation() {
         voiceConsent = false
+        if voice.phase == .speaking { voice.interruptSpeaking(); return }
         guard canDictate else { return }
         if voice.phase == .recording { voice.finish(); return }
         let loop = voice.conversational
@@ -285,6 +296,7 @@ import MainDomain
     }
 
     func interrupt() {
+        cancelAgentChat()
         cancelImport()
         voice.stop()
         extraction?.cancel()

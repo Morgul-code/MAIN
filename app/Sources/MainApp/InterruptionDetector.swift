@@ -47,6 +47,29 @@ struct InterruptionDetector {
         }
     }
 
+    /// Local speech recognition is the primary trigger. Conservative text
+    /// comparison suppresses a verbatim playback echo (not identity or AEC).
+    /// Words are not submitted or retained when a result is rejected.
+    mutating func recognized(_ text: String, during playback: String, start: Double, duration: Double, isFinal: Bool = false) -> Bool {
+        let words = Self.tokens(text)
+        guard !words.isEmpty, words.count <= 30, words.contains(where: { $0.count >= 3 }),
+              words.count >= 2 || (isFinal && words[0].count >= 4) else { return false }
+        let spoken = Self.tokens(playback)
+        let meaningful = words.filter { $0.count >= 3 }
+        // If every meaningful token occurs somewhere in playback, we cannot
+        // safely distinguish a short echo from the owner. Manual interruption
+        // remains available, including for a one-word interjection.
+        guard meaningful.contains(where: { !spoken.contains($0) }) else { return false }
+        guard duration.isFinite, duration > 0 else { return false }
+        let window = min(duration, 3.0)
+        return speech(confidence: 1, start: start + duration - window, duration: window)
+    }
+
+    private static func tokens(_ text: String) -> [String] {
+        text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            .split(whereSeparator: { !$0.isLetter }).map(String.init)
+    }
+
     /// The classifier's speech result must overlap sustained microphone energy
     /// in the SAME recent audio interval. Strong music/noise, short taps and
     /// late or malformed classifier callbacks are not enough.

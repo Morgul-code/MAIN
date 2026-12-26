@@ -88,6 +88,8 @@ enum VoiceError: String, Error {
     @ObservationIgnored var onListen: (@MainActor () -> Void)?
     @ObservationIgnored var onBargeIn: (@MainActor () -> Void)?
     @ObservationIgnored private var meter: (any InterruptionInput)?
+    @ObservationIgnored private var playbackText = ""
+    @ObservationIgnored private var interruptionPrefix: String?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var meterDrain: Task<Void, Never>?
     @ObservationIgnored private var inputDrain: Task<Void, Never>?
@@ -102,6 +104,7 @@ enum VoiceError: String, Error {
     @ObservationIgnored private var recognition: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
+    var stateToken: UUID { generation }
     @ObservationIgnored private var expectedPrompt: String?
     @ObservationIgnored private var submittedDictation = false
     @ObservationIgnored private var submittedReview = false
@@ -130,10 +133,17 @@ enum VoiceError: String, Error {
 
     func begin(in chat: Dialogue, conversationMode: Bool = false, reviewBeforeSend: Bool = false) {
         guard microphoneEnabled, !capturing else { return }
+        let prefix = reviewBeforeSend ? interruptionPrefix : nil
         stop()
         chat.stop()
         conversational = conversationMode
         reviewRequired = reviewBeforeSend
+        // The local progressive transcript can include the first words spoken
+        // before playback ceased. Preserve them in the review draft only.
+        if let prefix, chat.draft.isEmpty, chat.attachments.isEmpty {
+            chat.draft = prefix
+            preview = true
+        }
         let draft = chat.draft, attachments = chat.attachments
         notice = nil
         phase = .preparing
@@ -159,8 +169,7 @@ enum VoiceError: String, Error {
                 let send = sendAfterFinish || (conversational && !reviewRequired)
                 endCapture()
                 guard chat.conversationID == conversation, chat.draft == draft, chat.attachments == attachments else {
-                    stop()
-                    notice = "Черновик изменился. Запись отменена."
+                    pauseConversation("Черновик изменился. Запись отменена. Проверьте текст.")
                     return
                 }
                 if let last = chat.draft.last, !last.isWhitespace { chat.draft += " " }
@@ -172,12 +181,11 @@ enum VoiceError: String, Error {
                 if send { onSend?() }
             } catch {
                 guard let self, generation == id else { return }
-                if reviewBeforeSend && conversational && error as? VoiceError == .silence {
+                if conversational && error as? VoiceError != .permission && error as? VoiceError != .retry && !(error is CancellationError) {
                     // A speech-classification false positive is not a request.
                     // Leave the active conversation paused with the mic off;
                     // another explicit mic gesture can retry this review turn.
-                    endCapture()
-                    notice = "Речь не распознана. Микрофон выключен; нажмите его для повторной реплики."
+                    pauseConversation((error as? VoiceError ?? .recognition).rawValue + " Микрофон выключен; нажмите его для повторной реплики.")
                 } else {
                     stop()
                     notice = (error as? VoiceError ?? .recognition).rawValue
@@ -192,7 +200,7 @@ enum VoiceError: String, Error {
             do { try await Task.sleep(for: duration) } catch { return }
             guard let self, !Task.isCancelled else { return }
             if phase == .recording && (!conversational || reviewRequired) { finish() }
-            else { stop(); notice = VoiceError.timeout.rawValue }
+            else { pauseConversation(VoiceError.timeout.rawValue) }
         }
     }
 
@@ -207,8 +215,19 @@ enum VoiceError: String, Error {
     func stop() {
         conversational = false
         reviewRequired = false
+        interruptionPrefix = nil
         stopSpeaking()
         endCapture()
+    }
+
+    /// Recoverable errors pause the explicitly opened conversation without
+    /// recording or silently retrying an external provider request. A manual
+    /// send or microphone gesture resumes the same conversation.
+    func pauseConversation(_ message: String) {
+        stopSpeaking()
+        endCapture()
+        if conversational { reviewRequired = true }
+        notice = message
     }
 
     private func endCapture() {
@@ -243,6 +262,7 @@ enum VoiceError: String, Error {
 
     func stopSpeaking() {
         stopInterruption()
+        playbackText = ""
         expectedPrompt = nil
         submittedDictation = false
         submittedReview = false
@@ -258,13 +278,15 @@ enum VoiceError: String, Error {
     /// A physical button is an immediate fallback even if the automatic
     /// detector was not enabled, warming up, or unable to detect quiet speech.
     /// Never wait for recognition or device shutdown before stopping audio.
-    func interruptSpeaking() {
+    func interruptSpeaking(recognizedPrefix: String? = nil) {
         guard phase == .speaking else { return }
         let keepConversation = conversational
         stop()
         if microphoneEnabled, !muted, let onBargeIn {
             conversational = keepConversation
+            interruptionPrefix = recognizedPrefix
             onBargeIn()
+            interruptionPrefix = nil
         }
     }
 
@@ -275,6 +297,7 @@ enum VoiceError: String, Error {
 
     func willSubmit(_ prompt: String) {
         stopSpeaking()
+        generation = UUID()
         submittedDictation = preview
         submittedReview = reviewRequired
         reviewRequired = false
@@ -292,16 +315,25 @@ enum VoiceError: String, Error {
 
     func received(_ item: Exchange) {
         defer { expectedPrompt = nil; submittedDictation = false; submittedReview = false }
-        guard expectedPrompt == item.prompt, item.state == .complete, !item.withheld else {
-            if conversational { stop() }
+        guard expectedPrompt == item.prompt else { return }
+        guard item.state == .complete, !item.withheld else {
+            if conversational {
+                let wasDictated = submittedDictation
+                pauseConversation("Ответ не завершён или скрыт. Проверьте черновик; отправка возобновит разговор.")
+                // Dialogue restores failed provider requests to the draft.
+                preview = wasDictated || reviewRequired
+            }
             return
         }
         speak(item.answer)
-        if conversational && phase != .speaking { stop() }
     }
 
     func speak(_ text: String) {
-        guard !muted, !capturing, !text.isEmpty else { return }
+        guard !muted, !capturing else { return }
+        guard !text.isEmpty else {
+            if conversational { pauseConversation("Ответ пустой. Нажмите микрофон для продолжения.") }
+            return
+        }
         stopSpeaking()
         let id = UUID()
         generation = id
@@ -311,6 +343,7 @@ enum VoiceError: String, Error {
             if conversational { playbackEnded() }
             return
         }
+        playbackText = spoken
         phase = .speaking
         if engine == .piper && speaker.installed {
             rendering = true
@@ -326,9 +359,7 @@ enum VoiceError: String, Error {
                 rendering = false
                 stopInterruption()
                 if began || conversational {
-                    conversational = false
-                    phase = .idle
-                    notice = "Озвучивание Piper прервано. Ответ сохранён в чате."
+                    pauseConversation("Озвучивание Piper прервано. Ответ сохранён в чате. Нажмите микрофон для продолжения.")
                 } else {
                     notice = "Piper недоступен. Использую системный голос."
                     speakSystem(spoken, id: id)
@@ -336,8 +367,7 @@ enum VoiceError: String, Error {
             }
         } else {
             if engine == .piper && conversational {
-                stop()
-                notice = "Выбранный голос Piper недоступен. Разговор остановлен."
+                pauseConversation("Выбранный голос Piper недоступен. Ответ сохранён в чате; выберите голос или продолжите вручную.")
                 return
             }
             if engine == .piper { notice = "Piper не установлен. Использую системный голос." }
@@ -347,6 +377,7 @@ enum VoiceError: String, Error {
 
     private func playbackEnded() {
         stopInterruption()
+        playbackText = ""
         phase = .idle
         if conversational && !reviewRequired { onListen?() }
     }
@@ -355,6 +386,7 @@ enum VoiceError: String, Error {
         guard voiceInterruptionEnabled, conversational, microphoneEnabled, !muted,
               phase == .speaking, meter == nil, onBargeIn != nil else { return }
         let source = makeMeter()
+        source.setPlaybackText(playbackText)
         meter = source
         preparingInterruption = true
         let previous = meterDrain, previousInput = inputDrain
@@ -368,7 +400,7 @@ enum VoiceError: String, Error {
                 try await source.start(device: device, triggered: { [weak self] in
                     guard let self, generation == id, phase == .speaking,
                           conversational, voiceInterruptionEnabled, meter === source else { return }
-                    interruptSpeaking()
+                    interruptSpeaking(recognizedPrefix: source.takeDetectedPhrase())
                 }, failed: { [weak self] in
                     guard let self, generation == id, meter === source else { return }
                     if source.failureWasClassifier {
@@ -422,9 +454,7 @@ enum VoiceError: String, Error {
             }
             startInterruption(id: id)
         } catch {
-            stopInterruption()
-            phase = .idle
-            notice = VoiceError.voice.rawValue
+            pauseConversation(VoiceError.voice.rawValue)
         }
     }
 }

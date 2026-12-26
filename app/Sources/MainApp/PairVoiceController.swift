@@ -124,6 +124,14 @@ import MainCore
         guard current === lane, foreground(), !lane.busy, lane.dialogue.canSend,
               lane.dialogue.attachments.isEmpty else { throw Failure.denied }
         voice.willSubmit(lane.dialogue.draft.trimmingCharacters(in: .whitespacesAndNewlines))
+        // Voice settings are local app operations, never provider prompts.
+        if let rate = VoiceRateCommand.rate(lane.dialogue.draft, current: voice.speed) {
+            let question = lane.dialogue.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            voice.speed = rate
+            referenceVoice.speed = rate
+            lane.dialogue.localReply(question, "Скорость речи · " + String(Int((rate * 100).rounded())) + "%.")
+            return nil
+        }
         voiceRequested = true
         do { return try lane.send() }
         catch { voiceRequested = false; voice.cancelReview(); throw error }
@@ -133,22 +141,28 @@ import MainCore
         guard let lane = current, referenceVoice.microphoneEnabled else { stop(); return }
         do { _ = try submitActive(lane) }
         catch {
-            stop()
-            notice = "Реплика осталась в черновике. " + Failure.safe(error).message
+            if !foreground() || !referenceVoice.microphoneEnabled { stop() }
+            else { voice.pauseConversation("Реплика осталась в черновике. " + Failure.safe(error).message) }
         }
     }
 
     private func listenAgain() {
         guard let lane = current, foreground(), referenceVoice.microphoneEnabled, !referenceVoice.muted,
               !lane.busy, !lane.dialogue.hasDraft, lane.dialogue.provider.capabilities.ready else {
-            stop(); return
+            if current == nil || !foreground() || !referenceVoice.microphoneEnabled || referenceVoice.muted { stop() }
+            else { voice.pauseConversation("Разговор на паузе. Проверьте модель и черновик.") }
+            return
         }
         voice.begin(in: lane.dialogue, conversationMode: true)
     }
 
     private func listenAfterBargeIn() {
         guard let lane = current, foreground(), referenceVoice.microphoneEnabled, !referenceVoice.muted,
-              !lane.busy, !lane.dialogue.hasDraft else { stop(); return }
+              !lane.busy, !lane.dialogue.hasDraft else {
+            if current == nil || !foreground() || !referenceVoice.microphoneEnabled || referenceVoice.muted { stop() }
+            else { voice.pauseConversation("Разговор на паузе. Проверьте модель и черновик.") }
+            return
+        }
         // Audio onset is not proven speech identification. Always put the
         // interrupted utterance into a review draft, even in a voice loop.
         voice.begin(in: lane.dialogue, conversationMode: voice.conversational, reviewBeforeSend: true)
@@ -161,6 +175,12 @@ import MainCore
             notice = "Озвучивание недоступно. Проверьте выбранный ответ и звук."; return
         }
         voice.speak(item.answer)
+    }
+
+    func providerUnavailable(in lane: DualChatLane) {
+        guard current === lane else { return }
+        if voice.conversational { voice.pauseConversation("Модель недоступна. Микрофон выключен; после подключения отправьте черновик.") }
+        else { stop() }
     }
 
     func stop(lane: DualChatLane) { if isActive(lane) { stop() } }

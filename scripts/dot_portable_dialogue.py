@@ -24,7 +24,7 @@ def main():
         # Exact command and provider contracts now used by Dialogue. Native
         # file decoding and network I/O remain intentionally unavailable.
         (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
-        for name in ('Commands', 'Conversation', 'AgentServiceReadRequest', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'AgentMemoryTool', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
+        for name in ('Commands', 'Conversation', 'AgentChatCommand', 'AgentServiceReadRequest', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'AgentMemoryTool', 'AgentLoop', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                      'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                      'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History',
                      'TemporaryDialogue', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand',

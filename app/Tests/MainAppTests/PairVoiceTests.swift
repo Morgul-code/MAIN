@@ -43,11 +43,13 @@ import Testing
 @MainActor private final class PairVoiceProvider: AIProvider {
     var ready = true
     private(set) var requests = 0
+    var failNext = false
     private let title: String
     init(_ title: String) { self.title = title }
     var capabilities: Capabilities { .init(mode: .local, model: title, problem: ready ? nil : .provider) }
     func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
         requests += 1
+        if failNext { failNext = false; throw Failure.offline }
         emit("Синтетический ответ " + title)
     }
 }
@@ -179,6 +181,76 @@ import Testing
         retry.finish()
         try await wait { voice.phase == .idle && voice.preview }
         #expect(pair.left.dialogue.draft == retry.text && voice.conversational && voice.reviewRequired && provider.requests == 1)
+        controller.stop()
+    }
+
+    @Test func recognizedPrefixIsReviewDraftOnly() async throws {
+        let suite = "pair.voice.prefix." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = PairVoiceInput(), continuation = PairVoiceInput(), output = PairVoiceOutput()
+        continuation.text = "дополни ответ"
+        let provider = PairVoiceProvider("A"), pair = DualChatPair(factory: { _ in provider })
+        var inputs = [first, continuation]
+        let voice = VoiceSession(defaults: defaults, makeInput: { inputs.removeFirst() }, output: output)
+        let controller = PairVoiceController(referenceVoice: VoiceSession(defaults: defaults), voice: voice, foreground: { true })
+        controller.startConversation(in: pair.left)
+        try await wait { first.started }
+        first.finish()
+        try await wait { voice.phase == .speaking }
+        voice.interruptSpeaking(recognizedPrefix: "Подожди")
+        try await wait { continuation.started }
+        #expect(pair.left.dialogue.draft == "Подожди" && provider.requests == 1)
+        continuation.finish()
+        try await wait { voice.phase == .idle && voice.preview }
+        #expect(pair.left.dialogue.draft == "Подожди дополни ответ" && provider.requests == 1)
+        #expect(voice.conversational && voice.reviewRequired && pair.right.dialogue.draft.isEmpty)
+        controller.stop()
+    }
+
+    @Test func failedProviderTurnPausesAndExplicitRetryResumes() async throws {
+        let suite = "pair.voice.failed." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = PairVoiceInput(), next = PairVoiceInput(), output = PairVoiceOutput()
+        let provider = PairVoiceProvider("A"), pair = DualChatPair(factory: { _ in provider })
+        var inputs = [first, next]
+        provider.failNext = true
+        let voice = VoiceSession(defaults: defaults, makeInput: { inputs.removeFirst() }, output: output)
+        let controller = PairVoiceController(referenceVoice: VoiceSession(defaults: defaults), voice: voice, foreground: { true })
+        controller.startConversation(in: pair.left)
+        try await wait { first.started }
+        first.finish()
+        try await wait { provider.requests == 1 && voice.reviewRequired }
+        #expect(voice.conversational && voice.phase == .idle && !next.started)
+        #expect(pair.left.dialogue.draft == first.text)
+        try controller.sendDraft(in: pair.left)
+        try await wait { voice.phase == .speaking && provider.requests == 2 }
+        output.completion?()
+        try await wait { next.started }
+        #expect(voice.conversational && pair.right.dialogue.exchanges.isEmpty)
+        controller.stop()
+    }
+
+    @Test func spokenRateChangeStaysLocalInPairAndConversationContinues() async throws {
+        let suite = "pair.voice.rate." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = PairVoiceInput(), next = PairVoiceInput(), output = PairVoiceOutput()
+        first.text = "Говори чуть быстрее"
+        let provider = PairVoiceProvider("A"), pair = DualChatPair(factory: { _ in provider })
+        var inputs = [first, next]
+        let reference = VoiceSession(defaults: defaults), voice = VoiceSession(defaults: defaults, makeInput: { inputs.removeFirst() }, output: output)
+        let controller = PairVoiceController(referenceVoice: reference, voice: voice, foreground: { true })
+        controller.startConversation(in: pair.left)
+        try await wait { first.started }
+        first.finish()
+        try await wait { voice.phase == .speaking }
+        #expect(voice.speed == 1.1 && reference.speed == 1.1 && provider.requests == 0)
+        #expect(pair.left.dialogue.exchanges.last?.localOperation == true)
+        output.completion?()
+        try await wait { next.started }
+        #expect(voice.conversational && pair.right.dialogue.exchanges.isEmpty)
         controller.stop()
     }
 

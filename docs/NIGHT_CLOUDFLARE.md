@@ -1,0 +1,33 @@
+# Cloudflare Workers AI — isolated opt-in preview
+
+Source check: 2026-12-26. No live inference, account provisioning, login, credit purchase or token creation was done during development. Cloudflare account-region eligibility, billing settings, keychain behavior, and live response shape remain untested. This is a separate preview, not a fully integrated MAIN provider.
+
+## Current catalog and free tier
+
+- [Official Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/): 10,000 Neurons each day per account, reset at 00:00 UTC. Workers Free stops at the limit. Workers Paid bills overage. Neither model below is on the listed paid-only model list at the date checked.
+- [GPT-OSS 20B](https://developers.cloudflare.com/workers-ai/models/gpt-oss-20b/) — 18,182 Neurons/M input tokens and 27,273/M output tokens. An illustrative 500 input + 500 output token call uses ~22.73 Neurons, or up to ~439 such calls/day if no other usage and the workload really consumes that amount.
+- [GPT-OSS 120B](https://developers.cloudflare.com/workers-ai/models/gpt-oss-120b/) — 31,818 Neurons/M input tokens and 68,182/M output tokens. The same example uses ~50 Neurons, or up to ~200/day under the same assumptions. Hidden reasoning and prior turns count toward actual usage; examples are not guarantees.
+- Both are Cloudflare-hosted open-weight GPT-OSS models, not access to a ChatGPT subscription. A user's particular account/region/token may be ineligible; no bypass is proposed.
+
+**Critical limitation:** Cloudflare's documented inference API does not expose a per-request free-only lock. This adapter cannot independently establish whether an account is on Workers Free or verify its remaining shared quota. It must not be used with a paid account, prepaid credits, or upgraded plan. The default is disabled, and the owner explicitly attests to Free before enabling each isolated session. Do not enable billing when a limit is reached. The local six-request cap is a workload bound, not a monetary guarantee. No alternate gateway, paid provider, credits, upgrade request or automatic retry is sent. If an unconditional third-party billing guarantee is required, leave the feature disabled until that can be enforced.
+
+## Setup — only if the owner chooses to use it
+
+1. Open the official Cloudflare dashboard in your own browser. Verify that Workers is Free, with no paid plan or AI Gateway credits. Don't add a payment method or enable paid services for this preview.
+2. Follow the [Workers AI REST onboarding guide](https://developers.cloudflare.com/workers-ai/get-started/rest-api/). Obtain the account ID and create a token restricted to the single free account. That guide's Workers AI template grants the corresponding Workers AI permissions; do not use a global API key or broad administrative token. Copy the account ID and token into the app's separate fields, never into chat or logs. If a single Read token is supported for your account's endpoint, prefer the narrower permission; the [newer official REST reference](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) identifies Workers AI Read as sufficient on AI endpoints.
+3. MAIN's "Сервисы → Cloudflare Workers AI" (entry point when integrated) opens a separate preview. Select 20B first and explicitly confirm Free + synthetic/nonpersonal text for the session. Use the fixed example button and Send. Expected live output is a short text response, ideally OK; the actual provider is not yet verified.
+4. Save token only if desired using this profile's Keychain action. Removing the saved key deletes only this local copy; revoke it on Cloudflare as needed. Changing account/model or finishing the session revokes consent and clears the isolated history. Do not paste personal facts, real files, passwords, or other credentials into the input. The app cannot detect arbitrary personal data in manually entered text.
+
+## Contract
+
+- Fixed HTTPS POST URL, documented OpenAI-compatible Chat Completions [API](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/), strict account hex ID and token syntax, two model IDs only. No custom URL, tools, images, action messages, fallback, AI Gateway selection or hidden context. Standard TLS, ephemeral URLSession, no redirects/auth challenges except normal server TLS. No credentials in URL or raw HTTP error logging.
+- Explicit user-entered text only, 2 KiB per question and 8 KiB total dialogue text, six attempted requests/session, max_tokens=1024, synchronous nonstreaming request, [rejectIfBusy](https://developers.cloudflare.com/workers-ai/features/reject-if-busy/) instead of waiting in Cloudflare's queue. No app-level retries. Cancellation cannot guarantee server-side cancellation after the request is received.
+- Incoming body bounded to 256 KiB and one completed assistant text up to 8 KiB with strict model echo and no tool calls. Other models/errors/partial responses fail closed. Only a fixed user-facing issue is shown; model responses are displayed verbatim, not executed.
+- Optional account/token persist in a separate per-profile, device-local Keychain namespace. The session itself lives in memory and has no access to MAIN conversation, filesystem, memory, attachments, task actions or other providers. Confidential mode, lab, locked/demo modes disable the sheet. No automatic import or outbound context.
+- This is not a guarantee of how a third party retains manually submitted content. Do not submit sensitive information despite the model catalog listing zero data retention.
+
+## Integration for root
+
+Copy CloudflarePreview.swift and CloudflareNetwork.swift in MainCore, CloudflarePreviewView.swift in MainApp, CloudflarePreviewTests.swift in MainCoreTests, this document and scripts/dot_portable_cloudflare.py. Add an explicit button and sheet `CloudflarePreviewView(main: main)` in existing IntegrationView, disabled for confidential/lab/locked/demo. The sheet itself independently checks the same boundaries and closes if they change. Do not route model output to actions or automatically import memory. No other client/model settings files changed in the separate checkout.
+
+Portable tests exercise the exact request and session path used by the UI with fake transport, including authorization, model/credentials, limits, failure, cancellation, and exact outgoing messages. Run `python3 scripts/dot_portable_cloudflare.py` using the portable Swift toolchain (if necessary append `--disable-sandbox` in the cloud). Native URLSession, UI, Keychain and actual provider response still need macOS and an explicit authorized Free account to verify. No actual provider requests were made.

@@ -62,6 +62,7 @@ struct Content: View {
             }
         }
         .sheet(isPresented: $main.localImageOpen) { LocalImagePreviewView() }
+        .sheet(isPresented: $main.cloudflarePreviewOpen) { CloudflarePreviewView(main: main) }
         .sheet(item: $main.thoughtInboxRequest) { request in
             if let space = main.workspace { ThoughtInboxView(main: main, space: space, request: request) }
         }
@@ -391,6 +392,26 @@ struct Content: View {
     private var composer: some View {
         @Bindable var session = chat
         return VStack(spacing: 10) {
+            if let progress = main.agentChatStatus {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(progress).font(.caption).foregroundStyle(Theme.accent)
+                    Spacer()
+                    Button("Остановить") { main.interrupt() }.buttonStyle(.link)
+                }.padding(8)
+            }
+            if let step = main.agentChatReview.pending {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Агент предлагает: " + step.action.tool.label).font(.headline)
+                    Text(verbatim: step.action.argument ?? "").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text("Только локальная запись на Mac. Следующий шаг начнётся только после решения.").font(.caption).foregroundStyle(Theme.secondary)
+                    HStack {
+                        Button("Остановить") { main.agentChatReview.resolve(false, expected: step.key) }
+                        Button("Подтвердить запись") { main.agentChatReview.resolve(true, expected: step.key) }.buttonStyle(.borderedProminent)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            }
             if main.voiceConsent {
                 VStack(alignment: .leading, spacing: 9) {
                     Text("Разговор · " + status.model + " → " + main.voice.speaker.rawValue).font(.headline)
@@ -438,7 +459,7 @@ struct Content: View {
                     .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
-                    .disabled(main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
+                    .disabled(main.agentChatTask != nil || main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
                     .focused($focused).padding(.vertical, 10).onSubmit { send() }
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }
@@ -446,7 +467,7 @@ struct Content: View {
                         return .handled
                     }
                 VoiceControls(main: main)
-                if main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
+                if main.agentChatTask != nil || main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
                     Button { main.interrupt() } label: {
                         Image(systemName: main.voice.capturing ? "xmark" : "stop.fill")
                     }

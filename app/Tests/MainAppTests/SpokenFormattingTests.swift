@@ -14,7 +14,7 @@ struct SpokenFormattingTests {
         """
         let spoken = SpokenText.prepare(source)
         #expect(spoken.contains("Сначала") && spoken.contains("проверку") && spoken.contains("инструкция"))
-        #expect(spoken.contains("Пример кода есть в тексте.") && spoken.contains("Формула в тексте."))
+        #expect(spoken.contains("Пример кода есть в тексте.") && spoken.contains("a разделить на b"))
         #expect(spoken.contains("два плюс два равно четыре"))
         #expect(!spoken.contains("example.invalid") && !spoken.contains("let value") && !spoken.contains("frac"))
         #expect(!spoken.contains(where: { "{}[]()`".contains($0) }))
@@ -26,4 +26,14 @@ struct SpokenFormattingTests {
         #expect(phrase.contains("двадцать одна минута") && phrase.contains("два часа"))
         #expect(phrase.contains("пятнадцать процентов") && phrase.contains("одиннадцать ноль пять"))
     }
+
+    @Test func rawJSONAndComplexMathAreNotSpelledAloud() {
+        let source = #"Ответ {"token":"do-not-read", "nested":[1,2]} далее \(\int_0^1 x dx\) и \(2^2=4\), \(\sqrt{9}\)."#
+        let spoken = SpokenText.prepare(source)
+        #expect(spoken.contains("Структурированные данные в тексте."))
+        #expect(!spoken.contains("do-not-read") && !spoken.contains("nested") && !spoken.contains("int_"))
+        #expect(spoken.contains("Формула в тексте.") && spoken.contains("два в квадрате равно четыре"))
+        #expect(spoken.contains("корень из девять"))
+    }
+
 }
