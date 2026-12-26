@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="main-dual-chat-") as name:
     for name in ('Commands', 'Conversation', 'AgentServiceWriteIngress', 'AgentChatCommand', 'AgentServiceReadRequest', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'AgentMemoryTool', 'AgentLoop', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History', 'TemporaryDialogue',
-                 'DualChatPair', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
+                 'DualChatPair', 'WorkPairArchive', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
         shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
     (work/'core/Dialogue.swift').write_text('import MainDomain\n' + (CORE/'Dialogue.swift').read_text())
     (work/'core/LocalProvider.swift').write_text('import FoundationNetworking\n' + (CORE/'LocalProvider.swift').read_text())
@@ -46,5 +46,6 @@ enum vDSP {
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws { throw Failure.denied }
 }
 ''')
-    shutil.copyfile(TESTS/'DualChatPairTests.swift', work/'tests/DualChatPairTests.swift')
-    subprocess.run(['swift','test','--jobs','3','--filter','DualChatPairTests',*sys.argv[1:]], cwd=work, check=True)
+    for filename in ('DualChatPairTests.swift', 'WorkPairArchiveTests.swift'):
+        shutil.copyfile(TESTS/filename, work/'tests'/filename)
+    subprocess.run(['swift','test','--jobs','3','--filter','DualChatPairTests|WorkPairArchiveTests',*sys.argv[1:]], cwd=work, check=True)

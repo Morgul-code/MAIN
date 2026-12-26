@@ -66,7 +66,7 @@ import MainDomain
         importing?.cancel()
         importing = nil
     }
-    var locked: Bool { agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { remoteAgentPreview != nil || agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -88,16 +88,21 @@ import MainDomain
     var agentMissionRequest: AgentMissionRequest?
     var agentServiceReadRequest: AgentServiceReadRequest?
     var localImageOpen = false
+    var cloudflareImageOpen = false
+    var imagePrompt = ""
     var cloudflarePreviewOpen = false
     var driveMetadataOpen = false
     var agentServiceWriteRequest: AgentServiceWriteRequest?
     let agentLoop = AgentLoop()
     let agentChatReview = AgentChatReviewGate()
+    let agentExistingReview = AgentExistingReviewGate()
     var agentChatTask: Task<Void, Never>?
     var agentChatArmed = false
+    var remoteAgentPreview: RemoteAgentGoalPreview?
+    var agentChatContinuation: AgentChatContinuation?
     var agentChatEnabled: Bool { agentChatArmed && !confidential && !inLab && mode != .demo && workspace?.networked == false }
     func usesAgentChat(_ text: String) -> Bool {
-        AgentChatCommand.matches(text) || (agentChatEnabled && !Conversation.blocksRemote(text))
+        AgentChatCommand.matches(text) || followsAgentChat(text) || (agentChatEnabled && !Conversation.blocksRemote(text))
     }
     var agentChatStatus: String?
     var historyOpen = false
@@ -171,6 +176,7 @@ import MainDomain
 
     private func finishChatSwitch(notice: String?) {
         agentChatArmed = false
+        agentChatContinuation = nil
         voice.stop()
         voice.clearPreview()
         conversation = Conversation()

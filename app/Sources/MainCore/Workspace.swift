@@ -47,6 +47,10 @@ private struct Replica: Codable {
     var preferred = Mode.cloud.rawValue
     var autoConnect = false
     var history: [SavedDialogue]?
+    // Explicit, device-encrypted work-pair navigation, independent of the
+    // main dialogue archive. Old profiles default to volatile pair sessions.
+    var workPairPersistence: Bool?
+    var workPairArchive: WorkPairArchive?
     var localModel: String?
     var geminiModel: String?
     var geminiLoadSavedKey: Bool?
@@ -94,6 +98,7 @@ private struct Replica: Codable {
     package private(set) var issue: DomainError?
     package private(set) var approval: Approval?
     private var agentReview: AgentBatchReview?
+    private var agentExistingReview: AgentExistingReview?
     package private(set) var receipt: ActionReceipt?
     private var replacing: UUID?
     package let search = MemorySearch()
@@ -354,9 +359,14 @@ private struct Replica: Codable {
             else { throw DomainError.damaged }
             try copy.projectBoard?.validate()
             replica = copy
-            if copy.history?.contains(where: { $0.expires <= Date() }) == true {
+            let now = Date()
+            if copy.history?.contains(where: { $0.expires <= now }) == true ||
+                (copy.workPairArchive.map { $0.expires <= now || copy.workPairPersistence != true } ?? false) {
                 var trimmed = copy
-                trimmed.history?.removeAll { $0.expires <= Date() }
+                trimmed.history?.removeAll { $0.expires <= now }
+                if trimmed.workPairArchive.map({ $0.expires <= now || trimmed.workPairPersistence != true }) == true {
+                    trimmed.workPairArchive = nil
+                }
                 try persist(trimmed)
             }
         } else {
@@ -613,6 +623,231 @@ private struct Replica: Codable {
         guard !confidential, snapshot.scope == navigationIdentity,
               snapshot.generation == generation, snapshot.grants == grants else { return false }
         return (try? agentChatRead(snapshot.kind, confidential: confidential, now: now)) == snapshot
+    }
+
+    /// One exact-title local mutation proposed by an agent. The model
+    /// supplies a title, never any of the scope/selection/receipt IDs.
+    package struct AgentExistingSnapshot: Equatable, Sendable {
+        package let resolution: AgentExistingAction.Resolution
+        package let requestID: UUID
+        package let ordinal: Int
+        package let expires: Date
+        fileprivate let scope: UUID
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+        fileprivate let issued: Date
+    }
+
+    package struct AgentExistingReview: Equatable, Sendable {
+        package let id: UUID
+        package let action: AgentExistingAction
+        package let candidate: AgentExistingAction.Candidate
+        package let requestID: UUID
+        package let ordinal: Int
+        package let expires: Date
+        fileprivate let scope: UUID
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+        fileprivate let issued: Date
+        fileprivate let task: Record?
+        fileprivate let project: ProjectItem?
+        fileprivate let taskApproval: Approval?
+    }
+
+    package enum AgentExistingOutcome: Sendable {
+        case task(ActionReceipt)
+        case projectStep(projectID: UUID, revision: Int, stepID: UUID, title: String)
+    }
+
+    private func existingActionResolution(_ action: AgentExistingAction, confidential: Bool,
+                                          now: Date) -> AgentExistingAction.Resolution {
+        guard !confidential, !networked, !busy, approval == nil,
+              grants.tasks, records.allSatisfy({ $0.owner == keys.owner }),
+              Set(records.map(\.id)).count == records.count else { return action.unavailable() }
+        let visible = operationalRecords(confidential: false, now: now)
+        // Do not choose a visible match if an exact-title homonym is hidden.
+        // Return a generic refusal without disclosing inaccessible records.
+        if action.target == .task {
+            let all = Set(records.filter { row in
+                row.current.map { $0.isTask && action.matches($0.text) } == true
+            }.map(\.id))
+            let permitted = Set(visible.filter { row in
+                row.current.map { $0.isTask && action.matches($0.text) } == true
+            }.map(\.id))
+            guard all == permitted else { return action.unavailable() }
+        }
+        let blocked = Set(visible.compactMap { row -> UUID? in
+            guard let draft = row.current, draft.isTask, draft.sensitivity == .device,
+                  action.target == .task, action.matches(draft.text) else { return nil }
+            let dependent = records.contains { $0.id != row.id && $0.current?.derivedFrom.contains(row.id) == true }
+            let queuedLink = queue.contains { pending in
+                let value = pending.operation.data
+                return pending.operation.target == row.id || value?.derivedFrom.contains(row.id) == true ||
+                    value?.booking?.related == row.id || value?.booking?.after == row.id
+            }
+            return dependent || queuedLink || replica.personal.record(row.id) != row ? row.id : nil
+        })
+        let outcome = action.resolve(tasks: visible, projects: projects(confidential: false), owner: keys.owner,
+                                     grants: grants, blockedIDs: blocked, now: now)
+        if action.target == .task {
+            let all = Set(records.filter { row in
+                row.current.map { $0.isTask && action.matches($0.text) } == true
+            }.map(\.id))
+            guard all == Set(outcome.candidates.map(\.id)) else { return action.unavailable() }
+        }
+        return outcome
+    }
+
+    package func resolveAgentExistingAction(_ action: AgentExistingAction, requestID: UUID,
+                                            ordinal: Int = 1, confidential: Bool,
+                                            now: Date = Date()) throws -> AgentExistingSnapshot {
+        guard action.valid, (1...6).contains(ordinal) else { throw AgentExistingAction.Issue.invalid }
+        let resolution = existingActionResolution(action, confidential: confidential, now: now)
+        return .init(resolution: resolution, requestID: requestID, ordinal: ordinal,
+                     expires: now.addingTimeInterval(120), scope: navigationIdentity,
+                     generation: generation, grants: grants, issued: now)
+    }
+
+    package func isAgentExistingSnapshotCurrent(_ snapshot: AgentExistingSnapshot, requestID: UUID,
+                                                ordinal: Int = 1, confidential: Bool,
+                                                now: Date = Date()) -> Bool {
+        guard !confidential, !networked, !busy, approval == nil,
+              snapshot.requestID == requestID, snapshot.ordinal == ordinal,
+              snapshot.scope == navigationIdentity, snapshot.generation == generation, snapshot.grants == grants,
+              snapshot.issued <= now, now < snapshot.expires else { return false }
+        return snapshot.resolution == existingActionResolution(snapshot.resolution.action,
+                                                              confidential: confidential, now: now)
+    }
+
+    /// Does not mutate records or the board. The exact owner-selected item
+    /// and PolicyEngine approval are bound to a new one-use review.
+    package func prepareAgentExistingAction(_ snapshot: AgentExistingSnapshot,
+                                            selected: AgentExistingAction.Selection,
+                                            requestID: UUID, ordinal: Int = 1,
+                                            confidential: Bool, now: Date = Date()) throws -> AgentExistingReview {
+        agentExistingReview = nil
+        guard isAgentExistingSnapshotCurrent(snapshot, requestID: requestID, ordinal: ordinal,
+                                             confidential: confidential, now: now) else { throw AgentExistingAction.Issue.stale }
+        let candidate = try snapshot.resolution.selected(selected)
+        let action = snapshot.resolution.action
+        var task: Record?, project: ProjectItem?, taskApproval: Approval?
+        switch selected.target {
+        case .task:
+            guard let prior = replica.personal.record(selected.id) else { throw AgentExistingAction.Issue.stale }
+            let mutation = try action.taskMutation(prior, selected: selected)
+            try validateAgentExistingTask(mutation, prior: prior, now: now)
+            var state = state(for: mutation)
+            let proof = try PolicyEngine.review(mutation, snapshot: state, grants: grants, now: now)
+            guard proof.dependents.isEmpty else { throw AgentExistingAction.Issue.blocked }
+            try PolicyEngine.apply(Approved(proof, key: keys.service), to: &state, grants: grants,
+                                   key: keys.service, now: now)
+            guard state.record(prior.id)?.revision == prior.revision + 1,
+                  state.records.count == self.state(for: mutation).records.count else { throw AgentExistingAction.Issue.blocked }
+            task = prior; taskApproval = proof
+        case .project:
+            guard var board = replica.projectBoard,
+                  let prior = board.projects.first(where: { $0.id == selected.id }) else { throw AgentExistingAction.Issue.stale }
+            let edit = try action.projectEdit(prior, selected: selected)
+            try board.change(prior.id, revision: prior.revision, edit: edit, now: now)
+            project = prior
+        }
+        let review = AgentExistingReview(id: UUID(), action: action, candidate: candidate,
+                                         requestID: requestID, ordinal: ordinal, expires: now.addingTimeInterval(60),
+                                         scope: navigationIdentity, generation: generation, grants: grants, issued: now,
+                                         task: task, project: project, taskApproval: taskApproval)
+        agentExistingReview = review
+        return review
+    }
+
+    private func validateAgentExistingTask(_ mutation: Mutation, prior: Record, now: Date) throws {
+        guard mutation.verb == .editTask, mutation.target == prior.id, mutation.expected == prior.revision,
+              mutation.origin == .editor, let draft = mutation.data, let previous = prior.current,
+              previous.sensitivity == .device, draft.sensitivity == .device,
+              replica.personal.record(prior.id) == prior, !isQueued(prior.id),
+              !records.contains(where: { $0.id != prior.id && $0.current?.derivedFrom.contains(prior.id) == true }),
+              !queue.contains(where: {
+                  $0.operation.data?.derivedFrom.contains(prior.id) == true ||
+                  $0.operation.data?.booking?.related == prior.id || $0.operation.data?.booking?.after == prior.id
+              }),
+              !draft.derivedFrom.contains(where: isQueued), draft.booking?.related.map(isQueued) != true,
+              draft.booking?.after.map(isQueued) != true, grants.permits(mutation, prior: previous)
+        else { throw AgentExistingAction.Issue.blocked }
+        // Verify the exact field-only mutation at the authoritative boundary.
+        var expected = previous
+        if draft.done != previous.done {
+            guard !previous.done, draft.done else { throw AgentExistingAction.Issue.invalid }
+            expected.done = true
+        } else {
+            guard draft.text.normalized != previous.text.normalized else { throw AgentExistingAction.Issue.duplicate }
+            expected.text = draft.text
+            guard !records.contains(where: {
+                $0.id != prior.id && $0.current.map { $0.isTask && $0.text.normalized == draft.text.normalized } == true
+            }) else { throw AgentExistingAction.Issue.duplicate }
+        }
+        guard expected == draft else { throw AgentExistingAction.Issue.invalid }
+        if draft.done && !previous.done, let before = draft.booking?.after {
+            // A hidden or pending predecessor is not proof of completion.
+            guard operationalRecords(confidential: false, now: now).contains(where: {
+                $0.id == before && $0.current?.isTask == true && $0.current?.done == true
+            }) else { throw AgentExistingAction.Issue.blocked }
+        }
+        try Schedule.validate(mutation, records: records, now: now)
+    }
+
+    package func cancelAgentExistingAction(_ review: AgentExistingReview? = nil) {
+        if review == nil || agentExistingReview == review { agentExistingReview = nil }
+    }
+
+    /// Owner-review confirmation ONLY. No standing or automatic entry point.
+    @discardableResult package func confirmAgentExistingAction(_ review: AgentExistingReview,
+                                                                requestID: UUID, ordinal: Int = 1,
+                                                                confidential: Bool,
+                                                                now: Date = Date()) throws -> AgentExistingOutcome {
+        guard agentExistingReview == review else { throw AgentExistingAction.Issue.stale }
+        agentExistingReview = nil // consume on either success or failure
+        guard !confidential, !networked, !busy, approval == nil, grants.tasks,
+              review.requestID == requestID, review.ordinal == ordinal, review.scope == navigationIdentity,
+              review.generation == generation, review.grants == grants else { throw AgentExistingAction.Issue.stale }
+        guard review.issued <= now, now < review.expires else { throw AgentExistingAction.Issue.expired }
+        let current = existingActionResolution(review.action, confidential: confidential, now: now)
+        let candidate = try current.selected(review.candidate.selection)
+        guard candidate == review.candidate else { throw AgentExistingAction.Issue.stale }
+        var copy = replica
+        let result: AgentExistingOutcome
+        if let prior = review.task, let proof = review.taskApproval, review.project == nil {
+            let mutation = proof.operation
+            let expected = try review.action.taskMutation(prior, selected: candidate.selection)
+            guard proof.dependents.isEmpty, expected.data == mutation.data else { throw AgentExistingAction.Issue.blocked }
+            try validateAgentExistingTask(mutation, prior: prior, now: now)
+            var projected = state(for: mutation)
+            let untouched = projected.records.filter { $0.id != prior.id }
+            let count = projected.records.count
+            try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants,
+                                   key: keys.service, now: now)
+            guard projected.records.count == count,
+                  projected.record(prior.id)?.revision == prior.revision + 1,
+                  projected.record(prior.id)?.current == mutation.data,
+                  projected.records.filter({ $0.id != prior.id }) == untouched
+                  else { throw AgentExistingAction.Issue.blocked }
+            projected.records.removeAll { $0.current?.rules != nil }
+            copy.personal = projected
+            result = .task(ActionReceipt(mutation, .device))
+        } else if let prior = review.project, review.task == nil, review.taskApproval == nil {
+            guard !grants.blockedContext.contains(.projects), !grants.blockedWrites.contains(.projects),
+                  var board = copy.projectBoard,
+                  board.projects.first(where: { $0.id == prior.id }) == prior else { throw AgentExistingAction.Issue.stale }
+            let edit = try review.action.projectEdit(prior, selected: candidate.selection)
+            try board.change(prior.id, revision: prior.revision, edit: edit, now: now)
+            guard let changed = board.projects.first(where: { $0.id == prior.id }),
+                  changed.revision == prior.revision + 1, changed.steps.count == prior.steps.count + 1,
+                  Array(changed.steps.dropLast()) == prior.steps, let added = changed.steps.last,
+                  added.title == review.action.newValue, !added.done else { throw AgentExistingAction.Issue.stale }
+            copy.projectBoard = board
+            result = .projectStep(projectID: prior.id, revision: changed.revision, stepID: added.id, title: added.title)
+        } else { throw AgentExistingAction.Issue.invalid }
+        try persist(copy) // the only actual write, no queue or server call
+        generation += 1
+        return result
     }
 
     /// One-use, short-lived review for a bounded device-local creation batch.
@@ -1419,6 +1654,46 @@ private struct Replica: Codable {
             try draft.validate()
             return draft
         }
+    }
+
+    package var workPairPersistenceEnabled: Bool { replica.workPairPersistence == true }
+
+    package func savedWorkPair(confidential: Bool, now: Date = Date()) -> WorkPairArchive? {
+        guard !confidential, !networked, workPairPersistenceEnabled,
+              let archive = replica.workPairArchive, archive.valid, archive.saved <= now, archive.expires > now
+        else { return nil }
+        return archive
+    }
+
+    /// The binding is keyed by this profile and never reusable as a credential.
+    /// No API call, authentication or Free-tier confirmation is performed.
+    package func workPairGeminiAuthorization(_ apiKey: String, confidential: Bool) throws -> WorkPairGeminiAuthorization {
+        guard !confidential, !networked, !busy, approval == nil,
+              GeminiProbe.isValidKey(apiKey) else { throw DomainError.forbidden }
+        return WorkPairGeminiAuthorization(profile: navigationIdentity, key: apiKey, proof: WorkPairCredentialProof.make(apiKey,
+            scopedKey: keys.scoped("work-pair.gemini-proof.v1")))
+    }
+
+    package func setWorkPairPersistence(_ enabled: Bool, confidential: Bool) throws {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        var copy = replica
+        copy.workPairPersistence = enabled
+        if !enabled { copy.workPairArchive = nil }
+        try persist(copy)
+    }
+
+    package func saveWorkPair(_ archive: WorkPairArchive, profile: UUID, confidential: Bool, now: Date = Date()) throws {
+        guard profile == navigationIdentity, !confidential, !networked, workPairPersistenceEnabled,
+              !busy, approval == nil else { throw DomainError.forbidden }
+        guard archive.valid, archive.saved <= now, archive.expires > now,
+              try Codec.encode(archive).count <= 1_500_000 else { throw DomainError.limit }
+        if let existing = replica.workPairArchive {
+            guard existing.saved <= now else { throw DomainError.conflict }
+            if existing.expires > now && existing.sameContent(as: archive) { return }
+        }
+        var copy = replica
+        copy.workPairArchive = archive
+        try persist(copy)
     }
 
     package func history(for chat: Dialogue, confidential: Bool, now: Date = Date()) -> [SavedDialogue] {

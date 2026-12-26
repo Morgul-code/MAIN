@@ -2,18 +2,19 @@ import AppKit
 import SwiftUI
 import MainCore
 
-/// Two real, isolated conversations in a transient workbench. The parent
-/// keeps DualChatPair in @State so closing/reopening does not destroy drafts.
+/// Two real, isolated conversations. An explicit local archive setting
+/// can preserve ordinary histories/drafts across MAIN restarts.
 struct DualChatView: View {
     let pair: DualChatPair
     let namespace: ProfileNamespace
     let embedded: Bool
     let onClose: (() -> Void)?
+    let main: Client?
     @State private var pairVoice: PairVoiceController
 
     init(pair: DualChatPair, namespace: ProfileNamespace, referenceVoice: VoiceSession,
-         embedded: Bool = false, onClose: (() -> Void)? = nil) {
-        self.pair = pair; self.namespace = namespace; self.embedded = embedded; self.onClose = onClose
+         main: Client? = nil, embedded: Bool = false, onClose: (() -> Void)? = nil) {
+        self.pair = pair; self.namespace = namespace; self.embedded = embedded; self.onClose = onClose; self.main = main
         _pairVoice = State(initialValue: PairVoiceController(referenceVoice: referenceVoice))
     }
     @Environment(\.dismiss) private var dismiss
@@ -22,8 +23,22 @@ struct DualChatView: View {
     @State private var resetOpen = false
     @State private var notice: String?
     @State private var compactLane = "A"
+    @State private var archiveNotice: String?
+    @State private var disableArchiveOpen = false
 
-    private var usesGemini: Bool { pair.left.selected.isCloud || pair.right.selected.isCloud || pair.hasGeminiKey }
+    private var profileScope: UUID? {
+        guard let main, !main.confidential, !main.inLab else { return nil }
+        return main.workspace?.navigationIdentity
+    }
+    private var profileReady: Bool {
+        guard let main else { return true }
+        return !main.inLab && !main.confidential && pair.boundProfile == profileScope
+    }
+    private var storage: Workspace? {
+        guard let main, let space = main.workspace, profileReady, !main.confidential, !main.inLab, !space.networked else { return nil }
+        return space
+    }
+    private var usesGemini: Bool { pair.left.selected.isCloud || pair.right.selected.isCloud || pair.hasGeminiKey || pair.hasDeferredCloudHistory }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,22 +54,24 @@ struct DualChatView: View {
                 Button { close() } label: { Label("К обычному чату", systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
-                    .help("Остановить запросы и вернуться в MAIN; переписка сохранится до выхода из приложения")
+                    .help("Остановить запросы и вернуться в MAIN; обычная переписка хранится согласно настройке ниже")
             }.padding(.horizontal, 12).padding(.vertical, 9)
-            if usesGemini { cloudConnection }
+            if profileReady && usesGemini { cloudConnection }
+            if profileReady { archiveControls }
             HStack(spacing: 6) {
                 Image(systemName: "info.circle").foregroundStyle(Theme.secondary)
-                Text("Без основной памяти и операций · история остаётся до выхода из MAIN")
+                Text("Без основной памяти и операций · отдельный контекст каждой модели")
                     .font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }.padding(.horizontal, 12).padding(.vertical, 6)
             Divider()
+            if profileReady {
             GeometryReader { geo in
                 if geo.size.width >= 540 {
                     HStack(spacing: 0) {
-                        DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, voice: pairVoice)
+                        DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onReset: { saveArchive(removing: pair.left) })
                         Divider()
-                        DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, voice: pairVoice)
+                        DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onReset: { saveArchive(removing: pair.right) })
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -63,33 +80,144 @@ struct DualChatView: View {
                             Text("B · " + pair.right.selected.rawValue).tag("B")
                         }.pickerStyle(.segmented).padding(6)
                         if compactLane == "A" {
-                            DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, voice: pairVoice)
+                            DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onReset: { saveArchive(removing: pair.left) })
                         } else {
-                            DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, voice: pairVoice)
+                            DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onReset: { saveArchive(removing: pair.right) })
                         }
                     }
                 }
             }.frame(maxHeight: .infinity)
+            } else {
+                VStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(archiveNotice ?? "Открываю независимые беседы текущего профиля…")
+                        .font(.callout).foregroundStyle(Theme.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .background(Theme.background)
         .frame(minWidth: embedded ? 0 : 660, idealWidth: embedded ? nil : 1040,
                minHeight: embedded ? 0 : 540, idealHeight: embedded ? nil : 690)
         .modifier(PairVoiceLifecycle(controller: pairVoice))
-        .onDisappear { pairVoice.stop(); pair.stopAll(); key = "" }
+        .task(id: profileScope) {
+            guard main != nil else { return }
+            pairVoice.stop()
+            guard let profile = profileScope else { if pair.boundProfile != nil { pair.invalidateProfile() }; return }
+            do {
+                let current = main?.workspace
+                try pair.bindProfile(profile, archive: current?.savedWorkPair(confidential: false))
+                archiveNotice = nil
+            } catch {
+                archiveNotice = "Не удалось восстановить историю текущего профиля."
+                return
+            }
+            while !Task.isCancelled {
+                _ = saveArchive(quiet: true)
+                do { try await Task.sleep(for: .seconds(2)) } catch { break }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+            _ = saveArchive(quiet: true)
+        }
+        .onDisappear { pairVoice.stop(); pair.stopAll(); _ = saveArchive(quiet: true); key = "" }
         .confirmationDialog("Сбросить подключение Gemini и его чаты?", isPresented: $resetOpen, titleVisibility: .visible) {
             Button("Сбросить облачные чаты в паре", role: .destructive) {
-                if pairVoice.activeLane?.selected.isCloud == true { pairVoice.stop() }; pair.resetGemini()
+                if pairVoice.activeLane?.selected.isCloud == true { pairVoice.stop() }
+                guard saveArchive(excludingCloud: true) else { return }
+                pair.resetGemini()
                 notice = "Облачные чаты и локальная копия ключа в рабочей паре очищены."
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Удалятся облачные диалоги и черновики обеих панелей. Локальные чаты и ключ в Связке ключей не изменятся.")
+            Text("Удалятся облачные диалоги и черновики обеих панелей, включая их сохранённые копии. Локальные чаты и ключ в Связке ключей не изменятся.")
         }
     }
 
     private func close() {
         pairVoice.stop(); pair.stopAll(); key = ""
+        guard saveArchive() else { return }
         if let onClose { onClose() } else { dismiss() }
+    }
+
+    private func configure(_ value: String) throws {
+        if let space = storage {
+            let authorization = try space.workPairGeminiAuthorization(value, confidential: false)
+            try pair.configureGemini(authorization)
+        } else { try pair.configureGemini(value) }
+        _ = saveArchive(quiet: true)
+    }
+
+    private func keyError(_ error: Error) -> String {
+        if (error as? Failure) == .identity, pair.hasDeferredCloudHistory {
+            return "Архив облачных чатов связан с другим ключом. Подключите прежний ключ или явно сбросьте сохранённые облачные чаты."
+        }
+        return Failure.safe(error).message
+    }
+
+    /// Checkpoint every few seconds, on deliberate close and before deleting
+    /// any saved session. Only explicit opt-in permits the encrypted write.
+    @discardableResult private func saveArchive(quiet: Bool = false, excludingCloud: Bool = false,
+                                                  removing lane: DualChatLane? = nil) -> Bool {
+        guard let space = storage, space.workPairPersistenceEnabled else { return true }
+        guard !space.busy, space.approval == nil, pair.boundProfile == space.navigationIdentity else {
+            if !quiet { archiveNotice = "Сначала дождитесь окончания локальной операции. Архив пока не изменён." }
+            return false
+        }
+        do {
+            let item = try pair.checkpoint(profile: space.navigationIdentity, excludingCloud: excludingCloud, removing: lane)
+            try space.saveWorkPair(item.archive, profile: space.navigationIdentity, confidential: false)
+            let message = item.omitted == 0 ? "Обычные чаты и черновики сохраняются только на Mac."
+                : "Сохранено только допустимое содержимое. Не перенесено реплик/черновиков: \(item.omitted) (секреты, защищённые данные, незавершённые ответы или лимит)."
+            if archiveNotice != message { archiveNotice = message }
+            return true
+        } catch {
+            let message = "Не удалось обновить защищённую копию. Последний сохранённый архив не заменён."
+            if archiveNotice != message { archiveNotice = message }
+            return false
+        }
+    }
+
+    private var archiveControls: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let space = storage {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.shield").foregroundStyle(Theme.accent)
+                    if space.workPairPersistenceEnabled {
+                        Text("Локальный архив · 30 дней").font(.caption.weight(.semibold))
+                        Button("Сохранить сейчас") { _ = saveArchive() }.disabled(space.busy || space.approval != nil)
+                        Button("Отключить…") { disableArchiveOpen = true }
+                            .disabled(space.busy || space.approval != nil)
+                            .confirmationDialog("Отключить архив и удалить сохранённые копии?", isPresented: $disableArchiveOpen) {
+                                Button("Отключить и удалить копии", role: .destructive) {
+                                    do {
+                                        try space.setWorkPairPersistence(false, confidential: false)
+                                        pair.forgetDeferredArchive()
+                                        archiveNotice = "Сохранённая копия удалена. Текущая переписка в памяти приложения остаётся."
+                                    } catch { archiveNotice = "Не удалось удалить сохранённые копии." }
+                                }
+                                Button("Отмена", role: .cancel) {}
+                            } message: { Text("Автоматическое сохранение прекратится. Чаты в других разделах MAIN и ключи не изменятся.") }
+                    } else {
+                        Text("История только до выхода из MAIN.").font(.caption)
+                        Button("Включить сохранение на Mac") {
+                            do {
+                                try space.setWorkPairPersistence(true, confidential: false)
+                                _ = saveArchive()
+                            } catch { archiveNotice = "Не удалось включить локальное сохранение." }
+                        }.buttonStyle(.bordered).disabled(space.busy || space.approval != nil)
+                    }
+                    Spacer(minLength: 0)
+                }.controlSize(.small)
+                Text("Отдельно для моделей обеих панелей. Секреты, вложения, локальные операции и незавершённые ответы не сохраняются.")
+                    .font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("В текущем режиме локальный архив недоступен. Переписка остаётся в памяти приложения.")
+                    .font(.caption2).foregroundStyle(Theme.secondary)
+            }
+            if let archiveNotice {
+                Text(verbatim: archiveNotice).font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.horizontal, 12).padding(.vertical, 6).background(Theme.rail)
     }
 
     private var cloudConnection: some View {
@@ -104,8 +232,8 @@ struct DualChatView: View {
                                 notice = "Сохранённого ключа нет. Подключите Gemini в настройках или введите ключ для этой пары."
                                 return
                             }
-                            try pair.configureGemini(stored); notice = nil
-                        } catch { notice = GeminiProbe.Issue.keychain.message }
+                            try configure(stored); notice = nil
+                        } catch { notice = keyError(error) }
                     }.disabled(pair.busy)
                     Button { manualKeyOpen = true } label: { Image(systemName: "key") }
                         .help("Ввести ключ только для рабочей пары").disabled(pair.busy)
@@ -114,8 +242,8 @@ struct DualChatView: View {
                                 Text("Ключ Gemini · только для этой пары").font(.headline)
                                 SecureField("API-ключ", text: $key).textFieldStyle(.roundedBorder)
                                 Button("Применить") {
-                                    do { try pair.configureGemini(key); key = ""; manualKeyOpen = false; notice = nil }
-                                    catch { notice = Failure.safe(error).message }
+                                    do { try configure(key); key = ""; manualKeyOpen = false; notice = nil }
+                                    catch { notice = keyError(error) }
                                 }.buttonStyle(.borderedProminent).disabled(!GeminiProbe.isValidKey(key) || pair.busy)
                             }.padding(14).frame(width: 300).onDisappear { key = "" }
                         }
@@ -140,9 +268,17 @@ struct DualChatView: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .help("Подключение Gemini для обеих панелей")
                 } else {
+                    if pair.hasDeferredCloudHistory {
+                        Button("Сбросить сохранённые чаты…", role: .destructive) { resetOpen = true }
+                            .disabled(pair.busy)
+                    }
                     Link("Тариф и ключ", destination: URL(string: "https://aistudio.google.com/api-keys")!).font(.caption2)
                 }
             }.controlSize(.small)
+            if pair.hasDeferredCloudHistory {
+                Text("Для восстановления облачных чатов подключите тот же ключ Gemini. Согласие Free tier будет отдельным; запросы пока не отправляются.")
+                    .font(.caption2).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            }
             if !pair.geminiConfirmed {
                 Text("Одно согласие на обе панели этого аккаунта: без биллинга, только неперсональные данные. Google может использовать текст. MAIN не проверяет тариф.")
                     .font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
@@ -162,12 +298,14 @@ private struct DualChatLaneView: View {
     @Bindable var lane: DualChatLane
     let target: DualChatLane
     let voice: PairVoiceController
+    let onReset: () -> Bool
     @State private var message: String?
     @State private var refreshing: Task<Void, Never>?
     @State private var resetPrompt = false
 
     private var chat: Dialogue { lane.dialogue }
     private var colour: Color { lane.label == "A" ? Theme.accent : Theme.signal }
+    private var deferred: Bool { lane.selected.isCloud && pair.hasDeferredCloudHistory }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -184,7 +322,11 @@ private struct DualChatLaneView: View {
         .onDisappear { voice.stop(lane: lane); refreshing?.cancel(); refreshing = nil }
         .alert("Очистить этот чат?", isPresented: $resetPrompt) {
             Button("Отмена", role: .cancel) {}
-            Button("Очистить", role: .destructive) { voice.stop(lane: lane); lane.resetSelected(); message = nil }
+            Button("Очистить", role: .destructive) {
+                voice.stop(lane: lane)
+                guard onReset() else { message = "Не удалось удалить сохранённую копию. Чат не очищен."; return }
+                lane.resetSelected(); message = nil
+            }
         } message: {
             Text("Удалятся только реплики и черновик выбранной модели в панели \(lane.label). Другие панели и модели не изменятся.")
         }
@@ -365,6 +507,10 @@ private struct DualChatLaneView: View {
                         .buttonStyle(.plain).accessibilityLabel("Закрыть сообщение")
                 }
             }
+            if deferred {
+                Text("Сохранённые облачные реплики и черновик ожидают подключения прежнего ключа.")
+                    .font(.caption2).foregroundStyle(Theme.warning)
+            }
             TextEditor(text: $session.draft)
                 .font(.callout)
                 .scrollContentBackground(.hidden)
@@ -373,7 +519,8 @@ private struct DualChatLaneView: View {
                 .background(Theme.background, in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.stroke))
                 .accessibilityLabel("Черновик панели \(lane.label)")
-            PairVoiceControls(controller: voice, lane: lane)
+                .disabled(deferred)
+            PairVoiceControls(controller: voice, lane: lane).disabled(deferred)
             HStack {
                 Text("\(chat.draft.count) / 4 000")
                     .font(.caption2).foregroundStyle(chat.draft.count > 4000 ? Theme.warning : Theme.secondary)
@@ -387,7 +534,7 @@ private struct DualChatLaneView: View {
                         catch { message = Failure.safe(error).message }
                     } label: { Label("Отправить", systemImage: "arrow.up") }
                         .buttonStyle(.borderedProminent).tint(Theme.control)
-                        .disabled(!chat.canSend || lane.busy || voice.capturing(in: lane))
+                        .disabled(deferred || !chat.canSend || lane.busy || voice.capturing(in: lane))
                         .accessibilityLabel("Отправить в панель \(lane.label)")
                 }
             }.controlSize(.small)

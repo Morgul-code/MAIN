@@ -99,6 +99,18 @@ import Testing
         #expect(denied.executed.isEmpty)
     }
 
+    @Test func existingEditsRequireExactFieldsAndReviewNotStandingCreateGrant() async throws {
+        let request = try AgentLoopRequest(scope: UUID(), goal: "Переименуй задачу Эскиз", tools: [.renameTask, .completeTask, .addProjectStep])
+        #expect(try AgentLoopContract.parse(#"{"tool":"rename_task","title":"Эскиз","value":"Чистовой эскиз"}"#, request: request) == .renameTask(title: "Эскиз", newTitle: "Чистовой эскиз"))
+        #expect(throws: AgentLoopIssue.self) {
+            _ = try AgentLoopContract.parse(#"{"tool":"rename_task","title":"Эскиз","value":"Новый","id":"123"}"#, request: request)
+        }
+        let noConsent = ScriptedLoop([#"{"tool":"complete_task","title":"Эскиз"}"#])
+        noConsent.authorizeAction = { .permit(.init(step: $0, basis: .exactOwnerStandingWrite)) }
+        let denied = await AgentLoop().run(request, environment: noConsent.environment())
+        #expect(denied.end == .permissionDenied && noConsent.executed.isEmpty)
+    }
+
     @Test func malformedAndOutOfScopeModelActionsCannotDispatch() async throws {
         let r = try request(allowMemory: true)
         let bad = [

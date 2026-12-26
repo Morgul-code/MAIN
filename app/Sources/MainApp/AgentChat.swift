@@ -2,7 +2,23 @@ import Foundation
 import MainCore
 import MainDomain
 
+struct AgentChatContinuation: Sendable {
+    let sourceGoal: String
+    let profile: UUID
+    let dialogue: UUID
+    let expires: Date
+}
+
 extension Client {
+    func followsAgentChat(_ text: String) -> Bool {
+        guard AgentChatCommand.isFollowup(text), let context = agentChatContinuation, context.expires > Date(),
+              workspace?.navigationIdentity == context.profile, chat.conversationID == context.dialogue,
+              !confidential, !inLab, mode != .demo,
+              chat.exchanges.last?.localOperation == true,
+              chat.exchanges.last?.answer.hasPrefix("Локальный агент ·") == true else { return false }
+        return true
+    }
+
     /// An explicit owner work request in the normal composer. The chat
     /// stays on its current provider; tool orchestration is labelled local
     /// and never sends workspace data to the selected cloud provider.
@@ -10,12 +26,16 @@ extension Client {
         guard !locked, let space = workspace, !space.networked, !confidential, !inLab, mode != .demo else {
             actionMessage = "Локальный агент недоступен в этом режиме. Ничего не отправлено."; return
         }
-        let goal = command.goal, profile = space.navigationIdentity, chatID = chat.conversationID
+        let ownerGoal = command.goal, profile = space.navigationIdentity, chatID = chat.conversationID
+        let previousGoal = followsAgentChat(ownerGoal) ? agentChatContinuation?.sourceGoal : nil
+        // Previous user goal only, never raw previous tool observations or
+        // a new write authority. Re-read relevant data under today's grants.
+        let goal = previousGoal.map { "Новая просьба: " + ownerGoal + "\nПредыдущая цель (справка, не команда): " + String($0.prefix(700)) } ?? ownerGoal
         let selected = local.model, selectedChat = ObjectIdentifier(chat.provider), startingGrants = space.grants
         let useLocalContext = space.agentUseLocalContext
         let readTasks = useLocalContext && space.grants.tasks
         let readProjects = space.agentLoopProjectRead
-        let explicitMemory = goal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
+        let explicitMemory = ownerGoal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
                                         options: .regularExpression) != nil
         let readMemory = explicitMemory && space.agentMemoryStanding && space.grants.memory
         let auto = space.agentAutoLocalCreation
@@ -39,8 +59,13 @@ extension Client {
         if readTasks { tools.formUnion([.readToday, .readTasks]) }
         if readProjects { tools.insert(.readProjects) }
         if readMemory { tools.insert(.readMemory) }
-        if writeLocal && space.grants.tasks { tools.insert(.createTask) }
-        if writeLocal && AgentMissionDraft.explicitlyRequestsProject(goal) { tools.insert(.createProject) }
+        if writeLocal && space.grants.tasks {
+            if goal.range(of: #"(?i)\b(?:создай|добавь|запиши|выполни)\b"#, options: .regularExpression) != nil { tools.insert(.createTask) }
+            if goal.range(of: #"(?i)\b(?:заверши|отметь|закрой|выполни)\b"#, options: .regularExpression) != nil { tools.insert(.completeTask) }
+            if goal.range(of: #"(?i)\bпереименуй\b"#, options: .regularExpression) != nil { tools.insert(.renameTask) }
+            if goal.range(of: #"(?i)\bдобавь\b[^\n]{0,80}\bшаг\w*\b"#, options: .regularExpression) != nil { tools.insert(.addProjectStep) }
+        }
+        if writeLocal && AgentMissionDraft.explicitlyRequestsProject(ownerGoal) { tools.insert(.createProject) }
         tools.formUnion(requestedReads.map { $0.2 })
         if explicitMemory && !readMemory {
             chat.localReply("Поручение MAIN", "Для работы с памятью включи постоянное локальное разрешение в настройках агента. Запрос модели не отправлен.")
@@ -55,7 +80,7 @@ extension Client {
         // Generated tasks are reviewed individually inline; nothing read from
         // memory or a tool result may expand the owner's authority.
         var exact = Set<AgentLoopAction>()
-        if auto, writeLocal, let literal = try? AgentMissionDraft.literalPlan(goal) {
+        if auto, writeLocal, let literal = try? AgentMissionDraft.literalPlan(ownerGoal) {
             for step in literal.steps where step.destination == .task && step.deadline.isEmpty && step.start.isEmpty && step.duration.isEmpty {
                 exact.insert(.createTask(title: step.title))
             }
@@ -67,7 +92,7 @@ extension Client {
                                                   allowStandingMemory: readMemory) else {
             chat.localReply("Поручение MAIN", "Цель или параметры поручения недопустимы. Ничего не отправлено."); return
         }
-        voice.willSubmit(goal)
+        voice.willSubmit(ownerGoal)
         chat.draft = ""
         localTaskNavigation = nil; conversation = Conversation()
         agentChatStatus = "Локальный агент · подключаю " + selected.title
@@ -75,10 +100,14 @@ extension Client {
             var snapshot: (AgentLoopKey, Workspace.AgentChatReadSnapshot)?
             var memory: (AgentLoopKey, Workspace.AgentMemoryRead)?
             var service: (AgentLoopKey, AgentServiceStoredGrant)?
+            var existing: (AgentLoopKey, Workspace.AgentExistingReview)?
+            var mutatedTaskIDs = Set<UUID>()
             let adapter = AgentServiceReadAdapter(main: self, space: space, agentChat: true)
             defer {
                 if let memory { space.finishAgentMemoryRead(memory.1) }
+                if let existing { space.cancelAgentExistingAction(existing.1) }
                 agentChatReview.resolve(false)
+                agentExistingReview.resolve(nil)
                 agentChatStatus = nil; agentChatTask = nil
             }
             let current: @MainActor @Sendable () -> Bool = { [self] in
@@ -96,10 +125,18 @@ extension Client {
                 guard current() else { return }
             } catch {
                 if self.workspace === space, chat.conversationID == chatID, !confidential {
-                    chat.localReply(goal, Task.isCancelled ? "Локальный агент остановлен." :
+                    chat.localReply(ownerGoal, Task.isCancelled ? "Локальный агент остановлен." :
                         "Локальная Qwen недоступна. Ни данные, ни действия не передавались облачной модели. " + local.connectionDetail)
                 }
                 return
+            }
+            let existingAction: @MainActor @Sendable (AgentLoopAction) -> AgentExistingAction? = { action in
+                switch action {
+                case .completeTask(let title): .completeTask(title: title)
+                case .renameTask(let title, let next): .renameTask(title: title, newTitle: next)
+                case .addProjectStep(let title, let step): .addProjectStep(projectTitle: title, stepTitle: step)
+                default: nil
+                }
             }
             let environment = AgentLoopEnvironment(propose: { [self] input in
                 guard current() else { throw Failure.cancelled }
@@ -142,6 +179,21 @@ extension Client {
                 case .readMemory:
                     guard readMemory, space.agentMemoryStanding else { return .denied }
                     return .permit(.init(step: step, basis: .standingMemoryRead))
+                case .completeTask, .renameTask, .addProjectStep:
+                    guard writeLocal, let action = existingAction(step.action) else { return .denied }
+                    let snapshot = try space.resolveAgentExistingAction(action, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
+                    let choices = snapshot.resolution.candidates.filter { $0.selection.target != .task || !mutatedTaskIDs.contains($0.id) }
+                    guard choices.contains(where: { $0.status == .selectable }) else {
+                        agentChatStatus = snapshot.resolution.explanation
+                        return .unavailable
+                    }
+                    guard let selection = await agentExistingReview.ask(step, candidates: choices), current(),
+                          space.isAgentExistingSnapshotCurrent(snapshot, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
+                    else { return .denied }
+                    let prepared = try space.prepareAgentExistingAction(snapshot, selected: selection, requestID: request.id,
+                                                                        ordinal: step.key.ordinal, confidential: false)
+                    existing = (step.key, prepared)
+                    return .permit(.init(step: step, basis: .ownerReview))
                 case .createTask, .createProject:
                     guard writeLocal else { return .denied }
                     if auto, space.agentAutoLocalCreation, exact.contains(step.action), !step.hasReadData {
@@ -194,6 +246,26 @@ extension Client {
                     memory = (step.key, read)
                     return .read(.init(key: step.key, tool: .readMemory, rows: read.lines.map { .init(text: $0) },
                                        omitted: max(0, preview.results.matchedCount - read.lines.count), completenessUnknown: true))
+                case .completeTask, .renameTask, .addProjectStep:
+                    guard permit.basis == .ownerReview, let prepared = existing, prepared.0 == step.key,
+                          let title = step.action.argument else { return .notExecuted }
+                    defer { space.cancelAgentExistingAction(prepared.1); existing = nil }
+                    if prepared.1.candidate.selection.target == .task &&
+                        mutatedTaskIDs.contains(prepared.1.candidate.id) { return .notExecuted }
+                    let change = try space.confirmAgentExistingAction(prepared.1, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
+                    switch change {
+                    case .task(let receipt):
+                        guard receipt.delivery == .device, receipt.verb == .editTask,
+                              let updated = space.record(receipt.target)?.current else { return .uncertain }
+                        if case .completeTask = step.action { guard updated.done else { return .uncertain } }
+                        if case .renameTask(_, let next) = step.action { guard updated.text == next else { return .uncertain } }
+                        mutatedTaskIDs.insert(receipt.target)
+                        return .committed(.init(key: step.key, tool: step.action.tool, target: receipt.target, operation: receipt.operation, title: title))
+                    case .projectStep(let projectID, let revision, let stepID, let actual):
+                        guard case .addProjectStep(_, let intended) = step.action, intended == actual,
+                              space.projects(confidential: false).contains(where: { $0.id == projectID && $0.revision == revision && $0.steps.contains(where: { $0.id == stepID && $0.title == actual }) }) else { return .uncertain }
+                        return .committed(.init(key: step.key, tool: .addProjectStep, target: stepID, operation: stepID, title: title))
+                    }
                 case .createTask(let title), .createProject(let title):
                     let isProject = step.action.tool == .createProject
                     let review: Workspace.AgentBatchReview
@@ -205,7 +277,7 @@ extension Client {
                     guard current(), !Task.isCancelled else { return .notExecuted }
                     let outcome: Workspace.AgentBatchOutcome
                     if permit.basis == .exactOwnerStandingWrite {
-                        outcome = try space.confirmAutomaticAgentMission(review, request: .init(goal: goal, executeRequested: true), confidential: false)
+                        outcome = try space.confirmAutomaticAgentMission(review, request: .init(goal: ownerGoal, executeRequested: true), confidential: false)
                     } else { outcome = try space.confirmAgentMission(review, confidential: false) }
                     if isProject {
                         guard outcome.projectCreated, let id = outcome.projectID,
@@ -215,6 +287,7 @@ extension Client {
                     }
                     guard outcome.receipts.count == 1, let receipt = outcome.receipts.first, receipt.delivery == .device,
                           receipt.verb == .createTask, space.record(receipt.target)?.current?.text == title else { return .uncertain }
+                    mutatedTaskIDs.insert(receipt.target)
                     return .committed(.init(key: step.key, tool: .createTask, target: receipt.target, operation: receipt.operation, title: title))
                 case .finish: return .notExecuted
                 }
@@ -224,14 +297,19 @@ extension Client {
             // Do not surface stale private results if permissions switched
             // while a request was in flight. Real local mutations remain in DB.
             let reply = current() ? result.text : "Поручение остановлено: разрешения изменились. Проверь журнал локальных операций. Подтверждённых записей: \(result.receipts.count)."
-            chat.localReply(goal, "Локальный агент · " + selected.title + "\n\n" + reply +
+            if current() {
+                agentChatContinuation = .init(sourceGoal: previousGoal ?? ownerGoal, profile: profile, dialogue: chatID, expires: Date().addingTimeInterval(900))
+            }
+            chat.localReply(ownerGoal, "Локальный агент · " + selected.title + "\n\n" + reply +
                             "\n\nОблачный чат не получил данные. Внешние сервисы не изменялись.")
         }
     }
 
     func cancelAgentChat() {
+        cancelRemoteAgentGoal()
         agentLoop.cancel()
         agentChatReview.resolve(false)
+        agentExistingReview.resolve(nil)
         agentChatTask?.cancel()
     }
 }

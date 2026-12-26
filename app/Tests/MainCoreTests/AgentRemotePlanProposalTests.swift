@@ -1,0 +1,54 @@
+import Foundation
+import MainDomain
+import Testing
+@testable import MainCore
+
+@MainActor struct AgentRemotePlanProposalTests {
+    @Test func planUsesActualSelectedModelAndNoHistoryOrLocalData() async throws {
+        let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
+        try p.restore()
+        let r = try AgentLoopRequest(scope: UUID(), goal: "Создай задачу для синтетического макета",
+             route: .remoteProposalOnly, tools: [.createTask, .readTasks], remoteGoalReviewed: true)
+        #expect(throws: Failure.budget) { _ = try p.prepareAgentLoop(r) }
+        #expect(http.sent.isEmpty)
+        p.allowIncludedUsage(true)
+        try http.catalog(); try await p.loadModels()
+        let proposal = try p.prepareAgentLoop(r)
+        let output = #"{"tool":"create_task","title":"Описать макет"}"#
+        let delta = try JSONSerialization.data(withJSONObject: ["type":"response.output_text.delta","delta":output])
+        http.linesToSend = ["data: " + String(decoding:delta, as:UTF8.self), #"data: {"type":"response.completed"}"#]
+        let result = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+        #expect(try AgentLoopContract.parse(result, request: r) == .createTask(title: "Описать макет"))
+        let data = try #require(http.sent.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with:data) as? [String: Any])
+        #expect(http.sent.count == 2 && json["model"] as? String == p.selectedModel?.slug && json["store"] as? Bool == false)
+        let payload = try proposal.payload()
+        #expect((json["input"] as? [[String:String]]) == [["role":"user","content":payload]])
+        #expect(!String(decoding:data,as:UTF8.self).contains(r.scope.uuidString))
+        let text = try #require(json["text"] as? [String:Any])
+        let format = try #require(text["format"] as? [String:Any])
+        #expect(format["strict"] as? Bool == true && format["schema"] != nil)
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+        }
+        #expect(http.sent.count == 2)
+    }
+
+    @Test func revokedDispatchAndRefusalCannotReturnProposal() async throws {
+        let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
+        try p.restore(); p.allowIncludedUsage(true)
+        try http.catalog(); try await p.loadModels()
+        let r = try AgentLoopRequest(scope: UUID(), goal: "Синтетический макет",
+            route: .remoteProposalOnly, remoteGoalReviewed: true)
+        let proposal = try p.prepareAgentLoop(r)
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { false })
+        }
+        #expect(http.sent.count == 1)
+        http.linesToSend = [#"data: {"type":"response.refusal.delta","delta":"Нельзя"}"#]
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+        }
+        #expect(http.sent.count == 2)
+    }
+}

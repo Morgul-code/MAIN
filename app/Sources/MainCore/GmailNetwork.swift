@@ -11,11 +11,14 @@ private final class GmailNoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-/// Byte-limited native transport. Refuses redirects, cookies, caches,
-/// nonofficial destinations and any write to the Gmail resource itself.
+/// Byte-limited native transport. Refuses redirects, cookies, caches and
+/// nonofficial destinations. The default read-only instance cannot write;
+/// a separate compose instance only accepts draft create/update and profile.
 @MainActor private final class GmailHTTP: GmailTransport {
     private let session: URLSession
-    init() {
+    private let permission: GmailOAuthScope
+    init(permission: GmailOAuthScope = .readOnly) {
+        self.permission = permission
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -28,14 +31,7 @@ private final class GmailNoRedirect: NSObject, URLSessionTaskDelegate {
     }
 
     func fetch(_ request: URLRequest, maxBytes: Int) async throws -> GmailReply {
-        guard let url = request.url, url.scheme == "https", url.port == nil,
-              url.user == nil, url.password == nil, url.fragment == nil,
-              (1...1_000_000).contains(maxBytes) else { throw GmailIssue.denied }
-        let permitted = (url == GmailAttempt.token && request.httpMethod == "POST") ||
-            (url.host == "gmail.googleapis.com" && request.httpMethod == "GET" && request.httpBody == nil &&
-             (url.path == "/gmail/v1/users/me/messages" || url.path.range(
-                of: #"^/gmail/v1/users/me/messages/[a-zA-Z0-9_-]{1,128}$"#, options: .regularExpression) != nil))
-        guard permitted else { throw GmailIssue.denied }
+        guard GmailDraftWire.permits(request, permission: permission, maxBytes: maxBytes) else { throw GmailIssue.denied }
         try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }
@@ -68,6 +64,15 @@ package extension GmailReader {
     }
 }
 
+package extension GmailDraftWriter {
+    convenience init(namespace: ProfileNamespace) { self.init(http: GmailHTTP(permission: .compose), lock: GmailDraftKeychainLock(namespace: namespace)) }
+
+    func connect(config: GmailDesktopConfig, open: @escaping @MainActor (URL) -> Bool) async throws -> GmailComposeCredential {
+        let (attempt, code) = try await GmailLoopback().signIn(config: config, permission: .compose, open: open)
+        return try await authorize(attempt, code: code)
+    }
+}
+
 @MainActor private final class GmailLoopback {
     private var listener: NWListener?
     private var awaiting: CheckedContinuation<String, Error>?
@@ -75,7 +80,7 @@ package extension GmailReader {
     private var peers = [ObjectIdentifier: NWConnection]()
     private var attempt: GmailAttempt?
 
-    func signIn(config: GmailDesktopConfig, open: @escaping @MainActor (URL) -> Bool)
+    func signIn(config: GmailDesktopConfig, permission: GmailOAuthScope = .readOnly, open: @escaping @MainActor (URL) -> Bool)
         async throws -> (GmailAttempt, String) {
         try Task.checkCancellation()
         guard config.isValid else { throw GmailIssue.configuration }
@@ -98,7 +103,7 @@ package extension GmailReader {
                     let verifier = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).url64 }
                     let state = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).url64 }
                     let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).url64
-                    let attempt = GmailAttempt(config: config, port: port, state: state, verifier: verifier, challenge: challenge)
+                    let attempt = GmailAttempt(config: config, port: port, state: state, verifier: verifier, challenge: challenge, permission: permission)
                     self.attempt = attempt
                     if !open(attempt.authorization()) { self.finish(.failure(GmailIssue.callback)) }
                 case .failed, .cancelled: self.finish(.failure(GmailIssue.callback))

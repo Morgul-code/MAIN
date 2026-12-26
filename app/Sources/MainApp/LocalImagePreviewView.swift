@@ -18,6 +18,8 @@ struct LocalImagePreviewView: View {
     @State private var export = false
     private var validPrompt: Bool { (try? LocalImageRequest(prompt, seed: 1)) != nil }
 
+    init(prompt: String = "") { _prompt = State(initialValue: prompt) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {

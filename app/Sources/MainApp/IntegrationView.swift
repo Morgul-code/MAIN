@@ -16,7 +16,7 @@ struct IntegrationView: View {
                 DashboardTitle(title: "Подключения", subtitle: "Вы сами выбираете доступ и действия для каждого сервиса.", icon: "link")
                 service("Todoist", subtitle: "Задачи на сегодня и просроченные. Импорт в MAIN и создание задач по явной команде.", icon: "checklist", action: "Открыть Todoist") { todoistOpen = true }
                 service("Календарь", subtitle: "Выберите календари macOS, добавляйте события в план и создавайте их после проверки. Google Calendar — через системную синхронизацию.", icon: "calendar.badge.clock", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
-                service("Gmail", subtitle: "Чтение входящих через официальный OAuth. Никакой автоматической отправки писем или передачи текста модели.", icon: "envelope", action: "Открыть Gmail") { gmailOpen = true }
+                service("Gmail", subtitle: "Входящие и отдельное разрешение для сохранения черновиков Gmail. Отправка писем отключена; текст не передаётся модели.", icon: "envelope", action: "Открыть Gmail") { gmailOpen = true }
                 DisclosureGroup("Диагностика · только симуляторы Calendar и Gmail") {
                     if let preview = hub.pending {
                         review(preview)

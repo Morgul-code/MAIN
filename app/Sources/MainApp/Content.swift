@@ -23,7 +23,7 @@ struct Content: View {
                 if main.libraryOpen, let space = main.workspace {
                     LibraryView(main: main, panel: main.panel, space: space)
                 } else if main.workPairOpen && !main.confidential && !main.inLab {
-                    DualChatView(pair: workPair, namespace: main.profileNamespace, referenceVoice: main.voice, embedded: true, onClose: {
+                    DualChatView(pair: workPair, namespace: main.profileNamespace, referenceVoice: main.voice, main: main, embedded: true, onClose: {
                         workPair.stopAll(); main.workPairOpen = false; focused = true
                     })
                 } else {
@@ -32,7 +32,8 @@ struct Content: View {
             }
         }
         .background(Theme.background.ignoresSafeArea())
-        .dismissalConfirmationDialog("Закрыть MAIN? Несохранённые черновики и рабочая пара будут очищены.", shouldPresent: chat.hasDraft || main.panel.editing || workPair.occupied) {
+        .onChange(of: main.workspace?.navigationIdentity) { _, id in if workPair.boundProfile != id { workPair.invalidateProfile() } }
+        .dismissalConfirmationDialog("Закрыть MAIN? Несохранённые черновики будут очищены; сохранённая рабочая пара остаётся в локальном архиве.", shouldPresent: chat.hasDraft || main.panel.editing || workPair.occupied) {
             Button("Закрыть без сохранения", role: .destructive) {
                 main.interrupt()
                 workPair.stopAll()
@@ -61,7 +62,8 @@ struct Content: View {
                     changeGrant: { source, grant in try space.setAgentServiceReadGrant(source, grant: grant) })
             }
         }
-        .sheet(isPresented: $main.localImageOpen) { LocalImagePreviewView() }
+        .sheet(isPresented: $main.localImageOpen, onDismiss: { main.imagePrompt = "" }) { LocalImagePreviewView(prompt: main.imagePrompt) }
+        .sheet(isPresented: $main.cloudflareImageOpen, onDismiss: { main.imagePrompt = "" }) { CloudflareImagePreviewView(main: main, prompt: main.imagePrompt) }
         .sheet(isPresented: $main.driveMetadataOpen) { DriveMetadataView(main: main) }
         .sheet(item: $main.agentServiceWriteRequest) { request in
             if let space = main.workspace { AgentServiceWriteView(main: main, space: space, request: request) }
@@ -396,6 +398,19 @@ struct Content: View {
     private var composer: some View {
         @Bindable var session = chat
         return VStack(spacing: 10) {
+            if let request = main.remoteAgentPreview {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Одно предложение от " + request.model).font(.headline)
+                    Text(verbatim: request.goal).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text("Только этот текст будет отправлен выбранному облачному провайдеру. Не включай личные данные. Предложенная локальная запись потребует отдельного подтверждения.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                    HStack {
+                        Button("Отмена") { main.cancelRemoteAgentGoal() }
+                        Button("Отправить обезличенную цель") { main.approveRemoteAgentGoal(request) }.buttonStyle(.borderedProminent)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            }
             if let progress = main.agentChatStatus {
                 HStack {
                     ProgressView().controlSize(.small)
@@ -403,6 +418,26 @@ struct Content: View {
                     Spacer()
                     Button("Остановить") { main.interrupt() }.buttonStyle(.link)
                 }.padding(8)
+            }
+            if let step = main.agentExistingReview.step {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Агент предлагает: " + step.action.tool.label).font(.headline)
+                    Text(verbatim: step.action.argument ?? "").fixedSize(horizontal: false, vertical: true)
+                    ForEach(main.agentExistingReview.candidates) { candidate in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: candidate.title).font(.callout.bold())
+                            Text(verbatim: candidate.detail).font(.caption).foregroundStyle(Theme.secondary)
+                            if let reason = candidate.status.explanation { Text(reason).font(.caption2).foregroundStyle(Theme.warning) }
+                            else {
+                                Button("Подтвердить изменение этой записи") {
+                                    main.agentExistingReview.resolve(candidate.selection, expected: step.key)
+                                }.buttonStyle(.borderedProminent)
+                            }
+                        }.padding(.vertical, 4)
+                    }
+                    Button("Не изменять") { main.agentExistingReview.resolve(nil, expected: step.key) }.buttonStyle(.link)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
             }
             if let step = main.agentChatReview.pending {
                 VStack(alignment: .leading, spacing: 9) {
@@ -470,7 +505,7 @@ struct Content: View {
                     .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
-                    .disabled(main.agentChatTask != nil || main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
+                    .disabled(main.remoteAgentPreview != nil || main.agentChatTask != nil || main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
                     .focused($focused).padding(.vertical, 10).onSubmit { send() }
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }

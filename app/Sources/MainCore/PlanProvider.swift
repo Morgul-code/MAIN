@@ -13,6 +13,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     private var accounts = Accounts()
     private var pendingClient: String?
     package private(set) var sessionID = UUID()
+    private(set) var agentProposalSession = UUID()
     package private(set) var restored = false
     package private(set) var busy = false
     package private(set) var models: [PlanModel] = []
@@ -64,6 +65,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
 
     private func resetCatalog() {
         sessionID = UUID()
+        agentProposalSession = UUID()
         models = []
         selectedModel = nil
         confirmed = false
@@ -82,7 +84,10 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     }
 
     package func choose(_ model: PlanModel) {
-        if !busy, models.contains(model) { selectedModel = model }
+        if !busy, models.contains(model) {
+            if selectedModel != model { agentProposalSession = UUID() }
+            selectedModel = model
+        }
     }
 
     package func remember(_ enabled: Bool) throws {
@@ -259,6 +264,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         busy = true
         defer { busy = false }
         // A failed refresh must not leave the previous catalog eligible for inference.
+        agentProposalSession = UUID()
         models = []
         selectedModel = nil
         struct Catalog: Decodable { let models: [PlanModel] }
@@ -318,7 +324,28 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         return output
     }
 
-    private func generate(_ messages: [Turn], instructions: String, emit: @escaping Emit) async throws {
+    // Internal transport hook for a single typed proposal; no conversation.
+    func sendAgentProposal(payload: String, instructions: String, schema: [String: any Sendable],
+                           valid: @escaping @MainActor () -> Bool,
+                           authorizeDispatch: @escaping @MainActor () -> Bool) async throws -> String {
+        var output = ""
+        var oversized = false
+        try await generate([.init(role: .user, content: payload)],
+                           instructions: instructions, responseSchema: schema,
+                           valid: valid, authorizeDispatch: authorizeDispatch) { text in
+            if output.utf8.count + text.utf8.count > 2048 { oversized = true }
+            else if !oversized { output += text }
+        }
+        try Task.checkCancellation()
+        guard valid(), !oversized else { throw Failure.denied }
+        return output
+    }
+
+    private func generate(_ messages: [Turn], instructions: String,
+                          responseSchema: [String: any Sendable]? = nil,
+                          valid: @escaping @MainActor () -> Bool = { true },
+                          authorizeDispatch: @escaping @MainActor () -> Bool = { true },
+                          emit: @escaping Emit) async throws {
         guard !busy else { throw Failure.busy }
         if let problem = capabilities.problem { throw problem }
         guard let model = selectedModel else { throw Failure.unsupported }
@@ -326,16 +353,28 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         usage = nil
         defer { busy = false }
         do {
+            guard valid() else { throw Failure.denied }
             var req = try await request("/responses")
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            let body = try JSONSerialization.data(withJSONObject: [
+            var fields: [String: Any] = [
                 "model": model.slug, "store": false, "stream": true, "instructions": instructions,
                 "input": messages.map { ["role": $0.role.rawValue, "content": $0.content] }
-            ])
+            ]
+            if let responseSchema {
+                fields["text"] = ["format": ["type":"json_schema", "name":"main_proposal",
+                                             "strict":true, "schema":responseSchema]]
+                fields["max_output_tokens"] = 512
+            }
+            let body = try JSONSerialization.data(withJSONObject: fields)
+            if responseSchema != nil, let authorization = req.value(forHTTPHeaderField: "Authorization") {
+                let token = String(authorization.dropFirst("Bearer ".count))
+                guard !token.isEmpty, !String(decoding: body, as: UTF8.self).contains(token) else { throw Failure.denied }
+            }
             req.httpBody = body
             try Task.checkCancellation()
+            guard valid(), authorizeDispatch() else { throw Failure.denied }
             try audit?.consume(body: body, audience: audience)
             try await http.lines(req) { line in
                 guard line.hasPrefix("data:") else { return false }
@@ -344,6 +383,8 @@ package struct PlanModel: Decodable, Equatable, Sendable {
                     throw Failure.interrupted
                 }
                 switch event.type {
+                case "response.refusal.delta" where responseSchema != nil:
+                    throw Failure.denied
                 case "response.output_text.delta", "response.refusal.delta":
                     if let text = event.delta { emit(text) }
                 case "response.completed":

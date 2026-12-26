@@ -22,7 +22,7 @@ struct AgentChatPermissions: View {
             Toggle("Автоматически создавать точно указанные задачи и проекты", isOn: Binding(get: { space.agentAutoLocalCreation }, set: { value in
                 change { try space.setAgentPreferences(autoCreate: value, localContext: space.agentUseLocalContext) }
             }))
-            Text("Скрытые карточки не включаются в запрос. Новые предложения модели после чтения данных требуют проверки в чате. Внешние записи и файлы не входят в этот цикл.").font(.caption2).foregroundStyle(Theme.secondary)
+            Text("Скрытые карточки не включаются в запрос. Новые предложения модели после чтения данных требуют проверки в чате. Существующие задачи и шаги проекта изменяются только после точного выбора записи. Внешние записи и файлы не входят в этот цикл.").font(.caption2).foregroundStyle(Theme.secondary)
             if let note { Text(note).font(.caption).foregroundStyle(Theme.warning) }
         }.padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
             .disabled(main.locked)

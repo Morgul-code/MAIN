@@ -23,8 +23,10 @@ struct GmailView: View {
     @State private var eraseOpen = false
     @State private var detailsOpen = false
     @State private var draftOpen = false
+    @State private var composeRequest: GmailDraftInitial?
 
     private var allowed: Bool { !main.inLab && !main.confidential }
+    private var composeAllowed: Bool { allowed && main.mode != .demo && main.workspace != nil }
     private var busy: Bool { task != nil }
     private var vault: GmailKeychain { GmailKeychain(namespace: main.profileNamespace) }
     private var config: GmailDesktopConfig? {
@@ -53,6 +55,8 @@ struct GmailView: View {
             HStack {
                 Button { refresh() } label: { Label("Обновить", systemImage: "arrow.clockwise") }.buttonStyle(PlanActionStyle(primary: true))
                     .disabled(credential == nil || session.needsReauth || !allowed || busy || !draft.isEmpty)
+                Button { if composeAllowed { composeRequest = .init() } } label: { Label("Новый черновик", systemImage: "square.and.pencil") }
+                    .buttonStyle(PlanActionStyle(primary: true)).disabled(!composeAllowed || busy)
                 if session.needsReauth {
                     Button("Войти заново") { reconnect() }.buttonStyle(PlanActionStyle(primary: true))
                         .disabled(credential == nil || !allowed || busy || !draft.isEmpty)
@@ -121,6 +125,7 @@ struct GmailView: View {
         .padding(20).frame(minWidth: 700, idealWidth: 930, minHeight: 540, idealHeight: 700)
         .background(Theme.background)
         .interactiveDismissDisabled(!draft.isEmpty)
+        .sheet(item: $composeRequest) { request in GmailDraftView(main: main, initial: request) }
         .onAppear { openMailbox() }
         .onChange(of: allowed) { _, value in
             if !value { task?.cancel(); session.clear(); preview = nil; draft = "" }
@@ -194,6 +199,9 @@ struct GmailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: .infinity)
                 }.padding(16).background(Theme.rail, in: RoundedRectangle(cornerRadius: 13))
+                Button { prepareReplyDraft(preview.header.id) } label: {
+                    Label("Создать черновик ответа в Gmail…", systemImage: "arrowshape.turn.up.left")
+                }.buttonStyle(PlanActionStyle(primary: true)).disabled(busy || !composeAllowed || credential == nil || session.needsReauth)
                 DisclosureGroup("Локальная заметка для ответа", isExpanded: $draftOpen) {
                     TextEditor(text: $draft).scrollContentBackground(.hidden).font(.callout)
                         .frame(minHeight: 65, idealHeight: 85, maxHeight: 110)
@@ -324,6 +332,22 @@ struct GmailView: View {
         }
     }
 
+    private func prepareReplyDraft(_ id: String) {
+        guard composeAllowed, !busy, preview?.header.id == id, let credential else { return }
+        let activeReader = reader, note = draft
+        task = Task { @MainActor in
+            defer { task = nil }
+            do {
+                let target = try await activeReader.replyTarget(id, credential: credential, update: update)
+                try Task.checkCancellation()
+                guard composeAllowed, reader === activeReader, preview?.header.id == id else { return }
+                composeRequest = .init(reply: target, body: note)
+            } catch {
+                if !Task.isCancelled { message = GmailDraftIssue.safe(error) }
+            }
+        }
+    }
+
     private func showError(_ error: Error) {
         if error as? GmailIssue == .expired, credential != nil {
             session.needsReauth = true
@@ -339,7 +363,7 @@ struct GmailView: View {
         guard !busy, draft.isEmpty else { return }
         do {
             try vault.erase()
-            session.clear(); preview = nil
+            session.clearReadOnly(); preview = nil
             setupOpen = true; clientID = ""; clientSecret = ""
             message = "Локальное подключение удалено. Почта и аккаунт Google не изменены."
         } catch { message = GmailIssue.safe(error) }

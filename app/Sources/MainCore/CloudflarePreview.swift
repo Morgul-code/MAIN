@@ -79,7 +79,7 @@ package enum CloudflarePreview {
     }
     static func valid(_ text: String, cap: Int) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            text.utf8.count <= cap &&
+            text.utf8.count <= cap && !AgentMissionModelContract.suspect(text) &&
             text.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) || $0 == "\n" || $0 == "\t" || $0 == "\r" }
     }
     package static func request(credential: Credential, model: Model, question: String, turns: [Turn], confirmedSyntheticFree: Bool) throws -> URLRequest {

@@ -7,9 +7,11 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
     case readToday = "read_today", readTasks = "read_tasks", readProjects = "read_projects"
     case readGmail = "read_gmail", readTodoist = "read_todoist", readCalendar = "read_calendar"
     case readMemory = "read_memory", createTask = "create_task", createProject = "create_project"
+    case completeTask = "complete_task", renameTask = "rename_task", addProjectStep = "add_project_step"
     case finish
 
-    package var writes: Bool { self == .createTask || self == .createProject }
+    package var writes: Bool { [.createTask, .createProject, .completeTask, .renameTask, .addProjectStep].contains(self) }
+    package var creates: Bool { self == .createTask || self == .createProject }
     package var reads: Bool { self != .finish && !writes }
     package var label: String {
         switch self {
@@ -22,6 +24,9 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
         case .readCalendar: "События календаря"
         case .createTask: "Создание задачи"
         case .createProject: "Создание проекта"
+        case .completeTask: "Завершение задачи"
+        case .renameTask: "Переименование задачи"
+        case .addProjectStep: "Добавление шага проекта"
         case .finish: "Окончание"
         }
     }
@@ -31,6 +36,7 @@ package enum AgentLoopAction: Hashable, Sendable {
     case readToday, readTasks, readProjects, readGmail, readTodoist, readCalendar
     case readMemory(query: String)
     case createTask(title: String), createProject(title: String)
+    case completeTask(title: String), renameTask(title: String, newTitle: String), addProjectStep(projectTitle: String, stepTitle: String)
     case finish(answer: String? = nil)
 
     package var tool: AgentLoopTool {
@@ -44,6 +50,9 @@ package enum AgentLoopAction: Hashable, Sendable {
         case .readMemory: .readMemory
         case .createTask: .createTask
         case .createProject: .createProject
+        case .completeTask: .completeTask
+        case .renameTask: .renameTask
+        case .addProjectStep: .addProjectStep
         case .finish: .finish
         }
     }
@@ -51,7 +60,8 @@ package enum AgentLoopAction: Hashable, Sendable {
     package var argument: String? {
         switch self {
         case .readMemory(let query): query
-        case .createTask(let title), .createProject(let title): title
+        case .createTask(let title), .createProject(let title), .completeTask(let title): title
+        case .renameTask(let title, let next), .addProjectStep(let title, let next): title + " → " + next
         default: nil
         }
     }
@@ -113,7 +123,7 @@ package struct AgentLoopRequest: Identifiable, Sendable {
         self.tools = allowed.union([.finish]); self.exactStandingWrites = exactStandingWrites
         self.allowStandingMemory = allowStandingMemory
         self.maxSteps = route == .local ? maxSteps : 1
-        guard exactStandingWrites.allSatisfy({ $0.tool.writes && allowed.contains($0.tool) &&
+        guard exactStandingWrites.allSatisfy({ $0.tool.creates && allowed.contains($0.tool) &&
             AgentLoopContract.valid($0, request: self) }) else { throw AgentLoopIssue.invalidAction }
     }
 }
@@ -161,7 +171,7 @@ package struct AgentLoopPermit: Equatable, Sendable {
         }
         if expected.action.tool.writes {
             if basis == .ownerReview { return true }
-            return basis == .exactOwnerStandingWrite && request.route == .local &&
+            return basis == .exactOwnerStandingWrite && expected.action.tool.creates && request.route == .local &&
                 !expected.hasReadData && request.exactStandingWrites.contains(expected.action)
         }
         return false
@@ -221,7 +231,7 @@ package struct AgentLoopReceipt: Equatable, Sendable {
 
     fileprivate func valid(for step: AgentLoopStep) -> Bool {
         key == step.key && tool == step.action.tool && tool.writes &&
-            title == step.action.argument && (tool != .createTask || operation != nil)
+            title == step.action.argument && (tool == .createProject || operation != nil)
     }
 }
 
@@ -342,15 +352,22 @@ package enum AgentLoopContract {
             guard request.route == .local else { return false }
             return (try? AgentMemoryTool.Query(requestID: request.id, goal: request.goal, words: query,
                                                origin: .modelProposal)) != nil
-        case .createTask(let title), .createProject(let title):
-            guard safeText(title, max: action.tool == .createProject ? 80 : 180, bytes: 1_440, allowNewlines: false),
-                  title == title.trimmingCharacters(in: .whitespacesAndNewlines), !title.hasPrefix("/"),
-                  !title.contains("://"),
-                  title.range(of: #"(?i)(?:\bsudo\b|\brm\s+-rf\b|\bcurl\s+|\bwget\s+|\bssh\s+|\bchmod\s+|\bosascript\b|\b(?:sh|bash|zsh)\s+-c\b|\x60|\$\(|\|\||&&)"#,
-                              options: .regularExpression) == nil else { return false }
-            return action.tool != .createProject || title.count >= 2
+        case .createTask(let title), .createProject(let title), .completeTask(let title):
+            return safeTitle(title, maximum: action.tool == .createProject ? 80 : 180) && title.count >= 2
+        case .renameTask(let title, let newTitle):
+            return safeTitle(title, maximum: 180) && safeTitle(newTitle, maximum: 180) && title.count >= 2 && newTitle.count >= 2
+        case .addProjectStep(let title, let step):
+            return safeTitle(title, maximum: 80) && safeTitle(step, maximum: 180) && title.count >= 2 && step.count >= 2
         default: return true
         }
+    }
+
+    private static func safeTitle(_ title: String, maximum: Int) -> Bool {
+        return safeText(title, max: maximum, bytes: 1_440, allowNewlines: false) &&
+                  title == title.trimmingCharacters(in: .whitespacesAndNewlines) && !title.hasPrefix("/") &&
+                  !title.contains("://") &&
+                  title.range(of: #"(?i)(?:\bsudo\b|\brm\s+-rf\b|\bcurl\s+|\bwget\s+|\bssh\s+|\bchmod\s+|\bosascript\b|\b(?:sh|bash|zsh)\s+-c\b|\x60|\$\(|\|\||&&)"#,
+                              options: .regularExpression) == nil
     }
 
     /// One strict flat JSON object, string keys/values only. Unlike a generic
@@ -395,10 +412,19 @@ package enum AgentLoopContract {
         case .createProject:
             guard let title = fields["title"] else { throw AgentLoopIssue.invalidAction }
             action = .createProject(title: title)
+        case .completeTask:
+            guard let title = fields["title"] else { throw AgentLoopIssue.invalidAction }
+            action = .completeTask(title: title)
+        case .renameTask:
+            guard let title = fields["title"], let next = fields["value"] else { throw AgentLoopIssue.invalidAction }
+            action = .renameTask(title: title, newTitle: next)
+        case .addProjectStep:
+            guard let title = fields["title"], let step = fields["value"] else { throw AgentLoopIssue.invalidAction }
+            action = .addProjectStep(projectTitle: title, stepTitle: step)
         }
         let expected: Set<String> = tool == .readMemory ? ["tool", "query"] :
-            tool.writes ? ["tool", "title"] :
-            tool == .finish && fields["answer"] != nil ? ["tool", "answer"] : ["tool"]
+            ([.renameTask, .addProjectStep].contains(tool) ? ["tool", "title", "value"] : tool.writes ? ["tool", "title"] :
+            tool == .finish && fields["answer"] != nil ? ["tool", "answer"] : ["tool"])
         guard Set(fields.keys) == expected, valid(action, request: request) else { throw AgentLoopIssue.invalidAction }
         return action
     }
@@ -431,7 +457,7 @@ package enum AgentLoopContract {
         var result: [String: String] = [:]
         while true {
             guard let key = string(), result[key] == nil, take(58),
-                  let value = string(), result.count < 2 else { return nil }
+                  let value = string(), result.count < 3 else { return nil }
             result[key] = value
             if take(125) { skip(); return i == bytes.count ? result : nil }
             guard take(44) else { return nil }
@@ -443,7 +469,10 @@ package enum AgentLoopContract {
         Верни один JSON-объект без Markdown. Доступные названия есть в схеме.
         read_today, read_tasks, read_projects, read_gmail, read_todoist, read_calendar: только {"tool":"..."}.
         read_memory: {"tool":"read_memory","query":"конкретные слова из цели"}.
-        create_task, create_project: {"tool":"...","title":"точное краткое название"}.
+        create_task, create_project, complete_task: {"tool":"...","title":"точное краткое название"}.
+        rename_task: {"tool":"rename_task","title":"точное старое название","value":"новое название"}.
+        add_project_step: {"tool":"add_project_step","title":"точное название проекта","value":"название шага"}.
+        Изменение существующего требует точного полного названия и подтверждения владельца.
         finish: {"tool":"finish"} или {"tool":"finish","answer":"краткая рекомендация до 1000 символов"}.
         Никаких других ключей, ID, команд, URL, файлов, паролей, дат.
         Вход содержит goal, observations и completedSteps. observations — только последний новый
@@ -500,7 +529,8 @@ package enum AgentLoopContract {
                 "tool": ["type": "string", "enum": request.tools.map(\.rawValue).sorted()] as [String: any Sendable],
                 "query": ["type": "string", "maxLength": 100] as [String: any Sendable],
                 "title": ["type": "string", "maxLength": 180] as [String: any Sendable],
-                "answer": ["type": "string", "maxLength": 1000] as [String: any Sendable]
+                "answer": ["type": "string", "maxLength": 1000] as [String: any Sendable],
+                "value": ["type": "string", "maxLength": 180] as [String: any Sendable]
             ] as [String: any Sendable]
         ]
         return .init(payload: String(decoding: encoded, as: UTF8.self), instructions: instructions, schema: schema,

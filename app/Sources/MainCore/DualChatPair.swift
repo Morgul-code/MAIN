@@ -1,11 +1,10 @@
 import Foundation
 import Observation
 
-/// Independent, transient workspaces. Each lane/model combination owns a
-/// separate provider and Dialogue. A work pair owns the shared credential
-/// and explicit consent. It never consults Workspace, SavedDialogue, memory,
-/// or the primary Client's provider.
-package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
+/// Independent workspaces. Each lane/model combination owns a separate
+/// provider and Dialogue. A work pair owns the shared credential and explicit
+/// consent. Optional encrypted plain-text history is separate from main memory.
+package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendable {
     case compact = "Qwen3 1.7B"
     case balanced = "Qwen3.5 4B"
     case large = "Qwen3.5 9B"
@@ -86,6 +85,44 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
         dialogues.values.compactMap { $0.provider as? GeminiChatProvider }
     }
 
+    fileprivate func resetAll(to model: DualChatModel) {
+        stopAll()
+        for provider in cloudProviders { provider.clear() }
+        dialogues.removeAll()
+        selected = model
+        dialogues[model] = Dialogue(factory(model))
+    }
+
+    fileprivate func restore(_ session: WorkPairArchive.Session) throws {
+        guard session.valid, !busy else { throw Failure.denied }
+        let chat = dialogues[session.model] ?? Dialogue(factory(session.model))
+        guard chat.provider.capabilities.mode == (session.model.isCloud ? .gemini : .local) else {
+            throw Failure.denied
+        }
+        try chat.restorePlainSession(id: session.id, draft: session.draft,
+                                     rows: session.rows.map { ($0.prompt, $0.answer) })
+        dialogues[session.model] = chat
+    }
+
+    fileprivate func archiveSessions(cloudBinding: Data?, credential: String?) -> ([WorkPairArchive.Session], Int) {
+        var entries: [WorkPairArchive.Session] = [], omitted = 0
+        for model in DualChatModel.allCases {
+            guard let dialogue = dialogues[model] else { continue }
+            let eligibleMode = dialogue.provider.capabilities.mode == (model.isCloud ? .gemini : .local)
+            // A cloud lifetime without proof of which account produced it is
+            // never persisted or replayed after restart.
+            guard eligibleMode, !model.isCloud || cloudBinding?.count == 32 else {
+                if dialogue.hasDraft { omitted += 1 }
+                omitted += dialogue.exchanges.count
+                continue
+            }
+            let (entry, dropped) = dialogue.workPairSession(model: model, credential: credential)
+            omitted += dropped
+            if let entry { entries.append(entry) }
+        }
+        return (entries, omitted)
+    }
+
     /// Explicit account reset removes only this lane's cloud conversations.
     fileprivate func resetCloud() {
         for model in DualChatModel.allCases where model.isCloud {
@@ -141,6 +178,7 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
 /// constructed with distinct session IDs and request approval state.
 @MainActor private final class DualChatAccess {
     var key: String?
+    var binding: Data?
     var confirmed = false
 }
 
@@ -150,6 +188,12 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
     @ObservationIgnored private let access: DualChatAccess
     package private(set) var hasGeminiKey = false
     package private(set) var geminiConfirmed = false
+    package private(set) var boundProfile: UUID?
+    private var deferredLeft: [WorkPairArchive.Session] = []
+    private var deferredRight: [WorkPairArchive.Session] = []
+    private var deferredBinding: Data?
+
+    package var hasDeferredCloudHistory: Bool { !deferredLeft.isEmpty || !deferredRight.isEmpty }
 
     package convenience init() { self.init(factory: { $0.makeProvider() }) }
 
@@ -169,15 +213,89 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
         right = DualChatLane(label: "B", selected: .geminiLite, factory: connectedFactory)
     }
 
-    package var occupied: Bool { left.occupied || right.occupied }
+    package var occupied: Bool { left.occupied || right.occupied || hasDeferredCloudHistory }
     package var busy: Bool { left.busy || right.busy }
+
+    /// A profile switch invalidates even hidden conversations and account
+    /// credentials. Reopening the same profile never overwrites live drafts.
+    package func bindProfile(_ profile: UUID, archive: WorkPairArchive?, now: Date = Date()) throws {
+        guard boundProfile != profile else { return }
+        // Never keep a previous profile visible while a request is stopping.
+        invalidateProfile()
+        if let archive {
+            guard archive.valid, archive.saved <= now, archive.expires > now else { throw Failure.storage }
+            do {
+                left.resetAll(to: archive.left.selected)
+                right.resetAll(to: archive.right.selected)
+                for session in archive.left.sessions where !session.model.isCloud { try left.restore(session) }
+                for session in archive.right.sessions where !session.model.isCloud { try right.restore(session) }
+                deferredLeft = archive.left.sessions.filter { $0.model.isCloud }
+                deferredRight = archive.right.sessions.filter { $0.model.isCloud }
+                deferredBinding = archive.cloudBinding
+            } catch {
+                invalidateProfile()
+                throw error
+            }
+        }
+        boundProfile = profile
+    }
+
+    package func invalidateProfile() {
+        stopAll()
+        access.key = nil; access.binding = nil; access.confirmed = false
+        hasGeminiKey = false; geminiConfirmed = false
+        deferredLeft = []; deferredRight = []; deferredBinding = nil
+        left.resetAll(to: .compact); right.resetAll(to: .geminiLite)
+        boundProfile = nil
+    }
+
+    // Turning persistence off can explicitly discard deferred encrypted cloud
+    // history without deleting active ordinary RAM chats or saved API keys.
+    package func forgetDeferredArchive() {
+        deferredLeft = []; deferredRight = []; deferredBinding = nil
+    }
+
+    package func checkpoint(profile: UUID, now: Date = Date(), excludingCloud: Bool = false,
+                            removing lane: DualChatLane? = nil) throws -> WorkPairCheckpoint {
+        guard boundProfile == profile, lane == nil || lane === left || lane === right else { throw Failure.identity }
+        let a = left.archiveSessions(cloudBinding: access.binding, credential: access.key)
+        let b = right.archiveSessions(cloudBinding: access.binding, credential: access.key)
+        // Unopened cloud snapshots stay intact across periodic local saves.
+        // Never merge sessions from a different key or duplicate one model.
+        var leftSessions = (hasDeferredCloudHistory ? a.0.filter { !$0.model.isCloud } + deferredLeft : a.0)
+        var rightSessions = (hasDeferredCloudHistory ? b.0.filter { !$0.model.isCloud } + deferredRight : b.0)
+        if excludingCloud {
+            leftSessions.removeAll { $0.model.isCloud }; rightSessions.removeAll { $0.model.isCloud }
+        }
+        if lane === left { leftSessions.removeAll { $0.model == left.selected } }
+        if lane === right { rightSessions.removeAll { $0.model == right.selected } }
+        let hasCloud = (leftSessions + rightSessions).contains { $0.model.isCloud }
+        let archive = WorkPairArchive(saved: now, left: .init(selected: left.selected, sessions: leftSessions),
+                                      right: .init(selected: right.selected, sessions: rightSessions),
+                                      cloudBinding: hasCloud ? (deferredBinding ?? access.binding) : nil)
+        guard archive.valid else { throw Failure.storage }
+        return .init(archive: archive, omitted: a.1 + b.1)
+    }
 
     /// Bound once to the owner's explicit key choice for this work pair.
     /// No implicit key change can make an old cloud conversation replay to
     /// another account. To change it the user must explicitly reset cloud chats.
     package func configureGemini(_ key: String) throws {
-        guard !busy, access.key == nil, !hasGeminiKey, GeminiProbe.isValidKey(key) else {
-            throw Failure.denied
+        try configureGemini(key, binding: nil)
+    }
+
+    package func configureGemini(_ authorization: WorkPairGeminiAuthorization) throws {
+        guard boundProfile == authorization.profile else { throw Failure.identity }
+        try configureGemini(authorization.key, binding: authorization.proof)
+    }
+
+    private func configureGemini(_ key: String, binding: Data?) throws {
+        guard !busy, access.key == nil, !hasGeminiKey, GeminiProbe.isValidKey(key),
+              binding.map({ $0.count == 32 }) ?? true else { throw Failure.denied }
+        // Even a valid different key cannot display or send old cloud chat.
+        // The user must explicitly reset that archive before changing keys.
+        guard !hasDeferredCloudHistory || (deferredBinding != nil && binding == deferredBinding) else {
+            throw Failure.identity
         }
         let providers = left.cloudProviders + right.cloudProviders
         do {
@@ -189,7 +307,18 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
             for provider in providers { provider.clear() }
             throw error
         }
-        access.key = key; access.confirmed = false
+        access.key = key; access.binding = binding; access.confirmed = false
+        // New providers receive the just-configured key but not permission to
+        // send. Restored plain exchanges are rebound to this fresh session.
+        do {
+            for session in deferredLeft { try left.restore(session) }
+            for session in deferredRight { try right.restore(session) }
+        } catch {
+            access.key = nil; access.binding = nil; access.confirmed = false
+            left.resetCloud(); right.resetCloud()
+            throw error
+        }
+        forgetDeferredArchive()
         hasGeminiKey = true; geminiConfirmed = false
     }
 
@@ -209,19 +338,21 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
     /// Requires explicit confirmation by the UI. Local chats are never erased.
     package func resetGemini() {
         guard !busy else { return }
-        access.key = nil; access.confirmed = false
+        access.key = nil; access.binding = nil; access.confirmed = false
         hasGeminiKey = false; geminiConfirmed = false
+        forgetDeferredArchive()
         left.resetCloud(); right.resetCloud()
     }
 
     package enum TransferIssue: Error, LocalizedError, Equatable, Sendable {
-        case unsupported, busy, tooLong, privateData
+        case unsupported, busy, tooLong, privateData, lockedHistory
         package var errorDescription: String? {
             switch self {
             case .unsupported: "Передать можно только готовый обычный ответ модели."
             case .busy: "Дождитесь окончания ответа в соседней панели или остановите его."
             case .tooLong: "Текст вместе с черновиком превышает 4 000 символов. Скопируйте нужный фрагмент вручную."
             case .privateData: "В ответе обнаружен путь или возможный секрет. Перед переносом в Gemini удалите его вручную."
+            case .lockedHistory: "Сначала подключите сохранённый ключ Gemini или явно сбросьте его архив."
             }
         }
     }
@@ -237,6 +368,7 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
               !item.localOperation, item.contextCount == 0, !item.withheld, item.attachments.isEmpty
         else { throw TransferIssue.unsupported }
         let target = source === left ? right : left
+        guard !target.selected.isCloud || !hasDeferredCloudHistory else { throw TransferIssue.lockedHistory }
         guard !target.busy, target.dialogue.attachments.isEmpty else { throw TransferIssue.busy }
         let previous = target.dialogue.draft
         // Delimit as quoted input; never inject a system/assistant message
@@ -251,8 +383,8 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
         target.dialogue.draft = draft
     }
 
-    /// Hiding the view cancels in-flight calls but retains session-local
-    /// conversations and drafts until the pair or application is destroyed.
+    /// Hiding the view cancels in-flight calls. An opted-in local checkpoint
+    /// may retain the eligible parts; otherwise they remain volatile.
     package func stopAll() {
         left.stopAll()
         right.stopAll()

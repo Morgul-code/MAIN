@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="main-agent-service-read-") as name:
     for name in ('Commands', 'Conversation', 'AgentServiceWriteIngress', 'AgentChatCommand', 'AgentServiceReadRequest', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History', 'TemporaryDialogue',
-                 'AgentServiceRead', 'GmailReader', 'GmailDisplay', 'TodoistReader', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
+                 'AgentServiceRead', 'GmailReader', 'GmailDraftWriter', 'GmailDisplay', 'TodoistReader', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
         shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
     # M6.0 adds these dependencies to Conversation and LocalProvider.
     for name in ('AgentMission', 'AgentMissionModelContract', 'AgentMemoryTool', 'AgentLoop', 'AppCapabilitiesQuery'):

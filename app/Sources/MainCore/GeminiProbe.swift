@@ -447,6 +447,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
     package private(set) var confirmed = false
     package private(set) var model: GeminiProbe.Model = .lite
     package private(set) var sessionID = UUID()
+    private(set) var agentProposalSession = UUID()
     package private(set) var usage: Int?
     // Memory-only, scoped to this provider instance. No global setting, no
     // sharing with ChatGPT, Ollama or another Gemini pane.
@@ -468,12 +469,16 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
     package func configure(key: String) throws {
         guard !busy else { throw Failure.busy }
         guard GeminiProbe.isValidKey(key) else { throw Failure.input }
-        credential = key; hasKey = true; confirmed = false; sessionID = UUID(); usage = nil; approved = nil
+        credential = key; hasKey = true; confirmed = false; sessionID = UUID(); agentProposalSession = UUID(); usage = nil; approved = nil
     }
     package func clear() {
-        credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); usage = nil; approved = nil
+        credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); agentProposalSession = UUID(); usage = nil; approved = nil
     }
-    package func allowFree(_ value: Bool) { confirmed = value && hasKey; approved = nil }
+    package func allowFree(_ value: Bool) {
+        let next = value && hasKey
+        if next != confirmed { agentProposalSession = UUID() }
+        confirmed = next; approved = nil
+    }
     package func configureLoopbackProxy(port: String?) throws {
         guard !busy else { throw Failure.busy }
         let selected: UInt16?
@@ -486,10 +491,11 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         loopbackProxyPort = selected
         // A prepared request belongs to exactly one routing decision; changing
         // it must invalidate that prepared token, without erasing chat history.
-        sessionID = UUID(); approved = nil; usage = nil
+        sessionID = UUID(); agentProposalSession = UUID(); approved = nil; usage = nil
     }
     package func choose(_ model: GeminiProbe.Model) {
         guard !busy else { return }
+        if self.model != model { agentProposalSession = UUID() }
         self.model = model; usage = nil; approved = nil
     }
     func prepare(_ messages: [Turn]) throws -> Prepared {
@@ -585,6 +591,39 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
                 confirmedFree: true, maxOutput: 2048, responseSchema: AgentMissionModelContract.schema)
             try Task.checkCancellation()
             guard currentID == sessionID, selected == model, confirmed else { throw Failure.cancelled }
+            usage = result.tokens
+            return result.text
+        } catch let issue as GeminiProbe.Issue {
+            switch issue {
+            case .quota: throw Failure.geminiQuota
+            case .offline: throw Failure.offline
+            case .cancelled: throw Failure.cancelled
+            case .rejected: throw Failure.restricted
+            case .unsupported: throw Failure.unsupported
+            case .unavailable: throw Failure.geminiUnavailable
+            case .consent: throw Failure.geminiBudget
+            default: throw Failure.provider
+            }
+        }
+    }
+
+    // Internal transport hook; the typed, one-use reviewed proposal adapter
+    // is the only caller. It supplies no history, files or tool results.
+    func sendAgentProposal(prompt: String, schema: [String: any Sendable],
+                           valid: @escaping @MainActor () -> Bool,
+                           authorizeDispatch: @escaping @MainActor () -> Bool) async throws -> String {
+        guard capabilities.ready else { throw capabilities.problem ?? Failure.denied }
+        guard !busy, valid(), !prompt.contains(credential) else { throw Failure.denied }
+        try Task.checkCancellation()
+        guard authorizeDispatch(), valid() else { throw Failure.denied }
+        let currentID = sessionID, selected = model, secret = credential
+        approved = nil; busy = true
+        defer { busy = false }
+        do {
+            let result = try await probe.sendPrompt(model: selected, prompt: prompt, key: secret,
+                confirmedFree: true, responseSchema: schema)
+            try Task.checkCancellation()
+            guard currentID == sessionID, selected == model, confirmed, valid() else { throw Failure.cancelled }
             usage = result.tokens
             return result.text
         } catch let issue as GeminiProbe.Issue {

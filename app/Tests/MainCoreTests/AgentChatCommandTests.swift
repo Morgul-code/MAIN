@@ -29,6 +29,9 @@ struct AgentChatCommandTests {
         #expect(AgentChatCommand.parse(q) == nil)
         let command = try #require(AgentChatCommand.parse(q, armed: true))
         #expect(command.goal == q && !command.executeRequested)
+        #expect(AgentChatCommand.isFollowup("Давай дальше"))
+        #expect(AgentChatCommand.isFollowup("А что дальше?"))
+        #expect(!AgentChatCommand.isFollowup("Что дальше изучать в JavaScript?"))
     }
 
     @Test func plainConversationAndLegacyCommandsAreNotHijacked() {
@@ -37,6 +40,18 @@ struct AgentChatCommandTests {
                      "Открой почту", "Напиши пример: спланируй мой день"] {
             #expect(!AgentChatCommand.matches(text))
         }
+    }
+
+    @Test func cloudProposalAndImageCommandsAreReservedAndExact() {
+        #expect(AgentRemoteChatCommand.matches("Облачный агент: создай задачу проверить макет"))
+        #expect(AgentRemoteChatCommand.goal("Облачный агент: создай задачу проверить макет") == "создай задачу проверить макет")
+        #expect(AgentRemoteChatCommand.goal("/облачный-агент token: fixture_secret_value") == nil)
+        #expect(Conversation.blocksRemote("/облачный-агент token: fixture_secret_value"))
+        let local = AgentImageChatCommand.parse("Создай изображение: синий стеклянный шар")
+        #expect(local?.prompt == "синий стеклянный шар" && local?.cloud == false)
+        let cloud = AgentImageChatCommand.parse("/изображение облако: тёмная башня")
+        #expect(cloud?.prompt == "тёмная башня" && cloud?.cloud == true)
+        #expect(Conversation.blocksRemote("/изображение"))
     }
 
     @Test func malformedExplicitCommandsDoNotReachRemote() {

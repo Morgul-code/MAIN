@@ -7,7 +7,7 @@ package struct AgentChatCommand: Equatable, Sendable {
     package let executeRequested: Bool
 
     private static let explicit = #"(?i)^\s*(?:/автопилот|/agentloop|автопилот|агент\s+мэйн)(?:\b|$)[\s:,-]*"#
-    private static let natural = #"(?i)^\s*(?:(?:мэйн|main)[, ]+)?(?:спланируй(?:\s+мне)?\s+(?:мой\s+)?(?:день|неделю)(?:\b|$)|(?:проверь|посмотри|разбери|проанализируй)\s+(?:(?:мои|мой|текущие|текущий)\s+)?(?:задачи|дела|проекты|план|память|почту|входящие|gmail|todoist|календарь)\b[^\n]{0,180}\b(?:и|затем)\s+(?:составь|предложи|спланируй|объясни|выдели|расставь|создай|добавь)\b|(?:учти|используй)\s+(?:мою\s+)?память\b[^\n]{0,180}\b(?:и|затем)\s+(?:составь|предложи|спланируй|создай|добавь)\b)"#
+    private static let natural = #"(?i)^\s*(?:(?:мэйн|main)[, ]+)?(?:спланируй(?:\s+мне)?\s+(?:мой\s+)?(?:день|неделю)(?:\b|$)|(?:проверь|посмотри|разбери|проанализируй)\s+(?:(?:мои|мой|текущие|текущий)\s+)?(?:задачи|дела|проекты|план|память|почту|входящие|gmail|todoist|календарь)\b[^\n]{0,180}\b(?:и|затем)\s+(?:составь|предложи|спланируй|объясни|выдели|расставь|создай|добавь|заверши|переименуй|отметь)\b|(?:учти|используй)\s+(?:мою\s+)?память\b[^\n]{0,180}\b(?:и|затем)\s+(?:составь|предложи|спланируй|создай|добавь)\b)"#
 
     package var requestedServices: Set<String> {
         var result = Set<String>()
@@ -28,6 +28,10 @@ package struct AgentChatCommand: Equatable, Sendable {
         goal.range(of: #"(?i)\b(?:локальн\w*|на\s+mac|на\s+маке|в\s+main|в\s+мэйне)\b"#, options: .regularExpression) != nil
     }
 
+    package static func isFollowup(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"(?i)^(?:ну\s+|давай\s+|а\s+)*(?:продолжай|продолжим|что\s+(?:дальше|следующее)|что\s+мне\s+делать\s+дальше|с\s+чего\s+начать|из\s+чего\s+начать|какой\s+следующий\s+шаг|дальше)[.!?]*$"#, options: .regularExpression) != nil
+    }
+
     package static func matches(_ text: String) -> Bool {
         text.range(of: explicit, options: .regularExpression) != nil ||
         text.range(of: natural, options: .regularExpression) != nil
@@ -43,7 +47,37 @@ package struct AgentChatCommand: Equatable, Sendable {
               !goal.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else { return nil }
         // Explicit create verbs alone are not blanket consent. The loop
         // separately checks literal exact owner action + stored write opt-in.
-        let execute = goal.range(of: #"(?i)\b(?:создай|добавь|запиши|выполни)\b"#, options: .regularExpression) != nil
+        let execute = goal.range(of: #"(?i)\b(?:создай|добавь|запиши|выполни|заверши|переименуй|отметь|закрой)\b"#, options: .regularExpression) != nil
         return .init(goal: goal, executeRequested: execute)
+    }
+}
+
+
+package enum AgentRemoteChatCommand {
+    private static let lead = #"(?i)^\s*(?:/облачный-агент|/cloud-agent|облачный\s+агент)(?:\b|$)[\s:,-]*"#
+    package static func matches(_ text: String) -> Bool { text.range(of: lead, options: .regularExpression) != nil }
+    package static func goal(_ text: String) -> String? {
+        guard let range = text.range(of: lead, options: .regularExpression) else { return nil }
+        let goal = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AgentMissionModelContract.remoteInput(goal) == goal,
+              goal.range(of: #"(?i)\b(?:gmail|todoist|календар\w*|почт\w*|памят\w*|файл\w*|личн\w*)\b"#, options: .regularExpression) == nil
+        else { return nil }
+        return goal
+    }
+}
+
+package struct AgentImageChatCommand: Equatable, Sendable {
+    package let prompt: String
+    package let cloud: Bool
+    private static let lead = #"(?i)^\s*(?:(?:/изображение|/image|создай\s+изображение|сгенерируй\s+изображение)(?:\s+(облако|cloudflare))?)(?:\b|$)[\s:,-]*"#
+    package static func matches(_ text: String) -> Bool { text.range(of: lead, options: .regularExpression) != nil }
+    package static func parse(_ text: String) -> Self? {
+        guard let regex = try? NSRegularExpression(pattern: lead),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else { return nil }
+        let cloud = match.range(at: 1).location != NSNotFound
+        let prompt = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, prompt.count <= 1000, prompt.utf8.count <= (cloud ? 2048 : 4000), !AgentMissionModelContract.suspect(prompt) else { return nil }
+        return .init(prompt: prompt, cloud: cloud)
     }
 }

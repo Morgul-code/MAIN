@@ -10,6 +10,7 @@ with tempfile.TemporaryDirectory(prefix="main-cloudflare-contract-") as name:
     work = Path(name)
     (work / "Sources/MainCore").mkdir(parents=True)
     (work / "Tests/MainCoreTests").mkdir(parents=True)
+    shutil.copyfile(root / "app/Sources/MainCore/AgentMissionModelContract.swift", work / "Sources/MainCore/AgentMissionModelContract.swift")
     shutil.copyfile(root / "app/Sources/MainCore/CloudflarePreview.swift", work / "Sources/MainCore/CloudflarePreview.swift")
     shutil.copyfile(root / "app/Tests/MainCoreTests/CloudflarePreviewTests.swift", work / "Tests/MainCoreTests/CloudflarePreviewTests.swift")
     (work / "Package.swift").write_text('''// swift-tools-version: 6.2

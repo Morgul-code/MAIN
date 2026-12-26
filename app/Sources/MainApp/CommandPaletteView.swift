@@ -48,8 +48,11 @@ struct CommandPaletteView: View {
                 result.append(.init(title: "Cloudflare GPT-OSS", detail: "Отдельный диалог Workers Free · 20B/120B", icon: "cloud") {
                     main.voice.stop(); main.cloudflarePreviewOpen = true
                 })
+                result.append(.init(title: "Изображение Cloudflare", detail: "FLUX.2 · Worker Free preview, 1024×1024", icon: "photo.on.rectangle") {
+                    main.voice.stop(); main.imagePrompt = ""; main.cloudflareImageOpen = true
+                })
                 result.append(.init(title: "Создать изображение", detail: "Локальный предпросмотр FLUX.2", icon: "photo.badge.plus") {
-                    main.voice.stop(); main.localImageOpen = true
+                    main.voice.stop(); main.imagePrompt = ""; main.localImageOpen = true
                 })
             }
             result.append(.init(title: "Инбокс мыслей", detail: "Записать идею, дело или событие", icon: "tray.and.arrow.down") {

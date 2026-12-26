@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Gmail OAuth and read-only tests (actual request/parse code).
+"""Offline Gmail OAuth, read-only and draft-write tests (actual request/parse code).
 No live account, keys, API, macOS loopback listener or Keychain.
 """
 from pathlib import Path
@@ -13,9 +13,10 @@ with tempfile.TemporaryDirectory(prefix="main-gmail-") as name:
     work = Path(name)
     (work / "core").mkdir()
     (work / "tests").mkdir()
-    for source in ("GmailReader.swift", "GmailDisplay.swift"):
+    for source in ("GmailReader.swift", "GmailDisplay.swift", "GmailDraftWriter.swift"):
         shutil.copyfile(root / "app/Sources/MainCore" / source, work / "core" / source)
-    shutil.copyfile(root / "app/Tests/MainCoreTests/GmailReaderTests.swift", work / "tests/GmailReaderTests.swift")
+    for suite in ("GmailReaderTests.swift", "GmailDraftWriterTests.swift"):
+        shutil.copyfile(root / "app/Tests/MainCoreTests" / suite, work / "tests" / suite)
     (work / "Package.swift").write_text('''// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name: "PortableGmail", targets: [
