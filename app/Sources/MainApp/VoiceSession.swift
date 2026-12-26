@@ -26,6 +26,19 @@ enum VoiceError: String, Error {
 }
 
 @MainActor @Observable final class VoiceSession {
+    enum Engine: String, CaseIterable {
+        case system = "macOS", piper = "Piper · Денис"
+    }
+    enum Playback: String, CaseIterable {
+        case dictated = "После диктовки", always = "Все ответы", manual = "Вручную"
+    }
+    var engine: Engine { didSet {
+        stopSpeaking()
+        defaults.set(engine.rawValue, forKey: "voice.engine")
+    } }
+    var playback: Playback { didSet { defaults.set(playback.rawValue, forKey: "voice.playback") } }
+    private(set) var rendering = false
+    private let piper = PiperSpeech()
     enum Phase { case idle, preparing, recording, processing, speaking }
     private(set) var phase = Phase.idle
     private(set) var preview = false
@@ -53,6 +66,7 @@ enum VoiceError: String, Error {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var expectedPrompt: String?
+    @ObservationIgnored private var submittedDictation = false
 
     init(defaults: UserDefaults = .standard, makeInput: @escaping @MainActor () -> any DictationInput = { MacDictation() },
          output: any SpeechOutput = MacSpeech(), limit: Duration = .seconds(45), timeout: Duration = .seconds(10)) {
@@ -61,6 +75,8 @@ enum VoiceError: String, Error {
         self.output = output
         self.limit = limit
         self.timeout = timeout
+        engine = Engine(rawValue: defaults.string(forKey: "voice.engine") ?? "") ?? .system
+        playback = Playback(rawValue: defaults.string(forKey: "voice.playback") ?? "") ?? .dictated
         microphoneEnabled = defaults.object(forKey: "voice.input") as? Bool ?? true
         muted = defaults.bool(forKey: "voice.muted")
         voice = defaults.string(forKey: "voice.identifier") ?? ""
@@ -132,9 +148,12 @@ enum VoiceError: String, Error {
 
     func stopSpeaking() {
         expectedPrompt = nil
+        submittedDictation = false
         if phase == .speaking {
             generation = UUID()
             phase = .idle
+            rendering = false
+            piper.stop()
             output.stop()
         }
     }
@@ -146,17 +165,19 @@ enum VoiceError: String, Error {
 
     func willSubmit(_ prompt: String) {
         stopSpeaking()
-        if preview && !muted { expectedPrompt = prompt }
+        submittedDictation = preview
+        if !muted && (playback == .always || (playback == .dictated && preview)) { expectedPrompt = prompt }
         clearPreview()
     }
 
     func cancelReview() {
-        if expectedPrompt != nil { preview = true }
+        if submittedDictation { preview = true }
+        submittedDictation = false
         expectedPrompt = nil
     }
 
     func received(_ item: Exchange) {
-        defer { expectedPrompt = nil }
+        defer { expectedPrompt = nil; submittedDictation = false }
         guard expectedPrompt == item.prompt, item.state == .complete, !item.withheld else { return }
         speak(item.answer)
     }
@@ -167,9 +188,37 @@ enum VoiceError: String, Error {
         let id = UUID()
         generation = id
         notice = nil
+        let spoken = SpokenText.prepare(text)
+        guard !spoken.isEmpty else { return }
         phase = .speaking
+        if engine == .piper && PiperRenderer.installed {
+            rendering = true
+            piper.start(spoken, speed: speed) { [weak self] in
+                guard let self, generation == id else { return }
+                rendering = false
+            } finished: { [weak self] in
+                guard let self, generation == id else { return }
+                phase = .idle
+            } failed: { [weak self] began in
+                guard let self, generation == id else { return }
+                rendering = false
+                if began {
+                    phase = .idle
+                    notice = "Озвучивание Piper прервано. Ответ сохранён в чате."
+                } else {
+                    notice = "Piper недоступен. Использую системный голос."
+                    speakSystem(spoken, id: id)
+                }
+            }
+        } else {
+            if engine == .piper { notice = "Piper не установлен. Использую системный голос." }
+            speakSystem(spoken, id: id)
+        }
+    }
+
+    private func speakSystem(_ spoken: String, id: UUID) {
         do {
-            try output.speak(text.replacingOccurrences(of: "**", with: ""), voice: voice, speed: speed) { [weak self] in
+            try output.speak(spoken, voice: voice, speed: speed) { [weak self] in
                 guard let self, generation == id else { return }
                 phase = .idle
             }

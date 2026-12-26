@@ -295,4 +295,65 @@ private actor OfflineVoiceTestServer: ServerConnection {
         main.interrupt()
     }
 
+    @Test func spokenNumbersAndMixedLanguageLeaveDraftAlone() {
+        let phrase = SpokenText.prepare(SpokenText.sample)
+        #expect(phrase.contains("Мэйн") && phrase.contains("десять часов"))
+        #expect(phrase.contains("пятнадцать минут") && phrase.contains("Джемини?"))
+        let mixed = SpokenText.prepare("API · GitHub · 21 мин · 2 ч · 15% · 11:05")
+        #expect(mixed.contains("эй пи ай") && mixed.contains("Гитхаб"))
+        #expect(mixed.contains("двадцать одна минута") && mixed.contains("два часа"))
+        #expect(mixed.contains("пятнадцать процентов") && mixed.contains("одиннадцать ноль пять"))
+    }
+
+    @Test func stopRestoresAttachmentsUnlessAlreadyTyping() throws {
+        let main = client()
+        let provider = LocalSpeechTestProvider()
+        main.chat.reset(to: provider)
+        let doc = try MainCore.Attachment.decode(Data("Тестовый пример".utf8), name: "test.md")
+        main.chat.draft = "Сравни материалы"
+        main.chat.attachments = [doc]
+        main.submit()
+        #expect(main.chat.streaming)
+        main.interrupt()
+        #expect(main.chat.draft == "Сравни материалы" && main.chat.attachments == [doc])
+        main.submit()
+        main.chat.draft = "Новый текст"
+        main.interrupt()
+        #expect(main.chat.draft == "Новый текст" && main.chat.attachments.isEmpty)
+        #expect(main.chat.exchanges.last?.attachments == [doc] && provider.requests == 0)
+    }
+
+    @Test func manualOrAutomaticPlayback() async throws {
+        let main = client()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        main.voice.playback = .manual
+        try await dictate(main)
+        main.submit()
+        try await wait { !main.chat.streaming }
+        #expect(output.words.isEmpty)
+        main.voice.playback = .always
+        main.chat.draft = "Как начать?"
+        main.submit()
+        try await wait { !main.chat.streaming }
+        #expect(output.words.count == 1 && main.voice.phase == .speaking)
+        main.interrupt()
+        #expect(output.stops == 1 && client().voice.playback == .always)
+    }
+
+    @Test func rejectOverflowAndCancelImportWithoutReplacingDraft() async throws {
+        let main = client()
+        main.chat.draft = "Текст"
+        main.importFiles(count: 5) { _ in Issue.record("Unexpected read"); throw Failure.input }
+        #expect(main.importing == nil && main.actionMessage == AttachmentIssue.limit.rawValue)
+        main.importFiles(count: 1) { _ in
+            try await Task.sleep(for: .seconds(3))
+            return .image(Data())
+        }
+        let pending = main.importing
+        #expect(main.locked && !main.canSubmit)
+        main.interrupt()
+        await pending?.value
+        #expect(main.chat.attachments.isEmpty && main.chat.draft == "Текст" && !main.locked)
+    }
+
 }

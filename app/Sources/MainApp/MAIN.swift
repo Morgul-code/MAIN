@@ -53,7 +53,12 @@ import MainDomain
     var notice: String?
     var problem: Failure?
     var busy = false
-    var locked: Bool { voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var importing: Task<Void, Never>?
+    func cancelImport() {
+        importing?.cancel()
+        importing = nil
+    }
+    var locked: Bool { importing != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -115,8 +120,13 @@ import MainDomain
     }
 
     func interrupt() {
+        cancelImport()
         voice.stop()
         extraction?.cancel()
+        if chat.streaming, !chat.hasDraft, let current = chat.exchanges.last {
+            chat.draft = current.prompt
+            chat.attachments = current.attachments
+        }
         chat.stop()
     }
 
@@ -124,6 +134,7 @@ import MainDomain
         guard !launched else { return }
         launched = true
         let args = CommandLine.arguments
+        if args.contains("--check-m42") { return }
         if args.contains("--smoke-m3") || args.contains("--audit31") || args.contains("--audit32") { return }
         if args.contains("--server-lab") {
             guard args.count == 3, args[1] == "--server-lab", ["A", "B"].contains(args[2]) else { exit(64) }
@@ -281,7 +292,7 @@ import MainDomain
 
     func change(to chosen: Mode, temporary: Bool) {
         guard !locked, mode != chosen else { return }
-        if !chat.exchanges.isEmpty || !chat.draft.isEmpty {
+        if !chat.exchanges.isEmpty || chat.hasDraft {
             pendingTemporary = temporary
             pendingMode = chosen
         } else { apply(chosen, remember: !temporary) }
@@ -360,7 +371,7 @@ import MainDomain
     func cancelSignIn() { active?.cancel() }
 
     func checkPlan() {
-        guard !locked, mode == .cloud, chat.draft.isEmpty, chat.exchanges.isEmpty,
+        guard !locked, mode == .cloud, !chat.hasDraft, chat.exchanges.isEmpty,
               plan.capabilities.ready else { return }
         settings = false
         chat.draft = "Ответь одним словом «Готово»."

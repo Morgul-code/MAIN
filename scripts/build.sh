@@ -4,7 +4,11 @@ cd "$(dirname "$0")/.."
 swift build -c release
 bin="$(swift build -c release --show-bin-path)"
 swift scripts/icon.swift
-bundle="MAIN.app/Contents"
+app="MAIN.app"
+if [[ "${1:-}" == "--m42-preview" ]]; then
+    app=".build/m42-preview/MAIN.app"
+fi
+bundle="$app/Contents"
 # A persistent local Code Signing / Apple Development identity gives macOS a
 # stable designated requirement across builds. Explicit opt-in; never create,
 # trust, export, or alter a certificate or Keychain ACL automatically.
@@ -27,14 +31,14 @@ install -m 755 "$bin/MAINServer" "$bundle/Helpers/MAINServer"
 plutil -lint "$bundle/Info.plist"
 if [[ "$identity" == "-" ]]; then
     codesign --force --sign - --timestamp=none "$bundle/Helpers/MAINServer"
-    codesign --force --sign - --timestamp=none MAIN.app
+    codesign --force --sign - --timestamp=none "$app"
 else
     app_req="identifier \"local.main.prototype\" and certificate leaf = H\"$identity\""
     helper_req="identifier \"local.main.server\" and certificate leaf = H\"$identity\""
     codesign --force --sign "$identity" --timestamp=none --identifier local.main.server -r="designated => $helper_req" "$bundle/Helpers/MAINServer"
-    codesign --force --sign "$identity" --timestamp=none -r="designated => $app_req" MAIN.app
-    codesign --verify --strict -R="$app_req" MAIN.app
+    codesign --force --sign "$identity" --timestamp=none -r="designated => $app_req" "$app"
+    codesign --verify --strict -R="$app_req" "$app"
     codesign --verify --strict -R="$helper_req" "$bundle/Helpers/MAINServer"
 fi
-codesign --verify --deep --strict MAIN.app
-echo "MAIN.app ready"
+codesign --verify --deep --strict "$app"
+echo "$app ready"

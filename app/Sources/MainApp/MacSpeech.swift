@@ -2,6 +2,7 @@ import AVFoundation
 
 @MainActor final class MacSpeech: NSObject, SpeechOutput, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
+    private var last: ObjectIdentifier?
     private var completion: (@MainActor () -> Void)?
 
     static var voices: [AVSpeechSynthesisVoice] {
@@ -12,22 +13,29 @@ import AVFoundation
 
     static func utterance(_ text: String, voice: String, speed: Double) throws -> AVSpeechUtterance {
         let available = voices
-        guard let selected = voice.isEmpty ? available.first : available.first(where: { $0.identifier == voice }) else {
+        guard let selected = available.first(where: { $0.identifier == voice }) ?? available.first else {
             throw VoiceError.voice
         }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = selected
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(min(1.4, max(0.6, speed)))
+        utterance.pitchMultiplier = text.hasSuffix("?") ? 1.06 : 1
         return utterance
     }
 
     func speak(_ text: String, voice: String, speed: Double, finished: @escaping @MainActor () -> Void) throws {
-        let utterance = try Self.utterance(text, voice: voice, speed: speed)
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        guard !lines.isEmpty else { throw VoiceError.voice }
+        let utterances = try lines.map { try Self.utterance($0, voice: voice, speed: speed) }
         let synth = AVSpeechSynthesizer()
         synthesizer = synth
         completion = finished
         synth.delegate = self
-        synth.speak(utterance)
+        last = utterances.last.map(ObjectIdentifier.init)
+        for (index, utterance) in utterances.enumerated() {
+            if index > 0 { utterance.preUtteranceDelay = 0.22 }
+            synth.speak(utterance)
+        }
     }
 
     func stop() {
@@ -38,16 +46,16 @@ import AVFoundation
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        complete(ObjectIdentifier(synthesizer))
+        complete(ObjectIdentifier(synthesizer), ObjectIdentifier(utterance))
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        complete(ObjectIdentifier(synthesizer))
+        complete(ObjectIdentifier(synthesizer), ObjectIdentifier(utterance))
     }
 
-    private nonisolated func complete(_ id: ObjectIdentifier) {
+    private nonisolated func complete(_ id: ObjectIdentifier, _ part: ObjectIdentifier) {
         Task { @MainActor [weak self] in
-            guard let self, let active = synthesizer, ObjectIdentifier(active) == id else { return }
+            guard let self, let active = synthesizer, ObjectIdentifier(active) == id, last == part else { return }
             synthesizer = nil
             completion?()
             completion = nil

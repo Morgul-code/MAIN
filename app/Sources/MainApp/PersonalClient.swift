@@ -42,7 +42,7 @@ import Observation
     }
 
     func togglePrivate() {
-        guard !locked, chat.draft.isEmpty, chat.exchanges.isEmpty else { return }
+        guard !locked, !chat.hasDraft, chat.exchanges.isEmpty else { return }
         conversation = Conversation()
         if confidential {
             confidential = false
@@ -63,9 +63,26 @@ import Observation
         } catch { problem = .safe(error) }
     }
 
+    var fileIssue: AttachmentIssue? {
+        guard !chat.attachments.isEmpty else { return nil }
+        if let issue = chat.attachmentIssue { return issue }
+        let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return nil }
+        var check = conversation
+        guard !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
+              ModuleReviewQuery.match(question) == nil, !WeekReview.isRequest(question),
+              !Dialogue.statusQuery(question), PersonalContext.exactQuery(question) == nil,
+              !PersonalContext.explicitRecall(question), PersonalContext.candidateQuery(question) == nil,
+              mode == .local || !Conversation.blocksRemote(question),
+              case .chat = check.interpret(question, records: workspace?.records ?? [], confidential: confidential)
+        else { return .command }
+        return nil
+    }
+
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
+        if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
         if TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
@@ -163,7 +180,7 @@ import Observation
         }
         let records = workspace?.records ?? []
         let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
-        if !recall, !autoEligible, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
+        if chat.attachments.isEmpty, !recall, !autoEligible, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
@@ -186,6 +203,7 @@ import Observation
                 catch { problem = .safe(error); actionMessage = Failure.safe(error).message }
                 return
             }
+            if !chat.attachments.isEmpty { sendQuestion(.empty); return }
             if let workspace, mode != .demo {
                 let provider = chat.provider, route = mode, shield = confidential
                 let account = provider as? PlanProvider
@@ -229,7 +247,7 @@ import Observation
     }
 
     func extractProposal() {
-        guard chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
+        guard chat.attachments.isEmpty, chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
         let prompt = chat.draft
         let provider = chat.provider, route = mode, shield = confidential
         let account = provider as? PlanProvider
@@ -267,7 +285,7 @@ import Observation
     }
 
     func previewGeminiDraft() {
-        guard !locked, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
+        guard !locked, fileIssue == nil, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         var check = conversation
         guard case .chat = check.interpret(question, records: workspace?.records ?? [], confidential: confidential) else {

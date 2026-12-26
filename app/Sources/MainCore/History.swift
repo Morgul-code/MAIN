@@ -5,6 +5,7 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     package struct Pair: Identifiable, Codable, Equatable, Sendable {
         package let id: UUID
         package let question, answer: String
+        package var files: [Attachment]?
     }
     package let id: UUID
     package let saved: Date
@@ -30,7 +31,7 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     }
     func sameText(as other: Self) -> Bool {
         mode == other.mode && audience == other.audience && messages.count == other.messages.count &&
-            zip(messages, other.messages).allSatisfy { a, b in a.question == b.question && a.answer == b.answer }
+            zip(messages, other.messages).allSatisfy { a, b in a.question == b.question && a.answer == b.answer && a.files == b.files }
     }
     package var expires: Date { saved.addingTimeInterval(30 * 86400) }
 
@@ -40,7 +41,8 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
             guard exchange.state == .complete, exchange.contextCount == 0, !exchange.localOperation,
                   exchange.registration == dialogue.registration, exchange.session == dialogue.session,
                   exchange.prompt.utf8.count + exchange.answer.utf8.count < 64_000 else { return nil }
-            return Pair(id: exchange.id, question: exchange.prompt, answer: exchange.answer)
+            return Pair(id: exchange.id, question: exchange.prompt, answer: exchange.answer,
+                        files: exchange.attachments.isEmpty ? nil : exchange.attachments.map(\.archived))
         }
     }
 
