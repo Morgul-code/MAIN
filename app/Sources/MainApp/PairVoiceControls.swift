@@ -87,7 +87,7 @@ struct PairVoiceControls: View {
 /// Shared lifecycle for the entire workbench, not one microphone per lane.
 struct PairVoiceLifecycle: ViewModifier {
     let controller: PairVoiceController
-    func body(content: Content) -> some View {
+    func body(content: Self.Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in controller.stop() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in controller.stop() }
