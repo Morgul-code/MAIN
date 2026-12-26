@@ -33,18 +33,26 @@ private actor AgentMemoryOfflineServer: ServerConnection {
         let space = try Workspace(directory: path, keys: keys, server: server)
         let grant = try #require(AgentServiceStoredGrant(source: .gmail, binding: String(repeating: "a", count: 64)))
         #expect(space.agentServiceReadGrants.isEmpty)
+        #expect(space.agentChatServiceAnalysisGrants.isEmpty)
+        #expect(throws: AgentServiceReadIssue.permission) { try space.setAgentChatServiceAnalysis(.gmail, enabled: true) }
         #expect(throws: AgentServiceReadIssue.disabled) { try space.setAgentServiceReadGrant(.todoist, grant: grant) }
         try space.setAgentServiceReadGrant(.gmail, grant: grant)
         #expect(space.agentServiceReadGrants == [grant])
+        #expect(space.agentChatServiceAnalysisGrants.isEmpty)
+        try space.setAgentChatServiceAnalysis(.gmail, enabled: true)
+        #expect(space.agentChatServiceAnalysisGrants == [grant])
         let restarted = try Workspace(directory: path, keys: keys, server: server)
         #expect(restarted.agentServiceReadGrants == [grant])
+        #expect(restarted.agentChatServiceAnalysisGrants == [grant])
         let other = try Workspace(directory: directory.appendingPathComponent("other"), keys: ProfileKeys(), server: server)
-        #expect(other.agentServiceReadGrants.isEmpty)
+        #expect(other.agentServiceReadGrants.isEmpty && other.agentChatServiceAnalysisGrants.isEmpty)
         let bytes = try Data(contentsOf: path.appendingPathComponent("replica.sealed"))
         #expect(bytes.range(of: Data(grant.binding.utf8)) == nil)
         try restarted.setAgentServiceReadGrant(.gmail, grant: nil)
         let reopened = try Workspace(directory: path, keys: keys, server: server)
-        #expect(reopened.agentServiceReadGrants.isEmpty)
+        #expect(reopened.agentServiceReadGrants.isEmpty && reopened.agentChatServiceAnalysisGrants.isEmpty)
+        try reopened.setAgentServiceReadGrant(.gmail, grant: grant)
+        #expect(reopened.agentChatServiceAnalysisGrants.isEmpty)
         #expect(await server.count() == 0)
     }
 

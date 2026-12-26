@@ -39,6 +39,12 @@ struct CommandPaletteView: View {
                 result.append(.init(title: "Сервисы агента", detail: "Разрешённое чтение Gmail, Todoist и календаря", icon: "link.badge.plus") {
                     main.voice.stop(); main.agentServiceReadRequest = AgentServiceReadRequest(source: .gmail)
                 })
+                result.append(.init(title: "Действия с сервисами", detail: "Записать задачу, завершить Todoist или добавить календарное событие", icon: "checkmark.shield") {
+                    main.voice.stop(); main.agentServiceWriteRequest = AgentServiceWriteRequest(kind: .todoistCreate)
+                })
+                result.append(.init(title: "Google Drive", detail: "Просмотр и поиск метаданных выбранного аккаунта", icon: "folder.badge.person.crop") {
+                    main.voice.stop(); main.driveMetadataOpen = true
+                })
                 result.append(.init(title: "Cloudflare GPT-OSS", detail: "Отдельный диалог Workers Free · 20B/120B", icon: "cloud") {
                     main.voice.stop(); main.cloudflarePreviewOpen = true
                 })

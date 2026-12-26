@@ -8,8 +8,18 @@ import MainDomain
 @MainActor struct AgentServiceReadAdapter {
     let main: Client
     let space: Workspace
+    let agentChat: Bool
+    init(main: Client, space: Workspace, agentChat: Bool = false) {
+        self.main = main; self.space = space; self.agentChat = agentChat
+    }
     var allowed: Bool {
-        main.workspace === space && !main.inLab && !main.confidential && main.mode != .demo && !space.networked && !main.locked && !space.busy && space.approval == nil
+        guard main.workspace === space, !main.inLab, !main.confidential, main.mode != .demo,
+              !space.networked, !space.busy, space.approval == nil else { return false }
+        if !agentChat { return !main.locked }
+        // The current agent job owns its own lock, not other commands' locks.
+        return main.agentChatTask != nil && !main.busy && !main.chat.streaming &&
+            !main.plan.busy && main.importing == nil && main.calendarChatDraft == nil &&
+            main.geminiApproval == nil && !main.voice.capturing
     }
 
     /// Observe the real, selected connection without a network request.

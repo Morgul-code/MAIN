@@ -73,6 +73,7 @@ private struct Replica: Codable {
     var agentMemoryStanding: Bool?
     var agentServiceGrants: [AgentServiceStoredGrant]?
     var agentLoopProjectRead: Bool?
+    var agentServiceAnalysisGrants: [AgentServiceStoredGrant]?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -160,8 +161,31 @@ private struct Replica: Codable {
         if let grant { values.append(grant) }
         guard AgentServiceStoredGrant.valid(values) else { throw AgentServiceReadIssue.invalid }
         var copy = replica; copy.agentServiceGrants = values
+        copy.agentServiceAnalysisGrants = (replica.agentServiceAnalysisGrants ?? []).filter { $0.source != source }
         try persist(copy)
         deniedAgentServices.remove(source)
+        generation += 1
+    }
+
+    /// Distinct permission: read from a connected service is not authority
+    /// to put its content into even a local model. Exact connection binding
+    /// is shared with the existing stored read grant; revoke/replace clears it.
+    package var agentChatServiceAnalysisGrants: [AgentServiceStoredGrant] {
+        let grants = replica.agentServiceAnalysisGrants ?? []
+        guard AgentServiceStoredGrant.valid(grants) else { return [] }
+        return grants.filter { agentServiceReadGrants.contains($0) }
+    }
+
+    package func setAgentChatServiceAnalysis(_ source: AgentServiceSource, enabled: Bool) throws {
+        guard !networked, !busy, approval == nil else { throw AgentServiceReadIssue.disabled }
+        var values = (replica.agentServiceAnalysisGrants ?? []).filter { $0.source != source }
+        if enabled {
+            guard let read = agentServiceReadGrants.first(where: { $0.source == source }) else { throw AgentServiceReadIssue.permission }
+            values.append(read)
+        }
+        guard AgentServiceStoredGrant.valid(values) else { throw AgentServiceReadIssue.invalid }
+        var copy = replica; copy.agentServiceAnalysisGrants = values
+        try persist(copy)
         generation += 1
     }
 

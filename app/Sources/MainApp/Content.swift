@@ -62,6 +62,10 @@ struct Content: View {
             }
         }
         .sheet(isPresented: $main.localImageOpen) { LocalImagePreviewView() }
+        .sheet(isPresented: $main.driveMetadataOpen) { DriveMetadataView(main: main) }
+        .sheet(item: $main.agentServiceWriteRequest) { request in
+            if let space = main.workspace { AgentServiceWriteView(main: main, space: space, request: request) }
+        }
         .sheet(isPresented: $main.cloudflarePreviewOpen) { CloudflarePreviewView(main: main) }
         .sheet(item: $main.thoughtInboxRequest) { request in
             if let space = main.workspace { ThoughtInboxView(main: main, space: space, request: request) }
@@ -435,6 +439,7 @@ struct Content: View {
             }
             HStack {
                 VoiceStatus(main: main)
+                if main.agentChatEnabled { Label("Локальный агент", systemImage: "bolt.horizontal.circle").foregroundStyle(Theme.accent) }
                 if main.voice.conversational { Text("Esc · завершить").foregroundStyle(Theme.signal) }
                 Spacer()
                 if main.mode == .cloud && main.fallback != nil {
@@ -454,6 +459,12 @@ struct Content: View {
                     .font(.caption).foregroundStyle(Theme.accent)
             }
             HStack(alignment: .bottom, spacing: 9) {
+                Button { main.agentChatArmed.toggle() } label: {
+                    Image(systemName: main.agentChatEnabled ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+                }.buttonStyle(RoundButton(highlighted: main.agentChatEnabled))
+                    .disabled(main.locked || main.confidential || main.inLab || main.mode == .demo || main.workspace?.networked != false)
+                    .help(main.agentChatEnabled ? "Выключить локальный агентный режим" : "Включить локальный агентный режим для этого чата")
+                    .accessibilityLabel("Локальный агентный режим")
                 Button { main.chooseFiles() } label: { Image(systemName: "paperclip") }
                     .buttonStyle(RoundButton()).disabled(main.locked)
                     .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
@@ -482,7 +493,7 @@ struct Content: View {
                             .help(main.mode == .cloud ? "Предложить запись или задачу · один запрос ChatGPT" : "Разобрать реплику с локальной моделью")
                             .accessibilityLabel("Предложить запись или задачу")
                     }
-                    if !main.voice.capturing && main.mode == .gemini && chat.canSend {
+                    if !main.voice.capturing && main.mode == .gemini && chat.canSend && !main.agentChatEnabled {
                         Button { main.previewGeminiDraft() } label: { Image(systemName: "eye") }
                             .buttonStyle(.plain).foregroundStyle(Theme.secondary)
                             .disabled(main.locked).help("Посмотреть точный запрос Gemini перед отправкой")

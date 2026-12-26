@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix="main-agent-service-read-") as name:
     for path in (work/'tests').glob('*.swift'):
         path.unlink()
     (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
-    for name in ('Commands', 'Conversation', 'AgentChatCommand', 'AgentServiceReadRequest', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
+    for name in ('Commands', 'Conversation', 'AgentServiceWriteIngress', 'AgentChatCommand', 'AgentServiceReadRequest', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History', 'TemporaryDialogue',
                  'AgentServiceRead', 'GmailReader', 'GmailDisplay', 'TodoistReader', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):

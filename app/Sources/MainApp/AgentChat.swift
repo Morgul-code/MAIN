@@ -19,17 +19,34 @@ extension Client {
                                         options: .regularExpression) != nil
         let readMemory = explicitMemory && space.agentMemoryStanding && space.grants.memory
         let auto = space.agentAutoLocalCreation
+        let requested = command.requestedServices
+        let allServiceGrants = space.agentChatServiceAnalysisGrants
+        let services: [(String, AgentServiceSource, AgentLoopTool)] = [
+            ("gmail", .gmail, .readGmail), ("todoist", .todoist, .readTodoist), ("calendar", .calendar, .readCalendar)
+        ]
+        let writeLocal = command.executeRequested && (requested.isEmpty || command.explicitlyLocalWrite)
+        if command.executeRequested && !requested.isEmpty && !command.explicitlyLocalWrite {
+            chat.localReply("Поручение MAIN", "Для записи во внешнем сервисе используй «Действия с сервисами» или точную команду «Добавь задачу в Todoist: название». Если нужна задача именно на Mac, укажи это явно.")
+            return
+        }
+        let requestedReads = command.wantsServiceRead ? services.filter { requested.contains($0.0) } : []
+        let missingServices = requestedReads.filter { item in !allServiceGrants.contains(where: { $0.source == item.1 }) }
+        if !missingServices.isEmpty {
+            chat.localReply("Поручение MAIN", "В «Сервисы агента» включи чтение и локальный анализ для: " + missingServices.map { $0.1.rawValue }.joined(separator: ", ") + ". Ничего не отправлено.")
+            return
+        }
         var tools: Set<AgentLoopTool> = [.finish]
         if readTasks { tools.formUnion([.readToday, .readTasks]) }
         if readProjects { tools.insert(.readProjects) }
         if readMemory { tools.insert(.readMemory) }
-        if command.executeRequested && space.grants.tasks { tools.insert(.createTask) }
-        if command.executeRequested && AgentMissionDraft.explicitlyRequestsProject(goal) { tools.insert(.createProject) }
+        if writeLocal && space.grants.tasks { tools.insert(.createTask) }
+        if writeLocal && AgentMissionDraft.explicitlyRequestsProject(goal) { tools.insert(.createProject) }
+        tools.formUnion(requestedReads.map { $0.2 })
         if explicitMemory && !readMemory {
             chat.localReply("Поручение MAIN", "Для работы с памятью включи постоянное локальное разрешение в настройках агента. Запрос модели не отправлен.")
             return
         }
-        if tools == [.finish] {
+        if tools == [.finish] && (AgentChatCommand.matches(goal) || command.executeRequested) {
             chat.localReply("Поручение MAIN", "Включи доступ к задачам или проектам в настройках агента. Обычная модель не получила этот запрос.")
             return
         }
@@ -38,7 +55,7 @@ extension Client {
         // Generated tasks are reviewed individually inline; nothing read from
         // memory or a tool result may expand the owner's authority.
         var exact = Set<AgentLoopAction>()
-        if auto, command.executeRequested, let literal = try? AgentMissionDraft.literalPlan(goal) {
+        if auto, writeLocal, let literal = try? AgentMissionDraft.literalPlan(goal) {
             for step in literal.steps where step.destination == .task && step.deadline.isEmpty && step.start.isEmpty && step.duration.isEmpty {
                 exact.insert(.createTask(title: step.title))
             }
@@ -57,6 +74,8 @@ extension Client {
         agentChatTask = Task { @MainActor in
             var snapshot: (AgentLoopKey, Workspace.AgentChatReadSnapshot)?
             var memory: (AgentLoopKey, Workspace.AgentMemoryRead)?
+            var service: (AgentLoopKey, AgentServiceStoredGrant)?
+            let adapter = AgentServiceReadAdapter(main: self, space: space, agentChat: true)
             defer {
                 if let memory { space.finishAgentMemoryRead(memory.1) }
                 agentChatReview.resolve(false)
@@ -68,6 +87,7 @@ extension Client {
                     local.model == selected && !confidential && !inLab && !space.networked &&
                     space.grants == startingGrants && space.agentUseLocalContext == useLocalContext &&
                     space.agentLoopProjectRead == readProjects && space.agentAutoLocalCreation == auto &&
+                    space.agentChatServiceAnalysisGrants == allServiceGrants &&
                     (!readMemory || space.agentMemoryStanding)
             }
             do {
@@ -86,15 +106,20 @@ extension Client {
                 agentChatStatus = "Локальный агент · выбираю следующий инструмент"
                 let read = snapshot
                 let memoryRead = memory
+                let serviceRead = service
+                if let serviceRead, input.latestObservationKey != serviceRead.0 { throw Failure.denied }
                 if let read, input.latestObservationKey != read.0 { throw Failure.denied }
                 if let memoryRead, input.latestObservationKey != memoryRead.0 || input.latestObservationTool != .readMemory { throw Failure.denied }
                 defer {
                     if let memoryRead { space.finishAgentMemoryRead(memoryRead.1) }
-                    memory = nil; snapshot = nil
+                    memory = nil; snapshot = nil; service = nil
                 }
                 return try await local.proposeAgentLoop(input, valid: {
                     current() && (read.map { space.isAgentChatReadCurrent($0.1, confidential: false) } ?? true) &&
-                    (memoryRead.map { space.isAgentMemoryReadCurrent($0.1, requestID: request.id, goal: goal, confidential: false) } ?? true)
+                    (memoryRead.map { space.isAgentMemoryReadCurrent($0.1, requestID: request.id, goal: goal, confidential: false) } ?? true) &&
+                    (serviceRead.map { value in
+                        space.agentChatServiceAnalysisGrants.contains(value.1) && (try? adapter.binding(value.1.source)) == value.1.binding
+                    } ?? true)
                 }, authorizeDispatch: {
                     memoryRead.map { space.consumeAgentMemoryDispatch($0.1, requestID: request.id, goal: goal, confidential: false) } ?? true
                 })
@@ -108,11 +133,17 @@ extension Client {
                 case .readProjects:
                     guard readProjects, space.agentLoopProjectRead else { return .denied }
                     return .permit(.init(step: step, basis: .standingRead))
+                case .readGmail, .readTodoist, .readCalendar:
+                    guard let entry = requestedReads.first(where: { $0.2 == step.action.tool }),
+                          let grant = allServiceGrants.first(where: { $0.source == entry.1 }),
+                          space.agentChatServiceAnalysisGrants.contains(grant),
+                          (try? adapter.binding(entry.1)) == grant.binding else { return .denied }
+                    return .permit(.init(step: step, basis: .standingRead))
                 case .readMemory:
                     guard readMemory, space.agentMemoryStanding else { return .denied }
                     return .permit(.init(step: step, basis: .standingMemoryRead))
                 case .createTask, .createProject:
-                    guard command.executeRequested else { return .denied }
+                    guard writeLocal else { return .denied }
                     if auto, space.agentAutoLocalCreation, exact.contains(step.action), !step.hasReadData {
                         return .permit(.init(step: step, basis: .exactOwnerStandingWrite))
                     }
@@ -129,6 +160,25 @@ extension Client {
                     snapshot = (step.key, read)
                     return .read(.init(key: step.key, tool: step.action.tool,
                                        rows: read.lines.map { .init(text: $0) }, completenessUnknown: true))
+                case .readGmail, .readTodoist, .readCalendar:
+                    guard let entry = requestedReads.first(where: { $0.2 == step.action.tool }),
+                          let grant = allServiceGrants.first(where: { $0.source == entry.1 }),
+                          space.agentChatServiceAnalysisGrants.contains(grant),
+                          try adapter.binding(entry.1) == grant.binding else { return .notExecuted }
+                    let data = try await adapter.read(entry.1, binding: grant.binding)
+                    guard current(), space.agentChatServiceAnalysisGrants.contains(grant),
+                          try adapter.binding(entry.1) == grant.binding, data.source == entry.1 else { return .notExecuted }
+                    let eligible = data.rows.filter { row in
+                        !row.title.isEmpty && row.title.count <= 240 && row.detail.count <= 240 &&
+                        !AgentMissionModelContract.suspect(row.title + " " + row.detail)
+                    }
+                    var result = eligible.prefix(6).map { AgentLoopDataRow(text: $0.title, detail: $0.detail) }
+                    let count = result.count
+                    result.insert(.init(text: data.source.rawValue + " · " + data.origin.rawValue + " · " + Intent.dateText(data.fetched),
+                                        detail: "Показано " + String(count) + " строк; только разрешённая область."), at: 0)
+                    service = (step.key, grant)
+                    return .read(.init(key: step.key, tool: step.action.tool, rows: result,
+                                       omitted: data.omitted + max(0, data.rows.count - count), completenessUnknown: true))
                 case .readMemory(let words):
                     guard readMemory, space.agentMemoryStanding else { return .notExecuted }
                     let query = try AgentMemoryTool.Query(requestID: request.id, goal: goal, words: words, origin: .modelProposal)

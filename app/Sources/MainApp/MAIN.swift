@@ -89,9 +89,16 @@ import MainDomain
     var agentServiceReadRequest: AgentServiceReadRequest?
     var localImageOpen = false
     var cloudflarePreviewOpen = false
+    var driveMetadataOpen = false
+    var agentServiceWriteRequest: AgentServiceWriteRequest?
     let agentLoop = AgentLoop()
     let agentChatReview = AgentChatReviewGate()
     var agentChatTask: Task<Void, Never>?
+    var agentChatArmed = false
+    var agentChatEnabled: Bool { agentChatArmed && !confidential && !inLab && mode != .demo && workspace?.networked == false }
+    func usesAgentChat(_ text: String) -> Bool {
+        AgentChatCommand.matches(text) || (agentChatEnabled && !Conversation.blocksRemote(text))
+    }
     var agentChatStatus: String?
     var historyOpen = false
     var selectedDialogue: UUID?
@@ -163,6 +170,7 @@ import MainDomain
     }
 
     private func finishChatSwitch(notice: String?) {
+        agentChatArmed = false
         voice.stop()
         voice.clearPreview()
         conversation = Conversation()

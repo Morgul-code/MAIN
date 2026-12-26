@@ -15,6 +15,22 @@ struct AgentChatCommandTests {
         #expect(AgentChatCommand.parse("Спланируй мой день")?.executeRequested == false)
     }
 
+    @Test func serviceIntentStaysLocalAndExternalWritesAreNotLocalCommands() throws {
+        let read = try #require(AgentChatCommand.parse("Проверь Gmail и предложи план"))
+        #expect(read.requestedServices == ["gmail"] && read.wantsServiceRead && !read.executeRequested)
+        let write = try #require(AgentChatCommand.parse("Автопилот: создай задачу в Todoist"))
+        #expect(write.requestedServices == ["todoist"] && write.executeRequested && !write.explicitlyLocalWrite)
+        let plan = try #require(AgentChatCommand.parse("Автопилот: проверь календарь и создай локальные задачи"))
+        #expect(plan.requestedServices == ["calendar"] && plan.wantsServiceRead && plan.explicitlyLocalWrite)
+    }
+
+    @Test func armedOrdinaryConversationHasNoWriteAuthority() throws {
+        let q = "Что мне лучше сделать сначала?"
+        #expect(AgentChatCommand.parse(q) == nil)
+        let command = try #require(AgentChatCommand.parse(q, armed: true))
+        #expect(command.goal == q && !command.executeRequested)
+    }
+
     @Test func plainConversationAndLegacyCommandsAreNotHijacked() {
         for text in ["Как ты думаешь?", "Что такое автопилот?", "Я думаю про свой день",
                      "Покажи мои задачи", "Создай задачу купить книгу", "/агент план проекта",

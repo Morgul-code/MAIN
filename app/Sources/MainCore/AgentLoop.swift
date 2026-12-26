@@ -5,6 +5,7 @@ import Foundation
 /// choose endpoints, target a profile, execute commands or change the tool set.
 package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
     case readToday = "read_today", readTasks = "read_tasks", readProjects = "read_projects"
+    case readGmail = "read_gmail", readTodoist = "read_todoist", readCalendar = "read_calendar"
     case readMemory = "read_memory", createTask = "create_task", createProject = "create_project"
     case finish
 
@@ -16,6 +17,9 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
         case .readTasks: "Задачи"
         case .readProjects: "Проекты"
         case .readMemory: "Память"
+        case .readGmail: "Входящие Gmail"
+        case .readTodoist: "Задачи Todoist"
+        case .readCalendar: "События календаря"
         case .createTask: "Создание задачи"
         case .createProject: "Создание проекта"
         case .finish: "Окончание"
@@ -24,7 +28,7 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
 }
 
 package enum AgentLoopAction: Hashable, Sendable {
-    case readToday, readTasks, readProjects
+    case readToday, readTasks, readProjects, readGmail, readTodoist, readCalendar
     case readMemory(query: String)
     case createTask(title: String), createProject(title: String)
     case finish(answer: String? = nil)
@@ -34,6 +38,9 @@ package enum AgentLoopAction: Hashable, Sendable {
         case .readToday: .readToday
         case .readTasks: .readTasks
         case .readProjects: .readProjects
+        case .readGmail: .readGmail
+        case .readTodoist: .readTodoist
+        case .readCalendar: .readCalendar
         case .readMemory: .readMemory
         case .createTask: .createTask
         case .createProject: .createProject
@@ -84,7 +91,7 @@ package struct AgentLoopRequest: Identifiable, Sendable {
 
     package init(id: UUID = UUID(), scope: UUID, goal: String,
                  route: AgentLoopRoute = .local,
-                 tools: Set<AgentLoopTool> = Set(AgentLoopTool.allCases),
+                 tools: Set<AgentLoopTool> = [.readToday, .readTasks, .readProjects, .readMemory, .createTask, .createProject, .finish],
                  exactStandingWrites: Set<AgentLoopAction> = [],
                  allowMemory: Bool = false, allowStandingMemory: Bool = false,
                  remoteGoalReviewed: Bool = false, maxSteps: Int = 6) throws {
@@ -357,6 +364,9 @@ package enum AgentLoopContract {
         case .readToday: action = .readToday
         case .readTasks: action = .readTasks
         case .readProjects: action = .readProjects
+        case .readGmail: action = .readGmail
+        case .readTodoist: action = .readTodoist
+        case .readCalendar: action = .readCalendar
         case .finish:
             if let rawAnswer = fields["answer"] {
                 guard rawAnswer.count <= 1_000, rawAnswer.utf8.count <= 4_000,
@@ -431,7 +441,7 @@ package enum AgentLoopContract {
     package static let instructions = """
         Ты выбираешь ровно один следующий инструмент MAIN по явной цели владельца.
         Верни один JSON-объект без Markdown. Доступные названия есть в схеме.
-        read_today, read_tasks, read_projects: только {"tool":"..."}.
+        read_today, read_tasks, read_projects, read_gmail, read_todoist, read_calendar: только {"tool":"..."}.
         read_memory: {"tool":"read_memory","query":"конкретные слова из цели"}.
         create_task, create_project: {"tool":"...","title":"точное краткое название"}.
         finish: {"tool":"finish"} или {"tool":"finish","answer":"краткая рекомендация до 1000 символов"}.

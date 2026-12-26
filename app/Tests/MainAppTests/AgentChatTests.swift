@@ -102,6 +102,26 @@ private actor AgentChatOfflineServer: ServerConnection {
         #expect(transport.payloads.count == 2)
     }
 
+    @Test func serviceNavigationDoesNotDispatchLocalOrCloudModel() throws {
+        let transport = AgentChatFixtureTransport([])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-agent-service-nav-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try fixture(main, directory: root)
+        main.chat.draft = "Заверши задачу в Todoist: чертёж"
+        main.submit()
+        #expect(main.agentServiceWriteRequest?.kind == .todoistComplete)
+        #expect(transport.payloads.isEmpty)
+        main.agentServiceWriteRequest = nil
+        main.chat.draft = "Открой Google Drive"
+        main.submit()
+        #expect(main.driveMetadataOpen && transport.payloads.isEmpty)
+        main.driveMetadataOpen = false
+        main.chat.draft = "Автопилот: создай задачу в Todoist"
+        main.submit()
+        #expect(main.agentChatTask == nil && transport.payloads.isEmpty)
+    }
+
     @Test func unsupportedWriteFromReadOnlyGoalNeverCommits() async throws {
         let transport = AgentChatFixtureTransport([#"{"tool":"create_task","title":"Незапрошенная запись"}"#])
         let main = Client(local: local(transport))

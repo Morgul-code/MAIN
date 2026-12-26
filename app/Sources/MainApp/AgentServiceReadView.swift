@@ -120,6 +120,23 @@ struct AgentServiceReadView: View {
                  ? "Разрешение сохраняется только для этого профиля и подключения. Явная команда читает без повторного подтверждения. Отозвать можно здесь."
                  : "Разрешение действует до закрытия окна. Явная команда читает без повторного подтверждения.")
                 .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            if persistsGrants {
+                Toggle("При явном запросе в чате разрешить анализ первых 6 строк локальной Qwen", isOn: Binding(
+                    get: { space.agentChatServiceAnalysisGrants.contains(where: { $0.source == source }) },
+                    set: { enabled in
+                        do {
+                            if enabled {
+                                guard let current = grant(source), try adapter.binding(source) == current.binding else {
+                                    throw AgentServiceReadIssue.changed
+                                }
+                            }
+                            try space.setAgentChatServiceAnalysis(source, enabled: enabled)
+                        } catch { notice = "Не удалось изменить разрешение для анализа в чате." }
+                    }
+                )).disabled(busy || grant(source) == nil)
+                Text("Только локальная модель, до шести строк по указанной выше области. Без автоматических записей и без передачи в Gemini/GPT.")
+                    .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Text("Нет фоновых чтений или записи в сервис. Данные не отправляются облачным моделям.")
                 .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {

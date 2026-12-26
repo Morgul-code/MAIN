@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix="main-spoken-plan-") as name:
     prepare(work)
     support = work / "core" / "Support.swift"
     support.write_text(support.read_text().split("package enum Intent {", 1)[0])
-    for name in ("Commands", "Conversation", "AgentChatCommand", "AgentServiceReadRequest", "AgentMission", "AppCapabilitiesQuery", "AgentMissionModelContract", "ThoughtInbox", "MainRouteCommand", "Planner", "Modules", "ActivityLanguage", "ReadOnlyChecks", "ActionRequest", "ActionResolver", "DayBrief", "AppointmentDraft", "ReceiptGuard", "SimpleTaskCommand", "VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest", "LocalTaskFollowup"):
+    for name in ("Commands", "Conversation", "AgentServiceWriteIngress", "AgentChatCommand", "AgentServiceReadRequest", "AgentMission", "AppCapabilitiesQuery", "AgentMissionModelContract", "ThoughtInbox", "MainRouteCommand", "Planner", "Modules", "ActivityLanguage", "ReadOnlyChecks", "ActionRequest", "ActionResolver", "DayBrief", "AppointmentDraft", "ReceiptGuard", "SimpleTaskCommand", "VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest", "LocalTaskFollowup"):
         shutil.copyfile(CORE / (name + ".swift"), work / "core" / (name + ".swift"))
     for name in ("SpokenPlanTests", "ActionResolverTests", "LocalDisplayTests", "DayBriefTests", "AppointmentFlowTests", "ReceiptGuardTests", "SimpleTaskVoiceTests", "LocalTaskQueryTests", "LocalTaskFollowupTests"):
         shutil.copyfile(TESTS / (name + ".swift"), work / "tests" / (name + ".swift"))

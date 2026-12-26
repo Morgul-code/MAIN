@@ -81,6 +81,24 @@ import Testing
         #expect(replay.end == .alreadyUsed && mock.executed.count == 3)
     }
 
+    @Test func connectedServiceReadRequiresExplicitToolAndNeverRoutesRemote() async throws {
+        let local = try AgentLoopRequest(scope: UUID(), goal: "Проверь Gmail и предложи план", tools: [.readGmail])
+        let mock = ScriptedLoop([#"{"tool":"read_gmail"}"#, #"{"tool":"finish"}"#])
+        mock.authorizeAction = { .permit(.init(step: $0, basis: .standingRead)) }
+        let outcome = await AgentLoop().run(local, environment: mock.environment())
+        #expect(outcome.end == .finished && mock.executed.count == 1)
+        #expect(mock.inputs[1].payload.contains("Синтетическая строка read_gmail"))
+        let standard = try request()
+        let unauthorized = ScriptedLoop([#"{"tool":"read_gmail"}"#])
+        #expect((await AgentLoop().run(standard, environment: unauthorized.environment())).end == .malformed)
+        #expect(unauthorized.executed.isEmpty)
+        let remote = try AgentLoopRequest(scope: UUID(), goal: "План проекта", route: .remoteProposalOnly,
+                                          tools: [.readGmail, .readTodoist], remoteGoalReviewed: true)
+        let denied = ScriptedLoop([#"{"tool":"read_gmail"}"#])
+        #expect((await AgentLoop().run(remote, environment: denied.environment())).end == .malformed)
+        #expect(denied.executed.isEmpty)
+    }
+
     @Test func malformedAndOutOfScopeModelActionsCannotDispatch() async throws {
         let r = try request(allowMemory: true)
         let bad = [

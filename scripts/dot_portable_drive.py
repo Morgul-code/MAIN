@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""Offline Drive OAuth and read-only tests (actual request/parse code).
+No live account, keys, API, macOS loopback listener or Keychain.
+"""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory(prefix="main-drive-") as name:
+    work = Path(name)
+    (work / "core").mkdir()
+    (work / "tests").mkdir()
+    for source in ("DriveReader.swift",):
+        shutil.copyfile(root / "app/Sources/MainCore" / source, work / "core" / source)
+    shutil.copyfile(root / "app/Tests/MainCoreTests/DriveReaderTests.swift", work / "tests/DriveReaderTests.swift")
+    (work / "Package.swift").write_text('''// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(name: "PortableDrive", targets: [
+    .target(name: "MainCore", path: "core"),
+    .testTarget(name: "DriveTests", dependencies: ["MainCore"], path: "tests")
+])
+''')
+    subprocess.run(["swift", "test", "--jobs", "2", *sys.argv[1:]], cwd=work, check=True)
