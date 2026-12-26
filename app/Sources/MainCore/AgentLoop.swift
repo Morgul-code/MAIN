@@ -499,7 +499,7 @@ package enum AgentLoopContract {
         return action
     }
 
-    private static func strictObject(_ source: String) -> [String: String]? {
+    static func strictObject(_ source: String) -> [String: String]? {
         let bytes = Array(source.utf8)
         var i = 0
         func skip() { while i < bytes.count && [9, 10, 13, 32].contains(bytes[i]) { i += 1 } }

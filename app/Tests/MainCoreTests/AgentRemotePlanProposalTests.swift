@@ -61,6 +61,29 @@ import Testing
         #expect(http.sent.count == 3)
     }
 
+    @Test func planRenameHasBoundThreeFieldSchemaAndRejectsChangedNewTitle() async throws {
+        let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
+        try p.restore(); p.allowIncludedUsage(true)
+        try http.catalog(); try await p.loadModels()
+        let r = try AgentLoopRequest(scope: UUID(), goal: "Переименуй задачу «Эскиз» в «Макет»",
+             route: .remoteProposalOnly, tools: [.renameTask], remoteGoalReviewed: true)
+        let proposal = try p.prepareAgentLoop(r)
+        #expect(proposal.schema["required"] as? [String] == ["tool","title","value"])
+        let output = #"{"tool":"rename_task","title":"Эскиз","value":"Макет"}"#
+        let delta = try JSONSerialization.data(withJSONObject: ["type":"response.output_text.delta","delta":output])
+        http.linesToSend = ["data: " + String(decoding:delta, as:UTF8.self), #"data: {"type":"response.completed"}"#]
+        let result = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+        #expect(try AgentLoopContract.parse(result, request: r) == .renameTask(title: "Эскиз", newTitle: "Макет"))
+        let second = try p.prepareAgentLoop(r)
+        let wrong = #"{"tool":"rename_task","title":"Эскиз","value":"Другой макет"}"#
+        let bad = try JSONSerialization.data(withJSONObject: ["type":"response.output_text.delta","delta":wrong])
+        http.linesToSend = ["data: " + String(decoding:bad, as:UTF8.self), #"data: {"type":"response.completed"}"#]
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(second, valid: { true }, authorizeDispatch: { true })
+        }
+        #expect(http.sent.count == 3)
+    }
+
     @Test func revokedDispatchAndRefusalCannotReturnProposal() async throws {
         let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
         try p.restore(); p.allowIncludedUsage(true)

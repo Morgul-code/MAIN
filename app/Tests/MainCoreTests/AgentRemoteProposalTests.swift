@@ -145,6 +145,50 @@ import Testing
         #expect(throws: Failure.denied) { _ = try p.prepareAgentLoop(vague) }
     }
 
+    @Test func remoteEditsUseThreeStrictFieldsAndNeverSubstituteLiteralArguments() async throws {
+        let http = RemoteProposalHTTP(), p = try provider(http)
+        let scenarios: [(String, AgentLoopTool, String, AgentLoopAction)] = [
+            ("Переименуй задачу «Эскиз» в «Готовый макет»", .renameTask,
+             #"{"tool":"rename_task","title":"Эскиз","value":"Готовый макет"}"#,
+             .renameTask(title: "Эскиз", newTitle: "Готовый макет")),
+            ("Добавь шаг «Эскиз» в проект «Керамика»", .addProjectStep,
+             #"{"tool":"add_project_step","title":"Керамика","value":"Эскиз"}"#,
+             .addProjectStep(projectTitle: "Керамика", stepTitle: "Эскиз")),
+            ("Заверши шаг «Эскиз» в проекте «Керамика»", .completeProjectStep,
+             #"{"tool":"complete_project_step","title":"Керамика","value":"Эскиз"}"#,
+             .completeProjectStep(projectTitle: "Керамика", stepTitle: "Эскиз"))
+        ]
+        for (goal, tool, output, action) in scenarios {
+            let r = try AgentLoopRequest(scope: UUID(), goal: goal, route: .remoteProposalOnly,
+                                         tools: [tool, .finish], remoteGoalReviewed: true)
+            http.output = output
+            let proposal = try p.prepareAgentLoop(r)
+            #expect(proposal.schema["required"] as? [String] == ["tool","title","value"])
+            let raw = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+            #expect(try AgentLoopContract.parse(raw, request: r) == action)
+            http.output = #"{"value":"","tool":"finish","title":""}"#
+            let finish = try p.prepareAgentLoop(r)
+            #expect(try await p.proposeAgentLoop(finish, valid: { true }, authorizeDispatch: { true }) == #"{"tool":"finish"}"#)
+        }
+        let r = try AgentLoopRequest(scope: UUID(), goal: scenarios[0].0, route: .remoteProposalOnly,
+                                     tools: [.renameTask], remoteGoalReviewed: true)
+        for bad in [#"{"tool":"rename_task","title":"Эскиз","value":"Другой макет"}"#,
+                    #"{"tool":"rename_task","title":"Другой эскиз","value":"Готовый макет"}"#,
+                    #"{"tool":"rename_task","title":"Эскиз","value":"Готовый макет","id":"001"}"#,
+                    #"{"tool":"rename_task","title":"Эскиз","value":"Готовый макет","value":"Другой макет"}"#,
+                    #"{"tool":"finish","title":""}"#,
+                    #"{"tool":"finish","title":"","value":"Готово"}"#] {
+            http.output = bad
+            let proposal = try p.prepareAgentLoop(r)
+            await #expect(throws: (any Error).self) {
+                _ = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+            }
+        }
+        let mixed = try AgentLoopRequest(scope: UUID(), goal: scenarios[0].0, route: .remoteProposalOnly,
+                                         tools: [.renameTask,.createTask], remoteGoalReviewed: true)
+        #expect(throws: Failure.denied) { _ = try p.prepareAgentLoop(mixed) }
+    }
+
     @Test func noRetryAfterQuotaOrConsentRevocationDuringRequest() async throws {
         let http = RemoteProposalHTTP(), p = try provider(http), r = try request()
         http.status = 429

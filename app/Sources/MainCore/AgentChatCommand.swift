@@ -73,22 +73,25 @@ package struct AgentChatCommand: Equatable, Sendable {
 package enum AgentRemoteChatCommand {
     private static let lead = #"(?i)^\s*(?:/облачный-агент|/cloud-agent|облачный\s+агент)(?:\b|$)[\s:,-]*"#
     package static func matches(_ text: String) -> Bool { text.range(of: lead, options: .regularExpression) != nil }
-    /// One explicitly named existing task; only the owner-provided title
-    /// may be echoed by the cloud proposal. No discovery or local search is
-    /// necessary before the owner has reviewed the outbound goal.
+    package struct ExistingIntent: Equatable, Sendable {
+        package let tool, title: String
+        package let value: String?
+    }
+
+    private static let quoted = #"(«[^«»\n]{2,180}»|"[^"\n]{2,180}")"#
     package static func matchesCompletion(_ goal: String) -> Bool {
         goal.range(of: #"(?i)^\s*(?:заверши|закрой|отметь выполненной)\b"#, options: .regularExpression) != nil
     }
-    package static func completionTitle(_ goal: String) -> String? {
-        let pattern = #"(?i)^\s*(?:заверши|закрой|отметь выполненной)\s+задачу\s+([^\n]{2,180})$"#
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)),
-              let range = Range(match.range(at: 1), in: goal) else { return nil }
-        var title = String(goal[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+    package static func matchesExisting(_ goal: String) -> Bool {
+        matchesCompletion(goal) || goal.range(of: #"(?i)^\s*(?:переименуй\b|добавь\s+шаг\b|отметь\s+выполненным\b)"#, options: .regularExpression) != nil
+    }
+
+    private static func literal(_ raw: String, limit: Int = 180) -> String? {
+        var title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if title.hasPrefix("«") && title.hasSuffix("»") || title.hasPrefix("\"") && title.hasSuffix("\"") {
             title = String(title.dropFirst().dropLast())
         }
-        guard (2...180).contains(title.count), title == title.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard (2...limit).contains(title.count), title == title.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.contains("«"), !title.contains("»"), !title.contains("\""),
               !title.hasPrefix("#"), !title.hasPrefix("/"), !title.contains(";"),
               title.range(of: #"(?i)\b(?:и|затем|потом)\s+(?:создай|добавь|заверши|закрой|удали|отправь|переименуй|запиши)\b"#, options: .regularExpression) == nil,
@@ -97,12 +100,47 @@ package enum AgentRemoteChatCommand {
               AgentMissionModelContract.remoteInput(title) == title else { return nil }
         return title
     }
+    private static func captures(_ goal: String, _ pattern: String) -> [String]? {
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)) else { return nil }
+        let fields = (1..<match.numberOfRanges).compactMap { index in
+            Range(match.range(at: index), in: goal).map { String(goal[$0]) }
+        }
+        return fields.count == match.numberOfRanges - 1 ? fields : nil
+    }
+    /// One explicitly named existing task; only the owner-provided title
+    /// may be echoed. Two-field edits require quoted literal names, never
+    /// fuzzy discovery or inferred identifiers.
+    package static func completionTitle(_ goal: String) -> String? {
+        let pattern = #"(?i)^\s*(?:заверши|закрой|отметь выполненной)\s+задачу\s+([^\n]{2,180})$"#
+        guard let fields = captures(goal, pattern), fields.count == 1 else { return nil }
+        return literal(fields[0])
+    }
+    package static func existingIntent(_ goal: String) -> ExistingIntent? {
+        if let title = completionTitle(goal) {
+            return .init(tool: "complete_task", title: title, value: nil)
+        }
+        let rename = #"(?i)^\s*переименуй\s+задачу\s+"# + quoted + #"\s+в\s+"# + quoted + "$"
+        if let fields = captures(goal, rename), fields.count == 2,
+           let title = literal(fields[0]), let value = literal(fields[1]), title != value {
+            return .init(tool: "rename_task", title: title, value: value)
+        }
+        let finishStep = #"(?i)^\s*(?:заверши|закрой|отметь выполненным)\s+шаг\s+"# + quoted + #"\s+в\s+проекте\s+"# + quoted + "$"
+        let addStep = #"(?i)^\s*добавь\s+шаг\s+"# + quoted + #"\s+в\s+проект\s+"# + quoted + "$"
+        for (tool, pattern) in [("complete_project_step", finishStep), ("add_project_step", addStep)] {
+            if let fields = captures(goal, pattern), fields.count == 2,
+               let value = literal(fields[0]), let title = literal(fields[1], limit: 80) {
+                return .init(tool: tool, title: title, value: value)
+            }
+        }
+        return nil
+    }
 
     package static func goal(_ text: String) -> String? {
         guard let range = text.range(of: lead, options: .regularExpression) else { return nil }
         let goal = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard AgentMissionModelContract.remoteInput(goal) == goal,
-              !matchesCompletion(goal) || completionTitle(goal) != nil,
+              !matchesExisting(goal) || existingIntent(goal) != nil,
               goal.range(of: #"(?i)\b(?:gmail|todoist|календар\w*|почт\w*|памят\w*|файл\w*|личн\w*)\b"#, options: .regularExpression) == nil
         else { return nil }
         return goal

@@ -93,6 +93,25 @@ struct AgentChatCommandTests {
         #expect(AgentRemoteChatCommand.goal("/облачный-агент: Заверши задачу в Todoist") == nil)
     }
 
+    @Test func remoteEditIntentRequiresExactQuotedNamesAndOneAction() throws {
+        let cases: [(String, String, String, String)] = [
+            ("Переименуй задачу «Эскиз» в «Готовый макет»", "rename_task", "Эскиз", "Готовый макет"),
+            ("Добавь шаг «Эскиз» в проект «Керамика»", "add_project_step", "Керамика", "Эскиз"),
+            ("Заверши шаг «Эскиз» в проекте «Керамика»", "complete_project_step", "Керамика", "Эскиз"),
+            ("Отметь выполненным шаг «Эскиз» в проекте «Керамика»", "complete_project_step", "Керамика", "Эскиз")
+        ]
+        for (goal, tool, title, value) in cases {
+            #expect(AgentRemoteChatCommand.goal("/облачный-агент: " + goal) == goal)
+            let intent = try #require(AgentRemoteChatCommand.existingIntent(goal))
+            #expect(intent.tool == tool && intent.title == title && intent.value == value)
+        }
+        for bad in ["Переименуй задачу Эскиз в Макет", "Заверши шаг Эскиз в проекте Керамика",
+                    "Переименуй задачу «Эскиз» в «Макет» и создай задачу", "Добавь шаг «Эскиз» в проект «Керамика»; удали проект",
+                    "Переименуй задачу «Эскиз» в «Эскиз»", "Добавь шаг «Эскиз» в проект «Todoist»"] {
+            #expect(AgentRemoteChatCommand.goal("/облачный-агент: " + bad) == nil)
+        }
+    }
+
     @Test func malformedExplicitCommandsDoNotReachRemote() {
         for text in ["/автопилот", "/автопилот token: fixture_secret_value", "/автопилот " + String(repeating: "а", count: 1201)] {
             #expect(AgentChatCommand.matches(text))

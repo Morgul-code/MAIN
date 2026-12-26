@@ -27,6 +27,75 @@ private actor DailyGeminiOfflineServer: ServerConnection {
 }
 
 @MainActor struct DailyGeminiSendTests {
+    @Test func explicitCloudEditRunsOnlyAfterLocalReviewAndNeverReturnsPrivateRecords() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-cloud-edit-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-" + UUID().uuidString)
+        provider.allowFree(true); main.chat.reset(to: provider)
+        var task = Draft("Проверить синтетический эскиз", kind: .task)
+        task.sensitivity = .device; task.localContext = true
+        let card = try space.propose(.init(.createTask, data: task))
+        _ = try await space.confirm(card)
+        var hidden = Draft("Синтетический невидимый контроль", kind: .task)
+        hidden.sensitivity = .device
+        let otherCard = try space.propose(.init(.createTask, data: hidden))
+        _ = try await space.confirm(otherCard)
+        let other = try #require(space.record(otherCard.operation.target))
+        let id = try space.createProject(title: "Керамика", goal: "Внутренний синтетический контекст", confidential: false)
+
+        // Real Client composer, mocked remote transport, real Workspace
+        // mutation and receipt only after the actual inline review button.
+        func propose(_ goal: String, reply: String) async throws -> AgentLoopStep {
+            let previous = transport.requests.count
+            transport.resultText = reply
+            main.chat.draft = "Облачный агент: " + goal
+            main.submit()
+            let preview = try #require(main.remoteAgentPreview)
+            #expect(transport.requests.count == previous)
+            main.approveRemoteAgentGoal(preview)
+            _ = try #require(main.agentChatTask)
+            let deadline = ContinuousClock.now + .seconds(3)
+            while main.agentExistingReview.step == nil && main.agentChatTask != nil && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let step = try #require(main.agentExistingReview.step)
+            #expect(transport.requests.count == previous + 1)
+            let payload = try #require(transport.requests.last?.httpBody)
+            let raw = String(decoding: payload, as: UTF8.self)
+            #expect(!raw.contains(hidden.text) && !raw.contains("Внутренний синтетический контекст"))
+            return step
+        }
+        func approve(_ step: AgentLoopStep) async throws {
+            let candidate = try #require(main.agentExistingReview.candidates.first(where: { $0.status == .selectable }))
+            let work = try #require(main.agentChatTask)
+            main.agentExistingReview.resolve(candidate.selection, expected: step.key)
+            await work.value
+            #expect(main.agentChatTask == nil && main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 1") == true)
+        }
+
+        let rename = try await propose("Переименуй задачу «Проверить синтетический эскиз» в «Проверить макет»",
+             reply: #"{"tool":"rename_task","title":"Проверить синтетический эскиз","value":"Проверить макет"}"#)
+        #expect(space.record(card.operation.target)?.current?.text == task.text)
+        try await approve(rename)
+        #expect(space.record(card.operation.target)?.current?.text == "Проверить макет" && space.record(other.id) == other)
+        let add = try await propose("Добавь шаг «Эскиз» в проект «Керамика»",
+             reply: #"{"tool":"add_project_step","title":"Керамика","value":"Эскиз"}"#)
+        #expect(space.projects(confidential: false).first(where: { $0.id == id })?.steps.isEmpty == true)
+        try await approve(add)
+        let saved = try #require(space.projects(confidential: false).first(where: { $0.id == id })?.steps.first)
+        #expect(saved.title == "Эскиз" && !saved.done)
+        let complete = try await propose("Заверши шаг «Эскиз» в проекте «Керамика»",
+             reply: #"{"tool":"complete_project_step","title":"Керамика","value":"Эскиз"}"#)
+        #expect(space.projects(confidential: false).first(where: { $0.id == id })?.steps.first == saved)
+        try await approve(complete)
+        let completed = try #require(space.projects(confidential: false).first(where: { $0.id == id })?.steps.first)
+        #expect(completed.id == saved.id && completed.done && transport.requests.count == 3)
+    }
+
     @Test func appCapabilityQuestionsUseActualLocalGrantsWithoutGemini() async throws {
         let transport = DailyGeminiTransport()
         let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))

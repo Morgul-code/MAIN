@@ -402,7 +402,7 @@ struct Content: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Одно предложение от " + request.model).font(.headline)
                     Text(verbatim: request.goal).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Text("Только этот текст будет отправлен выбранному облачному провайдеру. Не включай личные данные. Предложенная локальная запись потребует отдельного подтверждения.")
+                    Text("Только этот текст будет отправлен выбранному облачному провайдеру. Не включай личные данные. Предложенное локальное изменение потребует отдельного подтверждения.")
                         .font(.caption).foregroundStyle(Theme.secondary)
                     HStack {
                         Button("Отмена") { main.cancelRemoteAgentGoal() }

@@ -15,6 +15,26 @@ struct RemoteAgentGoalPreview: Equatable, Sendable {
 }
 
 extension Client {
+    /// The provider receives only the explicitly reviewed literal command.
+    /// The local adapter owns target selection and revision-bound approval.
+    private func remoteExistingAction(_ goal: String) -> (loop: AgentLoopAction, existing: AgentExistingAction)? {
+        guard let intent = AgentRemoteChatCommand.existingIntent(goal) else { return nil }
+        switch intent.tool {
+        case "complete_task":
+            return (.completeTask(title: intent.title), .completeTask(title: intent.title))
+        case "rename_task":
+            guard let value = intent.value else { return nil }
+            return (.renameTask(title: intent.title, newTitle: value), .renameTask(title: intent.title, newTitle: value))
+        case "add_project_step":
+            guard let value = intent.value else { return nil }
+            return (.addProjectStep(projectTitle: intent.title, stepTitle: value), .addProjectStep(projectTitle: intent.title, stepTitle: value))
+        case "complete_project_step":
+            guard let value = intent.value else { return nil }
+            return (.completeProjectStep(projectTitle: intent.title, stepTitle: value), .completeProjectStep(projectTitle: intent.title, stepTitle: value))
+        default: return nil
+        }
+    }
+
     /// A separately requested remote proposal, never the default route for
     /// personal tool data. The owner sees the exact goal before dispatch.
     func prepareRemoteAgentChat(_ raw: String) {
@@ -24,18 +44,17 @@ extension Client {
             chat.localReply("Облачный агент", "Нужна подключённая облачная модель и одна обезличенная цель. Запрос не отправлен."); return
         }
         var tools: Set<AgentLoopTool> = [.finish]
-        if AgentRemoteChatCommand.matchesCompletion(goal) {
-            guard let title = AgentRemoteChatCommand.completionTitle(goal), space.grants.tasks,
-                  AgentExistingAction.completeTask(title: title).valid else {
-                chat.localReply("Облачный агент", "Нужны разрешение на задачи и одно точное название локальной задачи. Запрос не отправлен."); return
+        if AgentRemoteChatCommand.matchesExisting(goal) {
+            guard let action = remoteExistingAction(goal), space.grants.tasks, action.existing.valid else {
+                chat.localReply("Облачный агент", "Нужны разрешение на задачи и точные названия в кавычках для изменения. Запрос не отправлен."); return
             }
-            tools = [.completeTask, .finish]
+            tools = [action.loop.tool, .finish]
         } else {
             if space.grants.tasks && goal.range(of: #"(?i)\b(?:создай|добавь|запиши|предложи)\b[^\n]{0,80}\bзадач\w*\b"#, options: .regularExpression) != nil { tools.insert(.createTask) }
             if AgentMissionDraft.explicitlyRequestsProject(goal) { tools.insert(.createProject) }
         }
         guard tools != [.finish] else {
-            chat.localReply("Облачный агент", "Укажи создание одной локальной задачи/проекта или завершение задачи с её точным полным названием."); return
+            chat.localReply("Облачный агент", "Укажи одно создание/изменение локальной задачи или шаг проекта с точными названиями."); return
         }
         voice.stop(); voice.clearPreview()
         remoteAgentPreview = .init(goal: goal, original: raw, mode: mode, model: chat.provider.capabilities.model,
@@ -50,7 +69,7 @@ extension Client {
               chat.conversationID == preview.dialogue, ObjectIdentifier(chat.provider) == preview.provider,
               mode == preview.mode, chat.provider.capabilities.model == preview.model,
               !confidential, !inLab, !space.networked,
-              (!preview.tools.contains(.completeTask) && !preview.tools.contains(.createTask) || space.grants.tasks),
+              (preview.tools.isSubset(of: [.createProject, .finish]) || space.grants.tasks),
               chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == preview.original
         else { cancelRemoteAgentGoal(); actionMessage = "Цель или подключение изменились."; return }
         remoteAgentPreview = nil
@@ -89,10 +108,9 @@ extension Client {
                 return try await plan.proposeAgentLoop(proposal, valid: current, authorizeDispatch: once)
             }, authorize: { [self] step in
                 guard current() else { return .cancelled }
-                if case .completeTask(let title) = step.action {
-                    guard title == AgentRemoteChatCommand.completionTitle(preview.goal) else { return .denied }
-                    let action = AgentExistingAction.completeTask(title: title)
-                    let snapshot = try space.resolveAgentExistingAction(action, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
+                if !step.action.tool.creates {
+                    guard let expected = remoteExistingAction(preview.goal), expected.loop == step.action else { return .denied }
+                    let snapshot = try space.resolveAgentExistingAction(expected.existing, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
                     let choices = snapshot.resolution.candidates
                     guard choices.contains(where: { $0.status == .selectable }) else {
                         existingIssue = choices.compactMap { $0.status.explanation }.first ?? snapshot.resolution.explanation
@@ -111,15 +129,35 @@ extension Client {
             }, execute: { step, permit in
                 guard current(), !Task.isCancelled, permit.basis == .ownerReview, let title = step.action.argument
                 else { return .notExecuted }
-                if case .completeTask = step.action {
+                if !step.action.tool.creates {
                     guard let prepared = existing, prepared.0 == step.key else { return .notExecuted }
                     defer { space.cancelAgentExistingAction(prepared.1); existing = nil }
                     let result = try space.confirmAgentExistingAction(prepared.1, requestID: request.id,
                                                                        ordinal: step.key.ordinal, confidential: false)
-                    guard case .task(let receipt) = result, receipt.delivery == .device, receipt.verb == .editTask,
-                          receipt.target == prepared.1.candidate.id, let row = space.record(receipt.target),
-                          row.revision == receipt.revision, row.current?.done == true else { return .uncertain }
-                    return .committed(.init(key: step.key, tool: .completeTask, target: receipt.target, operation: receipt.operation, title: title))
+                    switch result {
+                    case .task(let receipt):
+                        guard receipt.delivery == .device, receipt.verb == .editTask, receipt.target == prepared.1.candidate.id,
+                              let row = space.record(receipt.target), row.revision == receipt.revision, let draft = row.current
+                        else { return .uncertain }
+                        switch step.action {
+                        case .completeTask: guard draft.done else { return .uncertain }
+                        case .renameTask(_, let value): guard draft.text == value else { return .uncertain }
+                        default: return .uncertain
+                        }
+                        return .committed(.init(key: step.key, tool: step.action.tool, target: receipt.target, operation: receipt.operation, title: title))
+                    case .projectStep(let projectID, let revision, let stepID, let actual):
+                        guard case .addProjectStep(_, let intended) = step.action, intended == actual,
+                              projectID == prepared.1.candidate.id,
+                              space.projects(confidential: false).contains(where: { $0.id == projectID && $0.revision == revision && $0.steps.contains(where: { $0.id == stepID && $0.title == actual && !$0.done }) })
+                        else { return .uncertain }
+                        return .committed(.init(key: step.key, tool: .addProjectStep, target: stepID, operation: stepID, title: title))
+                    case .projectStepCompleted(let projectID, let revision, let stepID, let actual):
+                        guard case .completeProjectStep(_, let intended) = step.action, intended.normalized == actual.normalized,
+                              projectID == prepared.1.candidate.id,
+                              space.projects(confidential: false).contains(where: { $0.id == projectID && $0.revision == revision && $0.steps.contains(where: { $0.id == stepID && $0.title == actual && $0.done }) })
+                        else { return .uncertain }
+                        return .committed(.init(key: step.key, tool: .completeProjectStep, target: stepID, operation: stepID, title: title))
+                    }
                 }
                 guard step.action.tool.creates else { return .notExecuted }
                 let project = step.action.tool == .createProject

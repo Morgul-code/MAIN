@@ -13,6 +13,7 @@ struct AgentChatPermissions: View {
             Text("«Спланируй мой день с календарём и Todoist» объединит разрешённые источники в один план. Внешние подключения настраиваются в «Сервисы агента».").font(.caption).foregroundStyle(Theme.secondary)
             Text("«Заверши шаг Эскиз в проекте Керамика» предложит точное изменение шага. Проверь выбранный проект в чате.").font(.caption).foregroundStyle(Theme.secondary)
             Text("«Облачный агент: заверши задачу Проверить макет» — отдельное предложение с выбранной моделью. Используй обычное название без личных данных; MAIN подтвердит результат локально.").font(.caption).foregroundStyle(Theme.secondary)
+            Text("Облачный агент также предложит переименование задачи и добавление/завершение шага проекта. Введи точные названия в кавычках; подтвердить изменение нужно в MAIN.").font(.caption).foregroundStyle(Theme.secondary)
             Toggle("Читать разрешённые локальные задачи", isOn: Binding(get: { space.agentUseLocalContext }, set: { value in
                 change { try space.setAgentPreferences(autoCreate: space.agentAutoLocalCreation, localContext: value) }
             }))

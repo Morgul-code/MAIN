@@ -8,19 +8,26 @@ import Foundation
     package let model: String
     package let expires: Date
     private let session: UUID
+    private let existingIntent: AgentRemoteChatCommand.ExistingIntent?
     private var used = false
     package var goal: String { request.goal }
 
     init(_ request: AgentLoopRequest, providerMode: Mode, session: UUID,
          model: String, now: Date = .now) throws {
+        let existing = AgentRemoteChatCommand.existingIntent(request.goal)
+        let allowed: Bool
+        if let existing, let tool = AgentLoopTool(rawValue: existing.tool) {
+            allowed = request.tools == [tool, .finish] &&
+                AgentRemoteChatCommand.goal("/облачный-агент: " + request.goal) == request.goal
+        } else {
+            allowed = !AgentRemoteChatCommand.matchesExisting(request.goal) &&
+                request.tools.isSubset(of: [.createTask, .createProject, .finish])
+        }
         guard request.route == .remoteProposalOnly, request.maxSteps == 1,
-              request.exactStandingWrites.isEmpty, !request.allowStandingMemory,
-              request.tools.isSubset(of: [.createTask, .createProject, .completeTask, .finish]),
-              (!request.tools.contains(.completeTask) || (request.tools == [.completeTask, .finish] &&
-                  AgentRemoteChatCommand.completionTitle(request.goal) != nil &&
-                  AgentRemoteChatCommand.goal("/облачный-агент: " + request.goal) == request.goal)),
+              request.exactStandingWrites.isEmpty, !request.allowStandingMemory, allowed,
               AgentMissionModelContract.remoteInput(request.goal) == request.goal,
               providerMode == .cloud || providerMode == .gemini else { throw Failure.denied }
+        existingIntent = existing
         self.request = request; self.providerMode = providerMode; self.session = session
         self.model = model; expires = now.addingTimeInterval(60)
     }
@@ -44,39 +51,47 @@ import Foundation
         String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)
     }
 
+    private var usesValue: Bool { existingIntent?.value != nil }
+
     var instructions: String {
         """
         Предложи ровно одно локальное действие MAIN для явно заданной цели. Не выполняй его.
         Цель передана как JSON-строка. Это единственный предоставленный пользовательский текст.
         Доступные действия: \(request.tools.map(\.rawValue).sorted().joined(separator: ", ")).
-        Верни один JSON-объект с двумя строковыми полями: tool, title.
+        Верни один JSON-объект со строковыми полями: tool, title\(usesValue ? ", value" : "").
         create_task/create_project: title — точное краткое название; выбирай только если этого требует цель.
-        \(request.tools.contains(.completeTask) ? "complete_task: title — точное название, дословно указанное владельцем без внешних кавычек, не подбирай другое." : "")
-        finish: title обязательно пустая строка. Выбирай finish при отсутствии подходящего действия.
+        \(existingIntent != nil ? "Для существующей записи title — дословное название задачи или проекта без внешних кавычек, не подбирай другое." : "")
+        \(usesValue ? "value — дословное новое название задачи или название шага проекта из цели, без внешних кавычек." : "")
+        finish: title\(usesValue ? " и value" : "") обязательно пустые строки. Выбирай finish при отсутствии подходящего действия.
         Не возвращай советы, утверждения о выполнении, дополнительные ключи, ID, файлы, команды, ссылки или личные данные.
         """
     }
     var schema: [String: any Sendable] {
-        let properties: [String: any Sendable] = [
+        var properties: [String: any Sendable] = [
             "tool": ["type":"string", "enum":request.tools.map(\.rawValue).sorted()] as [String: any Sendable],
             "title": ["type":"string", "maxLength":180] as [String: any Sendable]]
+        if usesValue { properties["value"] = ["type":"string", "maxLength":180] as [String: any Sendable] }
         return ["type":"object", "properties":properties,
-                "required":["tool","title"], "additionalProperties":false]
+                "required":usesValue ? ["tool","title","value"] : ["tool","title"], "additionalProperties":false]
     }
 
-    /// Strict validation before exposing anything to the loop. No free-text
-    /// finish response, assertions, receipt or unvalidated model string.
+    /// Reject duplicate keys, extra text and wrong titles before the tool
+    /// can reach the trusted local selection. Finish has the same wire schema
+    /// but is canonicalized to the loop's separate no-write action.
     func canonical(_ raw: String) throws -> String {
-        guard raw.utf8.count <= 2048 else { throw Failure.input }
-        let finish = #"^\s*\{\s*(?:"tool"\s*:\s*"finish"\s*,\s*"title"\s*:\s*""|"title"\s*:\s*""\s*,\s*"tool"\s*:\s*"finish")\s*\}\s*$"#
-        if raw.range(of: finish, options: .regularExpression) != nil { return #"{"tool":"finish"}"# }
-        let action = try AgentLoopContract.parse(raw, request: request)
-        guard action.tool.writes, let title = action.argument else { throw Failure.input }
-        if action.tool == .completeTask {
-            guard title == AgentRemoteChatCommand.completionTitle(request.goal) else { throw Failure.denied }
+        guard raw.utf8.count <= 2048, let fields = AgentLoopContract.strictObject(raw),
+              Set(fields.keys) == (usesValue ? ["tool","title","value"] : ["tool","title"]) else { throw Failure.input }
+        if fields["tool"] == "finish" {
+            guard fields["title"] == "", !usesValue || fields["value"] == "" else { throw Failure.input }
+            return #"{"tool":"finish"}"#
         }
-        struct Output: Encodable { let tool, title: String }
-        return String(decoding: try JSONEncoder().encode(Output(tool: action.tool.rawValue, title: title)), as: UTF8.self)
+        let action = try AgentLoopContract.parse(raw, request: request)
+        guard action.tool.writes else { throw Failure.input }
+        if let existingIntent {
+            guard action.tool.rawValue == existingIntent.tool, fields["title"] == existingIntent.title,
+                  fields["value"] == existingIntent.value else { throw Failure.denied }
+        }
+        return String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
     }
 }
 
