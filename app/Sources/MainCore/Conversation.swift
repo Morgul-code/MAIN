@@ -123,6 +123,10 @@ package struct Conversation {
             follow = nil
             return .reply(reply)
         }
+        if let local = Intent.spokenPlan(input, now: now, deviceOnly: confidential) {
+            follow = nil
+            return local
+        }
         var line = Self.clean(input)
         let day = "(?:" + Self.datePattern + ")"
         if let c = Intent.capture("^(?:за )?(" + day + #") (?:мне )?(?:нужно|надо|необходимо) (.+?)( (?:к|в) \d{1,2}:\d\d)?(, .+)?$"#, line) {

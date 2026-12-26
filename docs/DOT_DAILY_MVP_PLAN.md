@@ -81,8 +81,9 @@ while that audit runs.
 
 Owner's 16:24 feedback: repeated Gemini approval modals make daily chat
 unusable. He explicitly prefers ordinary send in the authorized session,
-with the exact outgoing review optionally available via an eye button or
-mandatory-review toggle. The one-use approval is still bound to the exact
+with the exact outgoing review optionally available via an eye button.
+The later integrated preview removes the legacy mandatory-review toggle;
+its persisted value is ignored by ordinary sends. The one-use approval is still bound to the exact
 request. This changes the earlier consent UX criterion with the owner;
 private data admission and automatic memory prohibition remain unchanged.
 

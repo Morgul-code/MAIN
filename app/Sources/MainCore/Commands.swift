@@ -60,6 +60,7 @@ package enum Intent: Sendable {
     package static func parse(_ raw: String, in records: [Record], now: Date = Date(),
                               deviceOnly: Bool = false) -> Intent {
         let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let local = spokenPlan(line, now: now, deviceOnly: deviceOnly) { return local }
         let tasks = records.filter { $0.current?.isTask == true }
         let memory = records.filter { $0.current?.isTask == false }
         let restricted = "В конфиденциальном режиме можно менять только записи «Только на Mac»."
@@ -173,5 +174,50 @@ package enum Intent: Sendable {
             return .reply("Команда не распознана. Посмотрите /помощь. Изменений нет.")
         }
         return .chat
+    }
+
+    /// Bounded local command for natural dictated scheduling requests.
+    /// No guessed duration/start, no model call. Ordinary quoted or
+    /// hypothetical discussion is not an instruction to create a task.
+    package static func spokenPlan(_ input: String, now: Date = Date(), deviceOnly: Bool = false) -> Intent? {
+        let line = input.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:!")))
+        guard !line.contains("\n"), !line.contains("?"),
+              !line.contains(where: { "\"«»“”`".contains($0) }) else { return nil }
+        let day = #"(?:сегодня|завтра|послезавтра|\d{4}-\d\d-\d\d|\d\d\.\d\d\.\d{4})"#
+        let filler = #"(?:(?:ну|да|ага|хорошо|окей|слушай|мэйн|короче|тоже неплохо|все хорошо)[,!. ]+)*"#
+        let verb = #"(?:запиши|добавь|внеси|поставь)"#
+        let plan = #"(?:как план|в план|в список дел)"#
+        let suffix = #"(?:[, ]+(?:короче|пожалуйста))*$"#
+        var title = "", planned = "", stated = ""
+        if let c = capture("^" + filler + verb + " " + plan + " на (" + day + ")[: ,]+(.+?)" + suffix, line) {
+            planned = c[0]; title = c[1]
+        } else if let c = capture("^" + filler + "(?:(" + day + ") )?" +
+            #"(?:мне (?:нужно|надо|необходимо)|я (?:должен|должна|планирую)) (.+?)[,; ]+"# +
+            verb + " (?:это )?" + plan + " на (" + day + ")" + suffix, line) {
+            stated = c[0]; title = c[1]; planned = c[2]
+        } else {
+            // Reserve an unambiguous but incomplete command; do not ask a
+            // cloud model to pretend it has created a local task.
+            if capture("^" + filler + verb + " (?:это )?" + plan + " на " + day + suffix, line) != nil {
+                return .reply("Какую задачу добавить в план? Назовите её.")
+            }
+            return nil
+        }
+        title = clean(title.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:!"))))
+        guard !title.isEmpty, title.count <= 240 else { return .reply("Назовите одну конкретную задачу для плана.") }
+        guard capture(#"\b(?:если|может быть|возможно|наверное|сказал[аи]?|попросил[аи]?|не (?:надо|нужно|записывай|добавляй))\b"#, title) == nil,
+              capture(#"\b(?:сегодня|завтра|послезавтра|\d{1,2}:\d{2})\b"#, title) == nil else {
+            return .reply("Уточните название задачи и дату, а время занятия — отдельно. Изменений нет.")
+        }
+        guard let deadline = due(planned, now: now),
+              stated.isEmpty || due(stated, now: now) == deadline else {
+            return .reply("Названы разные даты. На какой день добавить задачу?")
+        }
+        var draft = Draft(title, kind: .task)
+        draft.source = "Диалог · команда владельца"
+        draft.due = deadline
+        if deviceOnly { draft.sensitivity = .device }
+        guard (try? draft.validate()) != nil else { return .reply("Уточните задачу. Изменений нет.") }
+        return .propose(.init(.createTask, data: draft, origin: .dialogue))
     }
 }

@@ -44,7 +44,7 @@ import MainDomain
     let voice: VoiceSession
     let mock = MockProvider()
     let local = LocalProvider()
-    let gemini = GeminiChatProvider()
+    let gemini: GeminiChatProvider
     let plan: PlanProvider
     let profileNamespace: ProfileNamespace
     var geminiVault: GeminiKeychain { GeminiKeychain(namespace: profileNamespace) }
@@ -82,7 +82,6 @@ import MainDomain
     private var actions = LocalAction(directory: Bundle.main.bundleURL.deletingLastPathComponent()
         .appendingPathComponent("private"))
     var geminiApproval: GeminiChatProvider.Prepared?
-    var geminiPreviewEverySend: Bool { workspace?.geminiPreviewEverySend ?? false }
     var pendingMode: Mode?
     var pendingTemporary = false
     var authorizing = false
@@ -90,8 +89,9 @@ import MainDomain
     private var launched = false
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
-    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession()) {
+    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider()) {
         self.voice = voice
+        self.gemini = gemini
         let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/daily-v1")
         let namespace = ProfileNamespace(directory: root)
         profileNamespace = namespace
@@ -249,12 +249,6 @@ import MainDomain
                 try workspace.setGeminiPreferences(model: model, loadKey: workspace.geminiLoadSavedKey)
             }
         } catch { memoryIssue = Client.describe(error) }
-    }
-
-    func setGeminiPreviewEverySend(_ enabled: Bool) {
-        guard !locked, !inLab, !confidential, let workspace else { return }
-        do { try workspace.setGeminiPreviewEverySend(enabled) }
-        catch { memoryIssue = Client.describe(error) }
     }
 
     func setGeminiLoadKey(_ enabled: Bool) {

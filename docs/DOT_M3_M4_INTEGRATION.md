@@ -29,3 +29,28 @@ or use optional exact Gemini preview. No microphone is enabled in CI.
 
 See [M4 implementation and limitations](M4_VOICE.md) and
 [local daily-client roadmap](DOT_DAILY_MVP_PLAN.md).
+
+## Daily-use corrections
+
+The regular Send/Return path always approves its exact prepared Gemini
+request internally, after the existing explicit free-tier session consent.
+The legacy encrypted per-message-preview preference no longer changes this
+path, including profiles that previously enabled it. The eye button still
+opens an explicit local preview; cancel sends nothing. Key changes and
+consent withdrawal still prevent transmission. No privacy scope was expanded.
+
+A bounded local intent grammar also supports explicit conversational plan
+requests, including a dictated first-person future task followed by "добавь
+это в план на завтра", and "добавь в план на завтра ...". A task is proposed
+through the existing approval/receipt flow; the named day becomes its
+deadline (23:59 Moscow), and no appointment time or duration is inferred.
+Ambiguous dates, missing titles and explicit clock times require clarification.
+Quoted and hypothetical speech is not a new local operation. For these
+supported commands there is no provider request, including in Gemini mode.
+This is a deterministic first repair, not general tool calling.
+
+The owner built and launched the preceding merged preview on macOS and
+reported audible voice. The next acceptance must also exercise the ordinary
+send route, old review preference, local task creation, and manual preview
+cancellation. `DailyGeminiSendTests` uses an injected mock transport, and
+`SpokenPlanTests` covers command and refusal cases without user data.

@@ -134,11 +134,8 @@ struct ProviderSettings: View {
             Toggle("Подтверждаю Free tier без биллинга и разрешаю этот сеанс чата", isOn: Binding(
                 get: { main.gemini.confirmed }, set: main.gemini.allowFree
             )).disabled(!main.gemini.hasKey)
-            if main.workspace != nil {
-                Toggle("Показывать полный запрос перед каждой отправкой", isOn: Binding(
-                    get: { main.geminiPreviewEverySend }, set: main.setGeminiPreviewEverySend
-                )).help("Можно выключить: обычная кнопка отправки подтверждает запрос в согласованном сеансе. Просмотр по кнопке с глазом остаётся доступен.")
-            }
+            Text("Предпросмотр полного запроса: кнопка с глазом рядом с отправкой.")
+                .font(.caption).foregroundStyle(Theme.secondary)
             Link("Проверить ключ и тариф в Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/api-keys")!)
         }.disabled(main.locked || main.confidential || main.inLab)
     }

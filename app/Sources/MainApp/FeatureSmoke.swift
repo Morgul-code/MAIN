@@ -109,21 +109,17 @@ import MainDomain
         client.chat.reset()
         try client.gemini.configure(key: "fixture-preview-credential")
         client.gemini.allowFree(true)
-        try check(!ws.geminiPreviewEverySend)
-        try ws.setGeminiPreviewEverySend(true)
         client.chat.draft = "Explain a fictional moon."
         try check(client.canSubmit)
-        client.submit()
+        // No real request in the synthetic restart probe. Explicit preview
+        // remains available, independently of any archived preference.
+        client.previewGeminiDraft()
         try check(client.geminiApproval?.prompt.contains("Explain a fictional moon.") == true &&
                   client.geminiApproval?.prompt.contains("fixture-preview-credential") == false &&
                   client.chat.exchanges.isEmpty && !client.chat.streaming)
         client.cancelGeminiApproval()
         try check(client.geminiApproval == nil && client.chat.draft == "Explain a fictional moon." &&
                   client.chat.exchanges.isEmpty)
-        try ws.setGeminiPreviewEverySend(false)
-        client.previewGeminiDraft()
-        try check(client.geminiApproval != nil && client.chat.exchanges.isEmpty && !client.chat.streaming)
-        client.cancelGeminiApproval()
         client.gemini.clear()
         client.chat.reset(to: client.local)
         client.confidential = true

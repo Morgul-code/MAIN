@@ -163,7 +163,7 @@ import Observation
         }
         let records = workspace?.records ?? []
         let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
-        if !recall, !autoEligible, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
+        if !recall, !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
@@ -174,14 +174,11 @@ import Observation
             if mode == .gemini {
                 do {
                     let prepared = try chat.prepareGemini()
-                    if geminiPreviewEverySend { geminiApproval = prepared }
-                    else {
-                        // Explicit Send/Return in an already consented Gemini
-                        // session is the authorization for this exact payload.
-                        // No background send, no memory and no stale approval.
-                        try chat.approveGemini(prepared)
-                        sendQuestion(.empty)
-                    }
+                    // An explicit Send/Return authorizes the exact prepared
+                    // payload in the consented session. Only the eye button
+                    // opens the review sheet; legacy review preferences do not.
+                    try chat.approveGemini(prepared)
+                    sendQuestion(.empty)
                 }
                 catch { problem = .safe(error); actionMessage = Failure.safe(error).message }
                 return

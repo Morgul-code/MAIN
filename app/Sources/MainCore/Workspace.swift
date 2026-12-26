@@ -49,6 +49,7 @@ private struct Replica: Codable {
     var history: [SavedDialogue]?
     var geminiModel: String?
     var geminiLoadSavedKey: Bool?
+    // Legacy 0.x preference retained for decoding older profiles, not used by the composer.
     var geminiPreviewEverySend: Bool?
     var autoArchiveChat: Bool?
     var autoRememberOrdinary: Bool?
