@@ -14,9 +14,9 @@ with tempfile.TemporaryDirectory(prefix='main-calendar-') as name:
         shutil.copyfile(ROOT/'engine'/f'{file}.swift', work/'domain'/f'{file}.swift')
     policy = (ROOT/'engine/Policy.swift').read_text()
     (work/'domain/Support.swift').write_text('import Foundation\n' + between(policy, 'package enum Codec', 'package struct ProfileKeys') + policy[policy.index('extension String {'):])
-    for file in ('CalendarRead', 'CalendarLocalCopy', 'CalendarChatRequest'):
+    for file in ('CalendarRead', 'CalendarLocalCopy', 'CalendarChatRequest', 'CalendarWeekProjection'):
         shutil.copyfile(CORE/f'{file}.swift', work/'core'/f'{file}.swift')
-    for file in ('CalendarReadTests', 'CalendarDraftTests', 'CalendarChatRequestTests'):
+    for file in ('CalendarReadTests', 'CalendarDraftTests', 'CalendarChatRequestTests', 'CalendarWeekProjectionTests'):
         shutil.copyfile(TESTS/f'{file}.swift', work/'tests'/f'{file}.swift')
     (work/'Package.swift').write_text('''// swift-tools-version: 6.2
 import PackageDescription

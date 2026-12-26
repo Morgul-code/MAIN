@@ -20,7 +20,11 @@ struct ProviderSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Настройки").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Настройки").font(.title2.bold())
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M5.2.1")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }
                 Spacer()
                 if main.busy { ProgressView().controlSize(.small) }
                 Button { voiceOpen = true } label: { Label("Голос…", systemImage: "waveform") }
@@ -176,7 +180,7 @@ struct ProviderSettings: View {
                 )).help("Только локальная Связка ключей. Разрешение на Free tier нужно на каждый новый сеанс. Никаких запросов при запуске.")
             }
             if let geminiNotice { Text(geminiNotice).font(.caption).foregroundStyle(Theme.secondary) }
-            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. При отправке Google получит вопрос, выбранные изображения, извлечённый текст и до 24 предыдущих доступных пар реплик в пределах бюджета запроса. Прошлые вложения и записи памяти MAIN не передаются. Приложение не может проверить биллинг.")
+            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. При отправке Google получит вопрос, выбранные изображения, извлечённый текст и до 24 предыдущих доступных обычных пар реплик (недавних и относящихся к вопросу) в пределах бюджета запроса. Прошлые вложения и записи памяти MAIN не передаются. Приложение не может проверить биллинг.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Toggle("Подтверждаю Free tier без биллинга и разрешаю этот сеанс чата", isOn: Binding(
                 get: { main.gemini.confirmed }, set: main.gemini.allowFree

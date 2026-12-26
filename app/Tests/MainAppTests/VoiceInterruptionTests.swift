@@ -1,49 +1,80 @@
 import Foundation
+#if os(macOS)
+import SoundAnalysis
+import CoreMedia
+#endif
 import MainCore
 @testable import MainApp
 import Testing
 
 struct InterruptionDetectorTests {
-    // Evaluate the mutating call before Swift Testing's assertion macro.
-    private func expectSample(_ meter: inout InterruptionDetector, rms: Double, seconds: Double, expected: Bool) {
-        let actual = meter.process(rms: rms, seconds: seconds)
-        #expect(actual == expected, "RMS \(rms), frame duration \(seconds)")
+    private func warmup(_ meter: inout InterruptionDetector) {
+        for _ in 0..<4 { meter.observe(rms: 0.001, seconds: 0.08) }
     }
 
-    @Test func requiresSustainedSignalAfterWarmup() {
+    @Test func requiresSustainedSignalAndConfidentSpeechInSameWindow() {
         var meter = InterruptionDetector()
-        expectSample(&meter, rms: 0.001, seconds: 0.12, expected: false)
-        expectSample(&meter, rms: 0.001, seconds: 0.12, expected: false)
-        // A quiet real utterance is below the former fixed 0.035 threshold.
-        expectSample(&meter, rms: 0.017, seconds: 0.08, expected: false)
-        expectSample(&meter, rms: 0.001, seconds: 0.03, expected: false)
-        expectSample(&meter, rms: 0.018, seconds: 0.11, expected: true)
-        expectSample(&meter, rms: 0.1, seconds: 0.5, expected: false)
+        warmup(&meter)
+        for _ in 0..<4 { meter.observe(rms: 0.020, seconds: 0.08) }
+        // Energy alone is not a detection. A weak/missing speech class fails.
+        let weak = meter.speech(confidence: 0.60, start: 0.30, duration: 0.32)
+        #expect(!weak)
+        let unrelated = meter.speech(confidence: 0.95, start: 0, duration: 0.30)
+        #expect(!unrelated)
+        let speech = meter.speech(confidence: 0.90, start: 0.31, duration: 0.32)
+        #expect(speech)
+        let repeated = meter.speech(confidence: 1.0, start: 0.31, duration: 0.32)
+        #expect(!repeated)
     }
 
-    @Test func isolatedNoiseDoesNotTrigger() {
+    @Test func isolatedNoiseNeverMeetsEnergyRequirementEvenIfMisclassified() {
         var meter = InterruptionDetector()
-        for _ in 0..<4 { expectSample(&meter, rms: 0.002, seconds: 0.08, expected: false) }
-        for _ in 0..<10 {
-            expectSample(&meter, rms: 0.2, seconds: 0.05, expected: false)
-            expectSample(&meter, rms: 0.002, seconds: 0.12, expected: false)
+        warmup(&meter)
+        for _ in 0..<3 {
+            meter.observe(rms: 0.5, seconds: 0.05)
+            meter.observe(rms: 0.001, seconds: 0.15)
         }
+        let result = meter.speech(confidence: 0.99, start: 0.31, duration: 0.60)
+        #expect(!result)
     }
 
-    @Test func quietAndMalformedSamplesNeverTrigger() {
+    @Test func steadyBackgroundAndMalformedOrStaleClassifierResultsNeverTrigger() {
+        var background = InterruptionDetector()
+        for _ in 0..<100 { background.observe(rms: 0.02, seconds: 0.10) }
+        let steady = background.speech(confidence: 0.98, start: 9.0, duration: 0.9)
+        #expect(!steady)
         var meter = InterruptionDetector()
-        for _ in 0..<100 {
-            expectSample(&meter, rms: 0.02, seconds: 0.1, expected: false)
-        }
-        expectSample(&meter, rms: .nan, seconds: 0.3, expected: false)
-        expectSample(&meter, rms: 0.8, seconds: .infinity, expected: false)
+        warmup(&meter)
+        meter.observe(rms: .nan, seconds: 0.3)
+        meter.observe(rms: 0.8, seconds: .infinity)
+        meter.observe(rms: 0.1, seconds: 0.3)
+        let malformed = meter.speech(confidence: .nan, start: 0.32, duration: 0.30)
+        #expect(!malformed)
+        let future = meter.speech(confidence: 0.99, start: 10, duration: 0.3)
+        #expect(!future)
+        for _ in 0..<20 { meter.observe(rms: 0.001, seconds: 0.10) }
+        let stale = meter.speech(confidence: 0.99, start: 0.32, duration: 0.30)
+        #expect(!stale)
     }
+
+    #if os(macOS)
+    @Test func installedSoundClassifierExposesSpeechOrCleanlyDeclines() throws {
+        // No audio device or recording is used. On systems where the native
+        // model isn't available, production automatic interruption must fail closed.
+        do {
+            let request = try BargeInCapture.makeSpeechRequest()
+            #expect(request.knownClassifications.contains { $0.lowercased() == "speech" })
+            #expect((0.5...1.5).contains(CMTimeGetSeconds(request.windowDuration)))
+        } catch { #expect(error as? VoiceError == .speechDetection) }
+    }
+    #endif
 }
 
 @MainActor private final class InterruptionTestInput: DictationInput {
     var detectsPauses = false
     private var continuation: CheckedContinuation<String, Error>?
     private(set) var started = false
+    var text = "Новая реплика"
     func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {
         try await withCheckedThrowingContinuation {
             continuation = $0
@@ -54,7 +85,7 @@ struct InterruptionDetectorTests {
     func finish() {
         let pending = continuation
         continuation = nil
-        pending?.resume(returning: "Новая реплика")
+        pending?.resume(returning: text)
     }
     func cancel() {
         let pending = continuation
@@ -79,8 +110,11 @@ struct InterruptionDetectorTests {
     var failure: (@MainActor @Sendable () -> Void)?
     private(set) var started = false
     private(set) var cancelled = false
+    var unavailable = false
+    var failureWasClassifier = false
     func start(device: String, triggered: @escaping @MainActor @Sendable () -> Void,
                failed: @escaping @MainActor @Sendable () -> Void) async throws {
+        if unavailable { throw VoiceError.speechDetection }
         started = true
         trigger = triggered
         failure = failed
@@ -119,7 +153,7 @@ struct InterruptionDetectorTests {
         let main = Client(voice: voice)
         var sends = 0
         voice.onSend = { sends += 1 }
-        voice.onBargeIn = { voice.begin(in: main.chat, reviewBeforeSend: true) }
+        voice.onBargeIn = { voice.begin(in: main.chat, conversationMode: voice.conversational, reviewBeforeSend: true) }
         #expect(!voice.voiceInterruptionEnabled)
         voice.voiceInterruptionEnabled = true
         voice.begin(in: main.chat, conversationMode: true)
@@ -134,11 +168,11 @@ struct InterruptionDetectorTests {
         meter.trigger?()
         try await wait { next.started && voice.phase == .recording }
         #expect(meter.cancelled && !output.speaking && !voice.monitoringInterruption)
-        #expect(next.detectsPauses && !voice.conversational)
+        #expect(next.detectsPauses && voice.conversational && voice.reviewRequired)
         next.finish()
         try await wait { voice.phase == .idle && voice.preview }
         #expect(main.chat.draft == "Новая реплика")
-        #expect(sends == 1)
+        #expect(sends == 1 && voice.conversational && voice.reviewRequired)
         voice.stop()
         voice.onBargeIn = nil
         voice.onSend = nil
@@ -148,9 +182,9 @@ struct InterruptionDetectorTests {
         let suite = "voice.client.interruption." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let meter = InterruptionTestMeter(), first = InterruptionTestInput(), next = InterruptionTestInput()
+        let meter = InterruptionTestMeter(), first = InterruptionTestInput(), next = InterruptionTestInput(), resumed = InterruptionTestInput()
         let output = InterruptionTestOutput(), provider = InterruptionTestProvider()
-        var inputs = [first, next]
+        var inputs = [first, next, resumed]
         let voice = VoiceSession(defaults: defaults, makeInput: { inputs.removeFirst() },
                                  output: output, makeMeter: { meter })
         let main = Client(voice: voice)
@@ -168,8 +202,62 @@ struct InterruptionDetectorTests {
         next.finish()
         try await wait { voice.preview && voice.phase == .idle }
         #expect(main.chat.draft == "Новая реплика" && provider.requests == 1)
-        #expect(!voice.conversational && !voice.monitoringInterruption)
+        #expect(voice.conversational && voice.reviewRequired && !voice.monitoringInterruption)
+        main.chat.draft = "Проверенная реплика"
+        main.sendOrFinish()
+        try await wait { voice.phase == .speaking && provider.requests == 2 }
+        #expect(voice.conversational && !voice.reviewRequired)
+        output.completed?()
+        try await wait { resumed.started && voice.phase == .recording }
+        #expect(resumed.detectsPauses && voice.conversational && provider.requests == 2)
         main.interrupt()
+    }
+
+    @Test func unavailableSpeechClassifierKeepsManualInterruptUsable() async throws {
+        let suite = "voice.classifier.unavailable." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = InterruptionTestInput(), meter = InterruptionTestMeter(), output = InterruptionTestOutput()
+        let voice = VoiceSession(defaults: defaults, makeInput: { first }, output: output, makeMeter: { meter })
+        let main = Client(voice: voice)
+        meter.unavailable = true
+        var interrupted = false
+        voice.onSend = {}
+        voice.onBargeIn = { interrupted = true }
+        voice.voiceInterruptionEnabled = true
+        voice.begin(in: main.chat, conversationMode: true)
+        try await wait { first.started }
+        first.finish()
+        try await wait { voice.phase == .idle }
+        voice.speak("Длинный ответ")
+        try await wait { voice.notice == VoiceError.speechDetection.rawValue }
+        #expect(output.speaking && voice.conversational && !voice.monitoringInterruption)
+        voice.interruptSpeaking()
+        #expect(!output.speaking && interrupted)
+        voice.stop()
+    }
+
+    @Test func runtimeClassifierFailureStopsOnlyAutomaticMonitor() async throws {
+        let suite = "voice.classifier.runtime-failure." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = InterruptionTestInput(), meter = InterruptionTestMeter(), output = InterruptionTestOutput()
+        let voice = VoiceSession(defaults: defaults, makeInput: { first }, output: output, makeMeter: { meter })
+        let main = Client(voice: voice)
+        voice.onSend = {}
+        voice.onBargeIn = {}
+        voice.voiceInterruptionEnabled = true
+        voice.begin(in: main.chat, conversationMode: true)
+        try await wait { first.started }
+        first.finish()
+        try await wait { voice.phase == .idle }
+        voice.speak("Длинный ответ")
+        try await wait { voice.monitoringInterruption }
+        meter.failureWasClassifier = true
+        meter.failure?()
+        #expect(output.speaking && voice.conversational && !voice.monitoringInterruption && meter.cancelled)
+        #expect(voice.notice == VoiceError.speechDetection.rawValue)
+        voice.stop()
     }
 
     @Test func manualInterruptionStopsEvenWithoutOptIn() async throws {

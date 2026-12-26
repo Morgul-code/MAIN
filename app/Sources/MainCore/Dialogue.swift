@@ -422,13 +422,74 @@ enum Persona {
         // never evict a valid ordinary pair from the history budget.
         // Gemini can fit a longer dialogue; local/ChatGPT remain bounded.
         let limit = provider.capabilities.mode == .gemini ? 24 : 4
-        let pairs = exchanges.filter {
+        let eligible = exchanges.filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 &&
             !$0.withheld && !$0.prompt.isEmpty && !$0.answer.isEmpty &&
             (attachments.isEmpty || (!Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             $0.registration == owner && $0.session == currentSession
-        }.suffix(limit)
+        }
+        let pairs = provider.capabilities.mode == .gemini
+            ? recalledOrdinaryHistory(eligible, limit: limit)
+            : Array(eligible.suffix(limit))
         return pairs.flatMap { [Turn(role: .user, content: $0.prompt), Turn(role: .assistant, content: $0.answer)] }
+    }
+
+    /// A bounded, deterministic reminder of older ordinary turns from this
+    /// same provider session. No summarizer, local tool result, private memory
+    /// or other chat participates. Keep recent turns first in the budget.
+    private func recalledOrdinaryHistory(_ eligible: [Exchange], limit: Int) -> [Exchange] {
+        guard eligible.count > limit, limit >= 8 else { return Array(eligible.suffix(limit)) }
+        let q = trimmed.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let openingRequested = q.contains("в самом начале") || q.contains("в начале чата") ||
+            q.contains("первое сообщение") || q.contains("первую реплику")
+        func terms(_ text: String) -> Set<String> {
+            let stop: Set<String> = ["кото", "толь", "сдел", "можн", "може", "нужн", "пожа", "поск", "пото", "почему", "поче", "раск", "напом", "напо", "пока", "прое", "зада", "гово", "обсу", "четы", "како", "каки", "сейч", "меня", "тебя", "тебе", "было", "были", "буде", "тогд", "необ", "дава", "через", "чере", "отве", "вопр", "прод", "сооб", "нача", "перв", "прош", "этот", "этог", "этом"]
+            return Set(text.lowercased().replacingOccurrences(of: "ё", with: "е")
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).compactMap { word in
+                    guard word.count >= 4, word.contains(where: \.isLetter) else { return nil }
+                    let stem = String(word.prefix(4))
+                    return stop.contains(stem) ? nil : stem
+                })
+        }
+        let query = terms(q)
+        guard openingRequested || !query.isEmpty else { return Array(eligible.suffix(limit)) }
+        // Only search pairs that are actually outside the usual recent window.
+        // Reusing an old user-visible conversation is not a new grant to read memory.
+        let indexed = eligible.enumerated().map { index, item in
+            (index: index, item: item, words: terms(item.prompt + " " + item.answer))
+        }
+        let older = indexed.prefix(eligible.count - limit).filter {
+            !Attachment.suspect($0.item.prompt) && !Attachment.suspect($0.item.answer) &&
+            $0.item.attachments.isEmpty && $0.item.prompt.utf8.count + $0.item.answer.utf8.count <= 4_000
+        }
+        let rare = Set(query.filter { word in indexed.filter { $0.words.contains(word) }.count <= max(2, eligible.count / 8) })
+        let ranked = older.compactMap { candidate -> (Int, Int, Exchange)? in
+            let shared = candidate.words.intersection(query)
+            let distinct = shared.intersection(rare)
+            let explicitOpening = openingRequested && candidate.index < 2
+            guard explicitOpening || shared.count >= 2 || !distinct.isEmpty else { return nil }
+            let score = (explicitOpening ? 100 : 0) + shared.count * 2 + distinct.count * 4
+            return (score, candidate.index, candidate.item)
+        }.sorted { $0.0 == $1.0 ? $0.1 > $1.1 : $0.0 > $1.0 }
+        // Always reserve the four newest pairs. If an unusually long reply
+        // fills the budget, prefer those recent turns rather than an old hit.
+        let window = Array(eligible.suffix(4))
+        func bytes(_ item: Exchange) -> Int { item.prompt.utf8.count + item.answer.utf8.count + 128 }
+        var budget = max(0, 24_000 - trimmed.utf8.count - window.reduce(0) { $0 + bytes($1) })
+        var reminders: [(Int, Exchange)] = []
+        for (_, index, candidate) in ranked where reminders.count < 4 {
+            let size = bytes(candidate)
+            guard size <= budget else { continue }
+            reminders.append((index, candidate)); budget -= size
+        }
+        guard !reminders.isEmpty else { return Array(eligible.suffix(limit)) }
+        var recent = window
+        for item in eligible.dropLast(window.count).suffix(limit - reminders.count - window.count).reversed() {
+            let size = bytes(item)
+            guard size <= budget else { break }
+            recent.insert(item, at: 0); budget -= size
+        }
+        return reminders.sorted { $0.0 < $1.0 }.map { $0.1 } + recent
     }
 
     package func prepareGemini() throws -> GeminiChatProvider.Prepared {

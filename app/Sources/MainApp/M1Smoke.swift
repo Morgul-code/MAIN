@@ -22,6 +22,9 @@ import MainDomain
             if create {
                 guard ws.records.isEmpty else { throw DomainError.duplicate }
                 try ws.setPreferred(.local)
+                // This signed two-process smoke deliberately exercises explicit
+                // proposal/approval, not automatic literal task creation.
+                try ws.setAutoCreateSimpleTasks(false)
                 for command in ["Создай задачу Проверить макет до завтра", "Запомни: Тестовый проект «Орион»",
                                 "Завтра с 14:00 до 15:00 обязательная пара",
                                 "По физике: тест 8 вес 100%, округление до целого",
@@ -143,6 +146,8 @@ import MainDomain
             try await client.openWorkspace(at: root, keys: keys)
             guard let first = client.workspace, first.connected else { throw DomainError.unavailable }
             client.chat.reset(to: client.mock)
+            // Preserve the manual review fixture even if defaults change.
+            try first.setAutoCreateSimpleTasks(false)
             step = "create"
             client.chat.draft = "Создай задачу Проверить макет до завтра в 17:00"
             client.submit()

@@ -417,7 +417,7 @@ struct Content: View {
                     .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
-                    .disabled(main.voice.capturing || main.voice.conversational)
+                    .disabled(main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
                     .focused($focused).padding(.vertical, 10).onSubmit { send() }
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }

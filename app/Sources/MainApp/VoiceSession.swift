@@ -32,6 +32,7 @@ enum VoiceError: String, Error {
     case silence = "Речь не распознана. Попробуйте ещё раз."
     case timeout = "Время обработки истекло. Попробуйте ещё раз."
     case voice = "Русский голос недоступен. Выберите другой голос в настройках."
+    case speechDetection = "Детектор речи недоступен. Используйте кнопку «Перебить»."
 }
 
 @MainActor @Observable final class VoiceSession {
@@ -80,6 +81,9 @@ enum VoiceError: String, Error {
     private(set) var preparingInterruption = false
 
     private(set) var conversational = false
+    // Per-turn review does not revoke the explicitly started conversation.
+    // While true no automatic send or listening loop can consume this draft.
+    private(set) var reviewRequired = false
     @ObservationIgnored var onSend: (@MainActor () -> Void)?
     @ObservationIgnored var onListen: (@MainActor () -> Void)?
     @ObservationIgnored var onBargeIn: (@MainActor () -> Void)?
@@ -100,6 +104,7 @@ enum VoiceError: String, Error {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var expectedPrompt: String?
     @ObservationIgnored private var submittedDictation = false
+    @ObservationIgnored private var submittedReview = false
 
     init(defaults: UserDefaults = .standard, makeInput: @escaping @MainActor () -> any DictationInput = { MacDictation() },
          output: any SpeechOutput = MacSpeech(), limit: Duration = .seconds(45), timeout: Duration = .seconds(10),
@@ -127,7 +132,8 @@ enum VoiceError: String, Error {
         guard microphoneEnabled, !capturing else { return }
         stop()
         chat.stop()
-        conversational = conversationMode && !reviewBeforeSend
+        conversational = conversationMode
+        reviewRequired = reviewBeforeSend
         let draft = chat.draft, attachments = chat.attachments
         notice = nil
         phase = .preparing
@@ -150,7 +156,7 @@ enum VoiceError: String, Error {
                 }.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard text.contains(where: { $0.isLetter || $0.isNumber }) else { throw VoiceError.silence }
                 guard let self, generation == id else { return }
-                let send = sendAfterFinish || conversational
+                let send = sendAfterFinish || (conversational && !reviewRequired)
                 endCapture()
                 guard chat.conversationID == conversation, chat.draft == draft, chat.attachments == attachments else {
                     stop()
@@ -161,13 +167,21 @@ enum VoiceError: String, Error {
                 chat.draft += text
                 preview = true
                 if reviewBeforeSend && !send {
-                    notice = "Перебивание: проверьте новую реплику перед отправкой."
+                    notice = conversational ? "Проверьте реплику и отправьте. Разговор продолжится автоматически." : "Перебивание: проверьте новую реплику перед отправкой."
                 }
                 if send { onSend?() }
             } catch {
                 guard let self, generation == id else { return }
-                stop()
-                notice = (error as? VoiceError ?? .recognition).rawValue
+                if reviewBeforeSend && conversational && error as? VoiceError == .silence {
+                    // A speech-classification false positive is not a request.
+                    // Leave the active conversation paused with the mic off;
+                    // another explicit mic gesture can retry this review turn.
+                    endCapture()
+                    notice = "Речь не распознана. Микрофон выключен; нажмите его для повторной реплики."
+                } else {
+                    stop()
+                    notice = (error as? VoiceError ?? .recognition).rawValue
+                }
             }
         }
     }
@@ -177,7 +191,7 @@ enum VoiceError: String, Error {
         timer = Task { [weak self] in
             do { try await Task.sleep(for: duration) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            if phase == .recording && !conversational { finish() }
+            if phase == .recording && (!conversational || reviewRequired) { finish() }
             else { stop(); notice = VoiceError.timeout.rawValue }
         }
     }
@@ -192,6 +206,7 @@ enum VoiceError: String, Error {
 
     func stop() {
         conversational = false
+        reviewRequired = false
         stopSpeaking()
         endCapture()
     }
@@ -230,6 +245,7 @@ enum VoiceError: String, Error {
         stopInterruption()
         expectedPrompt = nil
         submittedDictation = false
+        submittedReview = false
         if phase == .speaking {
             generation = UUID()
             phase = .idle
@@ -244,8 +260,12 @@ enum VoiceError: String, Error {
     /// Never wait for recognition or device shutdown before stopping audio.
     func interruptSpeaking() {
         guard phase == .speaking else { return }
+        let keepConversation = conversational
         stop()
-        if microphoneEnabled { onBargeIn?() }
+        if microphoneEnabled, !muted, let onBargeIn {
+            conversational = keepConversation
+            onBargeIn()
+        }
     }
 
     func clearPreview() {
@@ -256,18 +276,22 @@ enum VoiceError: String, Error {
     func willSubmit(_ prompt: String) {
         stopSpeaking()
         submittedDictation = preview
+        submittedReview = reviewRequired
+        reviewRequired = false
         if !muted && (conversational || playback == .always || (playback == .dictated && preview)) { expectedPrompt = prompt }
         clearPreview()
     }
 
     func cancelReview() {
         if submittedDictation { preview = true }
+        if submittedReview { reviewRequired = true }
         submittedDictation = false
+        submittedReview = false
         expectedPrompt = nil
     }
 
     func received(_ item: Exchange) {
-        defer { expectedPrompt = nil; submittedDictation = false }
+        defer { expectedPrompt = nil; submittedDictation = false; submittedReview = false }
         guard expectedPrompt == item.prompt, item.state == .complete, !item.withheld else {
             if conversational { stop() }
             return
@@ -321,7 +345,7 @@ enum VoiceError: String, Error {
     private func playbackEnded() {
         stopInterruption()
         phase = .idle
-        if conversational { onListen?() }
+        if conversational && !reviewRequired { onListen?() }
     }
 
     private func startInterruption(id: UUID) {
@@ -344,8 +368,13 @@ enum VoiceError: String, Error {
                     interruptSpeaking()
                 }, failed: { [weak self] in
                     guard let self, generation == id, meter === source else { return }
-                    stop()
-                    notice = "Микрофон перебивания отключился. Разговор остановлен."
+                    if source.failureWasClassifier {
+                        stopInterruption()
+                        notice = VoiceError.speechDetection.rawValue
+                    } else {
+                        stop()
+                        notice = "Микрофон перебивания отключился. Разговор остановлен."
+                    }
                 })
                 // The device is really running only after start returns.
                 guard generation == id, meter === source, phase == .speaking else { return }
@@ -353,8 +382,15 @@ enum VoiceError: String, Error {
                 monitoringInterruption = true
             } catch {
                 guard let self, generation == id, meter === source else { return }
-                stop()
-                notice = "Перебивание недоступно: " + (error as? VoiceError ?? .input).rawValue
+                if error as? VoiceError == .speechDetection {
+                    // Classifier unavailable before capture; leave normal audio
+                    // running and the explicit manual interrupt button usable.
+                    stopInterruption()
+                    notice = VoiceError.speechDetection.rawValue
+                } else {
+                    stop()
+                    notice = "Перебивание недоступно: " + (error as? VoiceError ?? .input).rawValue
+                }
             }
         }
     }

@@ -115,10 +115,10 @@ import Testing
         let suite = "pair.voice.loop." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let first = PairVoiceInput(), second = PairVoiceInput(), output = PairVoiceOutput()
+        let first = PairVoiceInput(), second = PairVoiceInput(), resumed = PairVoiceInput(), output = PairVoiceOutput()
         let a = PairVoiceProvider("A"), b = PairVoiceProvider("B")
         let pair = DualChatPair(factory: { $0 == .compact ? a : b })
-        var inputs = [first, second]
+        var inputs = [first, second, resumed]
         let mainVoice = VoiceSession(defaults: defaults)
         let voice = VoiceSession(defaults: defaults, makeInput: { inputs.removeFirst() }, output: output)
         let controller = PairVoiceController(referenceVoice: mainVoice, voice: voice, foreground: { true })
@@ -138,10 +138,47 @@ import Testing
         voice.interruptSpeaking()
         #expect(!output.speaking)
         try await wait { second.started }
-        #expect(!voice.conversational && second.detectsPauses)
+        #expect(voice.conversational && voice.reviewRequired && second.detectsPauses)
         second.finish()
         try await wait { voice.preview && voice.phase == .idle }
         #expect(pair.left.dialogue.draft == second.text && a.requests == 1 && b.requests == 0)
+        #expect(voice.conversational && voice.reviewRequired && !controller.canUse(pair.right))
+        pair.left.dialogue.draft = "Проверенная реплика"
+        try controller.sendDraft(in: pair.left)
+        try await wait { voice.phase == .speaking && a.requests == 2 }
+        #expect(voice.conversational && !voice.reviewRequired && b.requests == 0)
+        output.completion?()
+        try await wait { resumed.started && voice.phase == .recording }
+        #expect(voice.conversational && resumed.detectsPauses && a.requests == 2 && b.requests == 0)
+        controller.stop()
+    }
+
+    @Test func emptyInterruptedUtteranceLeavesConversationPausedWithoutSending() async throws {
+        let suite = "pair.voice.empty.barge." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = PairVoiceInput(), empty = PairVoiceInput(), retry = PairVoiceInput(), output = PairVoiceOutput()
+        empty.text = " "
+        var inputs = [first, empty, retry]
+        let provider = PairVoiceProvider("A"), pair = DualChatPair(factory: { _ in provider })
+        let primary = VoiceSession(defaults: defaults)
+        let voice = VoiceSession(defaults: defaults, makeInput: { inputs.removeFirst() }, output: output)
+        let controller = PairVoiceController(referenceVoice: primary, voice: voice, foreground: { true })
+        controller.startConversation(in: pair.left)
+        try await wait { first.started }
+        first.finish()
+        try await wait { voice.phase == .speaking }
+        voice.interruptSpeaking()
+        try await wait { empty.started }
+        empty.finish()
+        try await wait { voice.phase == .idle && voice.notice != nil }
+        #expect(!retry.started && pair.left.dialogue.draft.isEmpty && provider.requests == 1)
+        #expect(voice.conversational && voice.reviewRequired)
+        controller.toggleDictation(in: pair.left)
+        try await wait { retry.started }
+        retry.finish()
+        try await wait { voice.phase == .idle && voice.preview }
+        #expect(pair.left.dialogue.draft == retry.text && voice.conversational && voice.reviewRequired && provider.requests == 1)
         controller.stop()
     }
 

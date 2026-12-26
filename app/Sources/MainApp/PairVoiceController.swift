@@ -79,7 +79,12 @@ import MainCore
             case .recording: voice.finish(); return
             case .preparing, .processing: stop(); return
             case .speaking: voice.interruptSpeaking(); return
-            case .idle: break
+            case .idle:
+                if current === lane, voice.conversational, voice.reviewRequired,
+                   foreground(), referenceVoice.microphoneEnabled, !referenceVoice.muted, !lane.busy {
+                    voice.begin(in: lane.dialogue, conversationMode: true, reviewBeforeSend: true)
+                    return
+                }
             }
         }
         guard referenceVoice.microphoneEnabled else { notice = "Микрофон отключён в настройках MAIN."; return }
@@ -111,7 +116,7 @@ import MainCore
     /// automatic playback preference; typed sends behave as normal lane sends.
     @discardableResult func sendDraft(in lane: DualChatLane) throws -> Task<Void, Never>? {
         guard !capturing(in: lane) else { throw Failure.busy }
-        if current === lane && voice.preview { return try submitActive(lane) }
+        if current === lane && (voice.preview || voice.reviewRequired) { return try submitActive(lane) }
         return try lane.send()
     }
 
@@ -146,7 +151,7 @@ import MainCore
               !lane.busy, !lane.dialogue.hasDraft else { stop(); return }
         // Audio onset is not proven speech identification. Always put the
         // interrupted utterance into a review draft, even in a voice loop.
-        voice.begin(in: lane.dialogue, reviewBeforeSend: true)
+        voice.begin(in: lane.dialogue, conversationMode: voice.conversational, reviewBeforeSend: true)
     }
 
     func read(_ item: Exchange, in lane: DualChatLane) {

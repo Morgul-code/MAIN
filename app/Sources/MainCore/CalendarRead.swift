@@ -6,12 +6,15 @@ import Foundation
 package struct CalendarReadWindow: Equatable, Sendable {
     package let start: Date
     package let end: Date
+    package let calendar: Calendar
 
     package init?(now: Date, calendar: Calendar = .current) {
         guard now.timeIntervalSinceReferenceDate.isFinite else { return nil }
         let start = calendar.startOfDay(for: now)
-        guard let end = calendar.date(byAdding: .day, value: 8, to: start), end > start else { return nil }
-        self.start = start; self.end = end
+        guard let eighth = calendar.date(byAdding: .day, value: 8, to: start) else { return nil }
+        let end = calendar.startOfDay(for: eighth)
+        guard end > start else { return nil }
+        self.start = start; self.end = end; self.calendar = calendar
     }
 
     package func includes(start: Date, end: Date) -> Bool {
@@ -73,6 +76,7 @@ package struct CalendarCreateDraft: Equatable, Sendable {
 }
 
 package struct CalendarReadPage: Sendable {
+    package let window: CalendarReadWindow
     package let rows: [CalendarReadRow]
     package let additional: Int
 
@@ -83,6 +87,6 @@ package struct CalendarReadPage: Sendable {
                 if a.end != b.end { return a.end < b.end }
                 return a.title < b.title
             }
-        return .init(rows: Array(matched.prefix(200)), additional: max(0, matched.count - 200))
+        return .init(window: window, rows: Array(matched.prefix(200)), additional: max(0, matched.count - 200))
     }
 }

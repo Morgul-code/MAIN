@@ -165,9 +165,7 @@ package enum LocalTaskQuery: Equatable, Sendable {
         return overdue && today ? .overdueAndToday : overdue ? .overdue : today ? .today : .open
     }
 
-    package func answer(_ review: TaskTriage, now: Date = Date()) -> String {
-        guard review.available else { return "Задачи MAIN сейчас недоступны: нет разрешённого подтверждённого снимка. Это не означает, что задач нет. Ничего не отправлено модели." }
-        let title: String
+    package func rows(in review: TaskTriage, now: Date = Date()) -> [TaskTriage.Item] {
         let dueToday = Schedule.day(now)
         let nextDay = Schedule.day(now, plus: 1)
         func today(_ item: TaskTriage.Item) -> Bool {
@@ -175,13 +173,24 @@ package enum LocalTaskQuery: Equatable, Sendable {
             // as still current bookings; identify overdue entries explicitly.
             item.today || (item.due.map { $0 >= dueToday && $0 < nextDay } ?? false)
         }
-        let rows: [TaskTriage.Item]
         switch self {
-        case .open: title = "Открытые задачи"; rows = review.items
-        case .today: title = "Задачи на сегодня"; rows = review.items.filter(today)
-        case .overdue: title = "Просроченные задачи"; rows = review.rows(.overdue)
-        case .overdueAndToday: title = "Просроченные и задачи на сегодня"; rows = review.items.filter { $0.overdue || today($0) }
+        case .open: return review.items
+        case .today: return review.items.filter(today)
+        case .overdue: return review.rows(.overdue)
+        case .overdueAndToday: return review.items.filter { $0.overdue || today($0) }
         }
+    }
+
+    package func answer(_ review: TaskTriage, now: Date = Date()) -> String {
+        guard review.available else { return "Задачи MAIN сейчас недоступны: нет разрешённого подтверждённого снимка. Это не означает, что задач нет. Ничего не отправлено модели." }
+        let title: String
+        switch self {
+        case .open: title = "Открытые задачи"
+        case .today: title = "Задачи на сегодня"
+        case .overdue: title = "Просроченные задачи"
+        case .overdueAndToday: title = "Просроченные и задачи на сегодня"
+        }
+        let rows = rows(in: review, now: now)
         var lines = ["\(title) MAIN · \(rows.count)"]
         if rows.isEmpty { lines.append("В доступных локальных записях таких открытых задач нет.") }
         for item in rows.prefix(30) {

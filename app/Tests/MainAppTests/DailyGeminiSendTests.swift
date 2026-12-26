@@ -320,4 +320,86 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         #expect(!main.newChat && !main.chat.hasDraft && main.temporaryArchive.isEmpty)
     }
 
+    @Test func localTaskListFollowupsUseLiveWorkspaceNotGemini() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-task-flow-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        var first = Draft("Решить упражнение по синтетической алгебре", kind: .task)
+        first.sensitivity = .device; first.due = Date().addingTimeInterval(-3600); first.booking = Booking(35)
+        var second = Draft("Изучить синтетическую геометрию", kind: .task)
+        second.sensitivity = .device; second.due = Date().addingTimeInterval(86400); second.booking = Booking(40)
+        _ = try await space.confirm(space.propose(.init(.createTask, data: first)))
+        _ = try await space.confirm(space.propose(.init(.createTask, data: second)))
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        let readings = [
+            ("Покажи мои задачи", first.text),
+            ("Из чего бы ты предложил начать?", first.text),
+            ("Давай начнем с синтетической геометрии", second.text),
+            ("Посмотри список выше", first.text),
+            ("Дальше продолжай", second.text)
+        ]
+        for (question, evidence) in readings {
+            main.chat.draft = question
+            #expect(main.canSubmit && !provider.confirmed)
+            main.submit()
+            #expect(main.chat.exchanges.last?.localOperation == true && main.chat.exchanges.last?.answer.contains(evidence) == true)
+            #expect(main.chat.ordinaryContext().isEmpty && transport.requests.isEmpty)
+        }
+        #expect(space.records.count == 2 && space.queue.isEmpty)
+        var grants = space.grants; grants.tasks = false
+        try space.allow(grants)
+        main.chat.draft = "Продолжай"
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains("Контекст задач изменился") == true)
+        #expect(main.chat.exchanges.last?.answer.contains(first.text) == false && transport.requests.isEmpty)
+        #expect(main.localTaskNavigation == nil)
+    }
+
+    @Test func immediateCreateTaskStatusStaysLocalWithoutInventingWrite() throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-task-status-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Добавь задачу"
+        #expect(main.canSubmit)
+        main.submit()
+        #expect(main.chat.exchanges.last?.prompt == "Команда задачи (не выполнена)")
+        main.chat.draft = "Ну ты почему сам не добавляешь"
+        #expect(main.canSubmit)
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true)
+        #expect(main.chat.exchanges.last?.answer.contains("не получила подтверждения") == true)
+        #expect(space.records.isEmpty && transport.requests.isEmpty && main.chat.ordinaryContext().isEmpty)
+    }
+
+    @Test func spokenDatedTaskIsSavedOnMacWithoutModelOrBooking() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-spoken-dated-task-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        let source = "Ладно короче сохрани задачу сегодня нужно будет по чертежам ну несколько эскизов проверить перед встречей с командой"
+        let before = Date()
+        main.chat.draft = source
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        let row = try #require(space.records.first), task = try #require(row.current)
+        #expect(task.text == "по чертежам несколько эскизов проверить перед встречей с командой")
+        #expect(task.sensitivity == .device && task.booking == nil)
+        #expect(task.due == Intent.due("сегодня", now: before) || task.due == Intent.due("сегодня", now: Date()))
+        #expect(main.chat.exchanges.last?.receipt?.target == row.id && main.chat.exchanges.last?.receipt?.delivery == .device)
+        #expect(main.chat.exchanges.last?.answer.contains("срок") == true && transport.requests.isEmpty && space.records.count == 1)
+    }
+
 }

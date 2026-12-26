@@ -49,7 +49,7 @@ enum vDSP {
 ''')
     (work/'app').mkdir()
     root = CORE.parents[2]
-    for name in ('VoiceSession','SpokenText','PairVoiceController'):
+    for name in ('VoiceSession','SpokenText','PairVoiceController','InterruptionDetector'):
         shutil.copyfile(root/'app/Sources/MainApp'/(name+'.swift'), work/'app'/(name+'.swift'))
     (work/'app/Stubs.swift').write_text('''import Foundation
 
@@ -57,7 +57,9 @@ enum vDSP {
     func start(device: String, triggered: @escaping @MainActor @Sendable () -> Void, failed: @escaping @MainActor @Sendable () -> Void) async throws
     func cancel()
     func stop() async
+    var failureWasClassifier: Bool { get }
 }
+extension InterruptionInput { var failureWasClassifier: Bool { false } }
 @MainActor final class BargeInCapture: InterruptionInput {
     func start(device: String, triggered: @escaping @MainActor @Sendable () -> Void, failed: @escaping @MainActor @Sendable () -> Void) async throws { fatalError("No physical input permitted") }
     func cancel() {}
@@ -83,6 +85,8 @@ enum PiperRenderer {
 }
 ''')
     shutil.copyfile(root/'app/Tests/MainAppTests/PairVoiceTests.swift',work/'tests/PairVoiceTests.swift')
+    detector_tests=(root/'app/Tests/MainAppTests/VoiceInterruptionTests.swift').read_text()
+    (work/'tests/InterruptionDetectorTests.swift').write_text('import Testing\n@testable import MainApp\n' + between(detector_tests, 'struct InterruptionDetectorTests', '@MainActor private final class InterruptionTestInput'))
     package=(work/'Package.swift').read_text().replace('.testTarget(name:"PortableTests",dependencies:["MainCore","MainDomain"],path:"tests")','.target(name:"MainApp",dependencies:["MainCore"],path:"app"), .testTarget(name:"PortableTests",dependencies:["MainApp","MainCore","MainDomain"],path:"tests")')
     (work/'Package.swift').write_text(package)
-    subprocess.run(['swift','test','--jobs','3','--filter','PairVoiceTests',*sys.argv[1:]], cwd=work, check=True)
+    subprocess.run(['swift','test','--jobs','3','--filter','PairVoiceTests|InterruptionDetectorTests',*sys.argv[1:]], cwd=work, check=True)

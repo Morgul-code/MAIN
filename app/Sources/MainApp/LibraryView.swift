@@ -289,7 +289,7 @@ struct LibraryView: View {
                         catch { panel.message = Client.describe(error) }
                     }
                 )).disabled(main.confidential || space.networked)
-                Text("Одна явно названная задача без срока сохраняется на Mac. Изменения и удаления проверяются.")
+                Text("Одна явно названная задача, в том числе с точным сроком, сохраняется только на Mac. Неясные даты, изменения и удаления проверяются.")
                     .font(.caption).foregroundStyle(Theme.secondary)
             }
             if panel.section == .memories {

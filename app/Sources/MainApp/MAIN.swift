@@ -72,6 +72,7 @@ import MainDomain
     let panel = LibraryModel()
     let integrations = Integrations()
     var conversation = Conversation()
+    var localTaskNavigation: LocalTaskNavigation?
     var focus = FocusSession()
     var extraction: Task<Void, Never>?
     var searching = false
@@ -150,6 +151,7 @@ import MainDomain
         voice.stop()
         voice.clearPreview()
         conversation = Conversation()
+        localTaskNavigation = nil
         workPairOpen = false; libraryOpen = false; historyOpen = false
         selectedDialogue = nil; archiveMessage = nil; newChat = false
         actionMessage = notice
@@ -209,7 +211,10 @@ import MainDomain
     func sendOrFinish() {
         voiceConsent = false
         if voice.phase == .recording { voice.finish(send: true) }
-        else if !locked && !voice.conversational { submit() }
+        else if !locked {
+            if voice.conversational && voice.reviewRequired { sendRecognition() }
+            else if !voice.conversational { submit() }
+        }
     }
 
     private func sendRecognition() {
@@ -246,7 +251,7 @@ import MainDomain
             voice.notice = "Разговор остановлен. Проверьте черновик, модель и звук."
             return
         }
-        voice.begin(in: chat, conversationMode: false, reviewBeforeSend: true)
+        voice.begin(in: chat, conversationMode: voice.conversational, reviewBeforeSend: true)
     }
 
     var canDictate: Bool {
@@ -261,12 +266,12 @@ import MainDomain
         guard canDictate else { return }
         if voice.phase == .recording { voice.finish(); return }
         let loop = voice.conversational
-        if loop && chat.hasDraft {
+        if loop && chat.hasDraft && !voice.reviewRequired {
             interrupt()
             return
         }
         extraction?.cancel()
-        voice.begin(in: chat, conversationMode: loop)
+        voice.begin(in: chat, conversationMode: loop, reviewBeforeSend: voice.reviewRequired)
     }
 
     func interrupt() {
@@ -420,6 +425,7 @@ import MainDomain
         do {
             try workspace?.setLocalModel(model)
             chat.clearTemporaryChats()
+            localTaskNavigation = nil
             local.choose(model)
             workspace?.search.clear()
             if mode == .local { perform { try await self.connectLocal() } }
@@ -435,7 +441,7 @@ import MainDomain
 
     func setGeminiModel(_ model: GeminiProbe.Model) {
         guard !locked, !inLab, !confidential else { return }
-        if model != gemini.model { chat.clearTemporaryChats() }
+        if model != gemini.model { chat.clearTemporaryChats(); localTaskNavigation = nil }
         gemini.choose(model)
         do {
             if let workspace {
@@ -486,6 +492,7 @@ import MainDomain
         problem = nil
         pendingMode = nil
         conversation = Conversation()
+        localTaskNavigation = nil
         pendingTemporary = false
         fallback = nil
         if remember {
@@ -572,6 +579,7 @@ import MainDomain
         workspace?.search.clear()
         Runtime.shared.stop()
         conversation = Conversation()
+        localTaskNavigation = nil
         chat.reset()
         perform {
             let revoked = try await self.plan.signOut()

@@ -18,6 +18,10 @@ struct CalendarReadView: View {
     }
     @Environment(\.dismiss) private var dismiss
     @State private var reader = CalendarReadModel()
+    private enum Presentation: String, CaseIterable { case week = "Календарь", list = "Список" }
+    @State private var presentation: Presentation = .week
+    @State private var selectedDay: Date?
+    @State private var connectionDetails = false
     @State private var selected = Set<UUID>()
     @State private var confirmingImport = false
     @State private var creating = false
@@ -30,104 +34,41 @@ struct CalendarReadView: View {
     private var allowed: Bool { !main.inLab && !main.confidential }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Календарь macOS").font(.title2.bold())
-                    Text("Реальные события · \(reader.connected ? "подключён" : "не подключён")").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
-                    .buttonStyle(.plain).accessibilityLabel("Закрыть").keyboardShortcut(.cancelAction)
-            }
-            Text("Календари iCloud, Google и других аккаунтов, уже подключённых к приложению «Календарь» на Mac. Это не прямой Google OAuth.")
-                .font(.callout)
-            Text("Для чтения macOS требует полный доступ. MAIN запоминает выбор календарей в этом профиле. События не отправляются моделям автоматически; запись в календарь — только после отдельного подтверждения.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let chatRequest, !chatReviewResolved {
-                Text(verbatim: "Черновик из чата: " + chatRequest.title + " · " + chatRequest.start.formatted(date: .abbreviated, time: .shortened) + " (" + chatRequest.timeZone + "). Выберите календарь. Ничего ещё не записано.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            HStack {
-                Button(reader.connected ? "Обновить" : "Подключить") {
-                    selected.removeAll()
-                    if allowed { reader.connect(space: space, prompt: true) }
-                }.buttonStyle(.borderedProminent).disabled(reader.connecting || !allowed)
-                if space.calendarSelection != nil {
-                    Button("Отключить MAIN") {
-                        selected.removeAll(); proposal = nil; creating = chatRequest != nil && !chatReviewResolved
-                        do { try space.setCalendarSelection(nil); reader.disconnect() }
-                        catch { reader.notice(Client.describe(error)) }
-                    }.disabled(reader.connecting || space.busy)
-                }
-                if reader.connecting { ProgressView().controlSize(.small) }
-                Spacer()
-                if let fetched = reader.fetched { Text(fetched, style: .time).font(.caption).foregroundStyle(.secondary) }
-            }
-            if reader.connected {
-                DisclosureGroup("Календари · \(reader.selection.count) выбрано", isExpanded: $reader.choicesOpen) {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 5) {
-                            ForEach(reader.calendars) { item in
-                                Toggle(isOn: Binding(get: { reader.selection.contains(item.id) }, set: { enabled in
-                                    reader.toggle(item.id, enabled: enabled); selected.removeAll(); creating = chatRequest != nil && !chatReviewResolved; proposal = nil; createCalendar = ""
-                                })) {
-                                    Text(verbatim: item.label + (item.writable ? "" : " · только чтение"))
-                                }.toggleStyle(.checkbox)
-                            }
-                        }
-                    }.frame(maxHeight: 105)
-                    HStack {
-                        Button("Выбрать все") { reader.chooseAll(); selected.removeAll(); creating = chatRequest != nil && !chatReviewResolved; proposal = nil; createCalendar = "" }
-                        Button("Снять выбор") { reader.clearChoice(); selected.removeAll(); creating = chatRequest != nil && !chatReviewResolved; proposal = nil; createCalendar = "" }
-                        Spacer()
-                        Button("Сохранить выбор и показать") {
-                            guard allowed else { return }
-                            do { try reader.applySelection(space: space); selected.removeAll() }
-                            catch { reader.notice(Client.describe(error)) }
-                        }.disabled(!allowed || space.busy || reader.selection.count > 256)
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            connectionControls
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if reader.connected {
+                        DisclosureGroup("Как подключён календарь и какие есть права", isExpanded: $connectionDetails) {
+                            permissionDetails.padding(.top, 5)
+                        }.font(.caption).foregroundStyle(Theme.secondary)
+                    } else { permissionDetails.padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10)) }
+                    if let chatRequest, !chatReviewResolved {
+                        Label("Черновик из чата: " + chatRequest.title + " · " + chatRequest.start.formatted(date: .abbreviated, time: .shortened) + " (" + chatRequest.timeZone + "). Выберите календарь. Ничего ещё не записано.", systemImage: "calendar.badge.plus")
+                            .font(.callout).foregroundStyle(Theme.accent)
                     }
-                }
-                Text("Сегодня и следующие 7 дней · \(TimeZone.current.identifier). План MAIN использует \(Schedule.calendar.timeZone.identifier).")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button(creating ? "Скрыть форму" : "Новое событие…") {
-                        creating.toggle(); proposal = nil
-                        createCalendar = reader.writableChoices.first?.id ?? ""
-                        createTitle = ""
-                        createStart = Date(timeIntervalSince1970: floor(Date().addingTimeInterval(3600).timeIntervalSince1970 / 60) * 60)
-                        createEnd = createStart.addingTimeInterval(3600)
-                    }.disabled(!allowed || reader.writableChoices.isEmpty || !reader.applied(space: space))
-                    Spacer()
-                    if let page = reader.page { Text("События: \(page.rows.count + page.additional)").font(.caption) }
-                }
-                if creating { createForm }
-            }
-            if let message = reader.message { Text(verbatim: message).font(.callout).foregroundStyle(.secondary) }
-            if let page = reader.page {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(page.rows) { row in
-                            eventRow(row)
-                            Divider()
-                        }
-                        if page.rows.isEmpty { Text("Нет событий за этот период.").foregroundStyle(.secondary) }
-                        if page.additional > 0 {
-                            Text("Первые 200 событий. Ещё \(page.additional) не отображаются.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+                    if reader.connected {
+                        calendarChoices
+                        if creating { createForm }
                     }
-                }
-                HStack {
-                    Text("Копии независимы от исходного календаря; при изменениях не обновляются. Длинные, начавшиеся и целодневные события — только просмотр.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("В план (\(selected.count))…") { confirmingImport = true }
-                        .buttonStyle(.borderedProminent).disabled(!allowed || selected.isEmpty || space.networked || space.busy || !reader.applied(space: space))
-                }
-            } else { Spacer() }
+                    if let message = reader.message {
+                        Text(verbatim: message).font(.callout).foregroundStyle(Theme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(9).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    if let page = reader.page { eventContent(page) }
+                    else if reader.connected && !creating {
+                        Label("Сохраните выбор календарей, чтобы увидеть события.", systemImage: "calendar")
+                            .font(.callout).foregroundStyle(Theme.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 100)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if reader.page != nil { importFooter }
         }
-        .padding(22).frame(minWidth: 620, idealWidth: 760, minHeight: 490, idealHeight: 680)
+        .padding(16).frame(minWidth: 620, idealWidth: 920, minHeight: 490, idealHeight: 690)
+        .background(Theme.background)
         .onAppear {
             reader.activate()
             if let request = chatRequest {
@@ -148,19 +89,191 @@ struct CalendarReadView: View {
         } message: { Text("Копируются только выбранные заголовки и время. Конфликты и повторы будут пропущены. Исходные события останутся без изменений.") }
     }
 
-    private func eventRow(_ row: CalendarReadRow) -> some View {
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "calendar")
+                .font(.system(size: 21, weight: .semibold)).foregroundStyle(Theme.accent)
+                .frame(width: 42, height: 42).background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Календарь").font(.title2.bold())
+                HStack(spacing: 5) {
+                    Circle().fill(reader.connected ? Color(red: 0.38, green: 0.87, blue: 0.70) : Theme.secondary).frame(width: 6, height: 6)
+                    Text(reader.connected ? "macOS · подключён" : "macOS · не подключён").font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }
+            Spacer()
+            Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(Theme.secondary) }
+                .buttonStyle(.plain).accessibilityLabel("Закрыть").keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private var permissionDetails: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Календари iCloud, Google и других аккаунтов, уже подключённых к приложению «Календарь» на Mac. Это не прямой Google OAuth.")
+                .font(.callout)
+            Text("Для чтения macOS требует полный доступ. MAIN запоминает выбор календарей только в этом профиле. Данные не отправляются моделям автоматически; запись в календарь — только после отдельного подтверждения.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    private var connectionControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                selected.removeAll()
+                if allowed { reader.connect(space: space, prompt: true) }
+            } label: {
+                Label(reader.connected ? "Обновить" : "Подключить", systemImage: reader.connected ? "arrow.clockwise" : "link")
+            }.buttonStyle(.borderedProminent).disabled(reader.connecting || !allowed)
+            if space.calendarSelection != nil {
+                Button("Отключить MAIN") {
+                    selected.removeAll(); proposal = nil; creating = chatRequest != nil && !chatReviewResolved
+                    do { try space.setCalendarSelection(nil); reader.disconnect() }
+                    catch { reader.notice(Client.describe(error)) }
+                }.disabled(reader.connecting || space.busy)
+            }
+            if reader.connected {
+                Button {
+                    creating.toggle(); proposal = nil
+                    if creating, let request = chatRequest, !chatReviewResolved {
+                        createTitle = request.title; createStart = request.start; createEnd = request.end; createCalendar = ""
+                    } else if creating {
+                        createCalendar = reader.writableChoices.first?.id ?? ""
+                        createTitle = ""
+                        createStart = Date(timeIntervalSince1970: floor(Date().addingTimeInterval(3600).timeIntervalSince1970 / 60) * 60)
+                        createEnd = createStart.addingTimeInterval(3600)
+                    }
+                } label: { Label(creating ? "Скрыть форму" : "Новое событие", systemImage: creating ? "chevron.up" : "plus") }
+                    .disabled(!allowed || reader.writableChoices.isEmpty || !reader.applied(space: space))
+            }
+            Spacer(minLength: 0)
+            if reader.connecting { ProgressView().controlSize(.small) }
+            if let fetched = reader.fetched { Text(fetched, style: .time).font(.caption).foregroundStyle(Theme.secondary) }
+        }
+    }
+
+    private var calendarChoices: some View {
+        DisclosureGroup("Календари · \(reader.selection.count) выбрано", isExpanded: $reader.choicesOpen) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    ForEach(reader.calendars) { item in
+                        Toggle(isOn: Binding(get: { reader.selection.contains(item.id) }, set: { enabled in
+                            reader.toggle(item.id, enabled: enabled); selected.removeAll()
+                            creating = chatRequest != nil && !chatReviewResolved; proposal = nil; createCalendar = ""
+                        })) {
+                            HStack(spacing: 6) {
+                                Circle().fill(CalendarDisplayText.color(item.label)).frame(width: 7, height: 7)
+                                Text(verbatim: item.label + (item.writable ? "" : " · только чтение"))
+                            }
+                        }.toggleStyle(.checkbox)
+                    }
+                }.padding(.top, 5)
+            }.frame(maxHeight: 105)
+            HStack {
+                Button("Выбрать все") { reader.chooseAll(); selected.removeAll(); creating = chatRequest != nil && !chatReviewResolved; proposal = nil; createCalendar = "" }
+                Button("Снять выбор") { reader.clearChoice(); selected.removeAll(); creating = chatRequest != nil && !chatReviewResolved; proposal = nil; createCalendar = "" }
+                Spacer(minLength: 0)
+                Button("Сохранить выбор и показать") {
+                    guard allowed else { return }
+                    do { try reader.applySelection(space: space); selected.removeAll() }
+                    catch { reader.notice(Client.describe(error)) }
+                }.disabled(!allowed || space.busy || reader.selection.count > 256)
+            }
+        }.padding(9).background(Theme.rail, in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    @ViewBuilder private func eventContent(_ page: CalendarReadPage) -> some View {
+        let calendar = page.window.calendar
+        let days = CalendarWeekProjection.days(page)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                if let first = days.first, let last = days.last {
+                    Text(verbatim: CalendarDisplayText.date(first.start, pattern: "d MMM", calendar: calendar) + " — " + CalendarDisplayText.date(last.start, pattern: "d MMM yyyy", calendar: calendar))
+                        .font(.headline)
+                }
+                Text("Сегодня и следующие 7 дней · \(page.rows.count + page.additional) событий").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 0)
+            Picker("Вид", selection: $presentation) {
+                Label("Календарь", systemImage: "calendar").tag(Presentation.week)
+                Label("Список", systemImage: "list.bullet").tag(Presentation.list)
+            }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+        }
+        Text("Время событий: \(calendar.timeZone.identifier) · план MAIN: \(Schedule.calendar.timeZone.identifier)")
+            .font(.caption2).foregroundStyle(Theme.secondary)
+        if presentation == .week, let activeDay = days.first(where: { $0.start == selectedDay }) ?? days.first {
+            CalendarWeekGrid(page: page, selectedDay: activeDay.start) { selectedDay = $0 }
+            HStack {
+                Text(verbatim: CalendarDisplayText.date(activeDay.start, pattern: "EEEE, d MMMM", calendar: calendar).capitalized)
+                    .font(.headline)
+                if calendar.isDate(activeDay.start, inSameDayAs: Date()) {
+                    Text("СЕГОДНЯ").font(.caption2.bold()).foregroundStyle(Theme.signal)
+                        .padding(.horizontal, 6).padding(.vertical, 3).background(Theme.signal.opacity(0.12), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                Text("\(activeDay.events.count) событий").font(.caption).foregroundStyle(Theme.secondary)
+            }.padding(.top, 4)
+            if activeDay.events.isEmpty {
+                emptyAgenda(page.additional > 0 ? "В показанной части сводки нет событий." : "В выбранных календарях на этот день событий нет.")
+            } else {
+                ForEach(activeDay.events) { slice in eventRow(slice.row, calendar: calendar, slice: slice) }
+            }
+        } else {
+            if page.rows.isEmpty { emptyAgenda("В выбранных календарях за этот период событий нет.") }
+            else { ForEach(page.rows) { row in eventRow(row, calendar: calendar) } }
+            if page.additional > 0 {
+                Text("Первые 200 событий. Ещё \(page.additional) не отображаются.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+            }
+        }
+    }
+
+    private func emptyAgenda(_ text: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: "calendar.badge.checkmark").font(.title3).foregroundStyle(Theme.accent)
+            Text(verbatim: text).font(.callout).foregroundStyle(Theme.secondary)
+        }.frame(maxWidth: .infinity, minHeight: 80).background(Theme.rail, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var importFooter: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Выбрано для плана: \(selected.count)").font(.callout.weight(.medium))
+                Text("Копии независимы от источника; начавшиеся, длинные и целодневные события — только просмотр.")
+                    .font(.caption2).foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 0)
+            Button("В план (\(selected.count))…") { confirmingImport = true }
+                .buttonStyle(.borderedProminent).disabled(!allowed || selected.isEmpty || space.networked || space.busy || !reader.applied(space: space))
+        }.padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func eventRow(_ row: CalendarReadRow, calendar: Calendar, slice: CalendarDaySlice? = nil) -> some View {
         let duplicate = row.copySource.map { source in space.records.contains { $0.current?.source == source } } ?? false
         let eligible = row.copyMinutes(now: Date()) != nil && !duplicate
-        return Toggle(isOn: Binding(get: { selected.contains(row.id) }, set: { enabled in
-            if enabled { selected.insert(row.id) } else { selected.remove(row.id) }
-        })) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: row.title).fontWeight(.medium)
-                Text(verbatim: period(row)).foregroundStyle(.secondary).font(.callout)
-                Text(verbatim: (row.calendarLabel ?? "Календарь") + (duplicate ? " · уже в плане" : eligible ? "" : " · только просмотр"))
-                    .font(.caption).foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.toggleStyle(.checkbox).disabled(!eligible || !allowed)
+        let checked = selected.contains(row.id)
+        let color = CalendarDisplayText.color(row.calendarLabel)
+        return HStack(alignment: .top, spacing: 10) {
+            Capsule().fill(color).frame(width: 4, height: 40)
+            VStack(alignment: .leading, spacing: 4) {
+                if let slice {
+                    Text(verbatim: CalendarDisplayText.shortTime(slice, calendar: calendar)).font(.caption.weight(.semibold)).foregroundStyle(color)
+                }
+                Text(verbatim: row.title).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: period(row, calendar: calendar)).foregroundStyle(Theme.secondary).font(.callout)
+                HStack(spacing: 5) {
+                    Text(verbatim: row.calendarLabel ?? "Календарь").font(.caption).foregroundStyle(color)
+                    if duplicate { Text("· уже в плане").font(.caption).foregroundStyle(Theme.secondary) }
+                    else if !eligible { Text("· только просмотр").font(.caption).foregroundStyle(Theme.secondary) }
+                }
+            }
+            Spacer(minLength: 0)
+            Toggle(isOn: Binding(get: { checked }, set: { enabled in
+                if enabled { selected.insert(row.id) } else { selected.remove(row.id) }
+            })) { Text("В план") }.toggleStyle(.checkbox).labelsHidden()
+                .disabled(!eligible || !allowed).accessibilityLabel(Text(verbatim: "Выбрать в план: " + row.title))
+        }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
+            .background(checked ? color.opacity(0.12) : Theme.rail, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(checked ? color.opacity(0.7) : Theme.stroke, lineWidth: 1))
     }
 
     private var createForm: some View {
@@ -212,14 +325,14 @@ struct CalendarReadView: View {
         } catch { reader.notice(Client.describe(error)) }
     }
 
-    private func period(_ row: CalendarReadRow) -> String {
+    private func period(_ row: CalendarReadRow, calendar: Calendar) -> String {
         if row.allDay {
-            let start = row.start.formatted(date: .abbreviated, time: .omitted)
-            let last = Calendar.current.date(byAdding: .day, value: -1, to: row.end) ?? row.start
+            let start = CalendarDisplayText.date(row.start, pattern: "d MMM", calendar: calendar)
+            let last = calendar.date(byAdding: .day, value: -1, to: row.end) ?? row.start
             if last <= row.start { return "\(start) · весь день" }
-            return "\(start) — \(last.formatted(date: .abbreviated, time: .omitted)) · весь день"
+            return "\(start) — \(CalendarDisplayText.date(last, pattern: "d MMM", calendar: calendar)) · весь день"
         }
-        return row.start.formatted(date: .abbreviated, time: .shortened) + " — " + row.end.formatted(date: .abbreviated, time: .shortened)
+        return CalendarDisplayText.date(row.start, pattern: "d MMM, HH:mm", calendar: calendar) + " — " + CalendarDisplayText.date(row.end, pattern: "d MMM, HH:mm", calendar: calendar)
     }
 }
 

@@ -240,7 +240,8 @@ private struct Replica: Codable {
     }
 
     /// The local deterministic command is the only authority for auto-create.
-    /// No model-provided mutation, edits, deletes, dates or external operation.
+    /// Only the owner's exact title and stated deadline; no inferred booking,
+    /// model-provided mutation, edits, deletes or external operation.
     package func autoCreateSimpleTask(_ source: String, confidential: Bool, now: Date = Date()) throws -> ActionReceipt? {
         guard autoCreateSimpleTasks, !confidential, !networked, !busy, approval == nil,
               let d = SimpleTaskCommand.draft(source, now: now) else { return nil }

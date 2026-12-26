@@ -48,7 +48,7 @@ struct PairVoiceControls: View {
             if active {
                 switch voice.phase {
                 case .preparing: Label("Включаю микрофон…", systemImage: "mic")
-                case .recording: Label(voice.conversational ? "Слушаю · отправлю после паузы" : "Запись · черновик", systemImage: "record.circle.fill")
+                case .recording: Label(voice.reviewRequired ? "Слушаю · черновик" : (voice.conversational ? "Слушаю · отправлю после паузы" : "Запись · черновик"), systemImage: "record.circle.fill")
                 case .processing: Label("Распознаю на Mac…", systemImage: "waveform")
                 case .speaking:
                     HStack {
@@ -56,8 +56,8 @@ struct PairVoiceControls: View {
                         Button("Перебить") { voice.interruptSpeaking() }.buttonStyle(.link)
                     }
                 case .idle:
-                    if voice.preview { Label("Проверьте черновик", systemImage: "pencil") }
-                    else if voice.conversational { Label("Готовлю ответ · микрофон выключен", systemImage: "mic.slash") }
+                    if voice.preview { Label(voice.conversational && voice.reviewRequired ? "Проверьте черновик · после отправки разговор продолжится" : "Проверьте черновик", systemImage: "pencil") }
+                    else if voice.conversational { Label(voice.reviewRequired ? "Разговор на паузе · микрофон выключен" : "Готовлю ответ · микрофон выключен", systemImage: "mic.slash") }
                 }
                 if let notice = voice.notice { Text(notice).foregroundStyle(Theme.warning) }
             }

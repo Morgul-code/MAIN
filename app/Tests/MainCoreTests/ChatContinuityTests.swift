@@ -81,4 +81,23 @@ import Testing
         #expect(exported.contains("Ответ на первое сообщение.\n\n──────────\n\nЯ:\nВторая реплика\n\nMAIN (на Mac):\nЛокальная сводка."))
         #expect(!exported.contains("Неотправленный черновик"))
     }
+
+    @Test func olderRelevantOrdinaryTurnReturnsWithoutLocalResults() async throws {
+        let http = ContinuityHTTP(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        try provider.configure(key: "synthetic-credential")
+        provider.allowFree(true)
+        let chat = Dialogue(provider)
+        let anchor = "В вымышленном проекте макет маяка будет деревянным."
+        try await send(anchor, chat)
+        chat.localReply("Локальная заметка о маяке", "UNSHARED_LOCAL_MARKER")
+        for i in 0..<29 { try await send("Синтетическая реплика номер \(i)", chat) }
+        chat.draft = "Напомни, что решили про макет маяка?"
+        let prepared = try chat.prepareGemini()
+        #expect(prepared.prompt.contains(anchor))
+        #expect(prepared.prompt.contains("Синтетическая реплика номер 28"))
+        #expect(!prepared.prompt.contains("UNSHARED_LOCAL_MARKER"))
+        #expect(chat.ordinaryContext().count <= 48 && prepared.prompt.utf8.count <= 32_000)
+        chat.draft = "Как дела?"
+        #expect(!(try chat.prepareGemini()).prompt.contains(anchor))
+    }
 }
