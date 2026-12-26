@@ -85,6 +85,7 @@ import MainDomain
     var gmailDirectOpen = false
     var calendarDirectOpen = false
     var thoughtInboxRequest: ThoughtCaptureRequest?
+    var agentMissionRequest: AgentMissionRequest?
     var historyOpen = false
     var selectedDialogue: UUID?
     var archiveMessage: String?

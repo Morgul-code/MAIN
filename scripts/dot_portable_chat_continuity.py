@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix="main-chat-continuity-") as name:
     for path in (work/"tests").glob("*.swift"): path.unlink()
     support = work/"core"/"Support.swift"
     support.unlink()
-    for n in ("Commands","Conversation", "ThoughtInbox", "MainRouteCommand","Planner","Modules","ActivityLanguage","ReadOnlyChecks","ActionRequest","ActionResolver","DayBrief","AppointmentDraft","ReceiptGuard","SimpleTaskCommand","VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest","Dialogue","TemporaryDialogue","PersonalContext","History","GeminiProbe"):
+    for n in ("Commands","Conversation", "AgentMission", "AppCapabilitiesQuery", "AgentMissionModelContract", "ThoughtInbox", "MainRouteCommand","Planner","Modules","ActivityLanguage","ReadOnlyChecks","ActionRequest","ActionResolver","DayBrief","AppointmentDraft","ReceiptGuard","SimpleTaskCommand","VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest","Dialogue","TemporaryDialogue","PersonalContext","History","GeminiProbe"):
         source = (CORE/(n+".swift")).read_text()
         if n == "Dialogue": source = "import MainDomain\n"+source
         if n == "GeminiProbe": source = "import FoundationNetworking\n"+source

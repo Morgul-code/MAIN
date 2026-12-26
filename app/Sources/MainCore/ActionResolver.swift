@@ -29,7 +29,7 @@ package enum ActionResolver {
 
     /// Flat JSON string object only. JSONSerialization accepts duplicate
     /// keys; reject them instead of allowing an ambiguous model argument.
-    private static func strictObject(_ raw: String) -> [String: String]? {
+    static func strictObject(_ raw: String) -> [String: String]? {
         let chars = Array(raw.utf8)
         var i = 0
         func skip() { while i < chars.count && [9, 10, 13, 32].contains(chars[i]) { i += 1 } }

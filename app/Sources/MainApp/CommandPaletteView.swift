@@ -32,6 +32,11 @@ struct CommandPaletteView: View {
             result.insert(.init(title: "Сегодня", detail: "План текущего дня и ближайшие дела", icon: "sun.max") {
                 main.openLibrary(.today)
             }, at: 0)
+            if !main.confidential && !main.inLab && main.mode != .demo {
+                result.append(.init(title: "Поручения", detail: "Разобрать и выполнить несколько локальных шагов", icon: "checklist.checked") {
+                    main.voice.stop(); main.agentMissionRequest = AgentMissionRequest()
+                })
+            }
             result.append(.init(title: "Инбокс мыслей", detail: "Записать идею, дело или событие", icon: "tray.and.arrow.down") {
                 main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest()
             })

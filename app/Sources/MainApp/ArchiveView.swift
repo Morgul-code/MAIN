@@ -32,6 +32,11 @@ struct ChatRail: View {
                 link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
                 link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
                 link(.projects, "folder")
+                if !main.confidential && !main.inLab && main.mode != .demo {
+                    Button { main.voice.stop(); main.agentMissionRequest = AgentMissionRequest() } label: {
+                        row("Поручения", "checklist.checked", active: false)
+                    }
+                }
                 Button { main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest() } label: {
                     row("Инбокс мыслей", "tray.and.arrow.down", active: false)
                 }

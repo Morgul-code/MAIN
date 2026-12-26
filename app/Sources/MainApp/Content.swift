@@ -51,6 +51,9 @@ struct Content: View {
         .sheet(isPresented: $main.calendarDirectOpen) {
             if let space = main.workspace { CalendarReadView(main: main, space: space) }
         }
+        .sheet(item: $main.agentMissionRequest) { request in
+            if let space = main.workspace { AgentMissionView(main: main, space: space, request: request) }
+        }
         .sheet(item: $main.thoughtInboxRequest) { request in
             if let space = main.workspace { ThoughtInboxView(main: main, space: space, request: request) }
         }

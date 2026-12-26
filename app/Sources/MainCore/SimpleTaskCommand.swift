@@ -66,6 +66,11 @@ package enum SimpleTaskCommand {
             title = c[0].replacingOccurrences(of: #"(?i)(?:^|[, ]+)ну[, ]+(?=\S)"#, with: " ", options: .regularExpression)
             title = Conversation.clean(title)
         }
+        // A dictated owner-intention wrapper is not part of the task title.
+        // Keep the remaining literal action; do not infer a new obligation.
+        if let c = Intent.capture(#"^(?:что\s+)?(?:я\s+)?(?:собираюсь|планирую|хочу|должен|должна)\s+(.+)$"#, title) {
+            title = Conversation.clean(c[0])
+        }
         // Unparsed dates, competing timing, repetition, title-as-instruction,
         // vague assignment or duration remain local clarification; no guess.
         guard (2...180).contains(title.count),

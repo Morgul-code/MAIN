@@ -27,6 +27,51 @@ private actor DailyGeminiOfflineServer: ServerConnection {
 }
 
 @MainActor struct DailyGeminiSendTests {
+    @Test func appCapabilityQuestionsUseActualLocalGrantsWithoutGemini() async throws {
+        let transport = DailyGeminiTransport()
+        let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-capabilities-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Ты научился обращаться к приложению"
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true && main.chat.exchanges.last?.answer.contains("Могу создавать локальные задачи") == true)
+        main.chat.draft = "Я разрешил тебе доступ к файлам оно проверь ты можешь изменять задачи"
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains("Нет произвольного доступа к диску") == true && transport.requests.isEmpty)
+        var grants = space.grants; grants.tasks = false; try space.allow(grants)
+        main.chat.draft = "Ты можешь изменять задачи?"
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains("Доступ к задачам сейчас недоступен") == true)
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test func multiStepAgentMissionIsLocalReviewNotProviderRequest() async throws {
+        let transport = DailyGeminiTransport()
+        let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-agent-routing-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        let input = "Создай задачу проверить синтетический макет и создай задачу подготовить синтетическую схему"
+        main.chat.draft = input
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        #expect(main.agentMissionRequest?.goal == input && main.chat.draft.isEmpty)
+        #expect(transport.requests.isEmpty && space.records.isEmpty && main.chat.exchanges.isEmpty)
+        main.agentMissionRequest = nil
+        main.chat.draft = "/агент token: fixture_secret_value"
+        main.submit()
+        #expect(main.agentMissionRequest == nil && transport.requests.isEmpty)
+    }
+
     @Test func workspaceNavigationAndThoughtCaptureNeverSendRemote() async throws {
         let transport = DailyGeminiTransport()
         let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))

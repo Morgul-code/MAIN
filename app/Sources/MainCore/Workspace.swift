@@ -60,6 +60,8 @@ private struct Replica: Codable {
     // Device-specific encrypted automation configuration and committed slots.
     // Older replicas have no schedule; every preset defaults to disabled.
     var automationSchedule: LocalAutomationSchedule?
+    var agentAutoLocalCreation: Bool?
+    var agentUseLocalContext: Bool?
     // Project metadata and explicit text copies are device-local, sealed with this replica.
     var projectBoard: ProjectBoard?
     // Separate locally encrypted read cursors: a device-only/limited view
@@ -85,6 +87,7 @@ private struct Replica: Codable {
     package private(set) var busy = false
     package private(set) var issue: DomainError?
     package private(set) var approval: Approval?
+    private var agentReview: AgentBatchReview?
     package private(set) var receipt: ActionReceipt?
     private var replacing: UUID?
     package let search = MemorySearch()
@@ -322,6 +325,195 @@ private struct Replica: Codable {
         try persist(copy)
         generation += 1
         return ActionReceipt(op, .device)
+    }
+
+    package var agentAutoLocalCreation: Bool { replica.agentAutoLocalCreation ?? false }
+    package var agentUseLocalContext: Bool { replica.agentUseLocalContext ?? false }
+
+    package func setAgentPreferences(autoCreate: Bool, localContext: Bool) throws {
+        guard !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        var copy = replica
+        copy.agentAutoLocalCreation = autoCreate
+        copy.agentUseLocalContext = localContext
+        try persist(copy)
+        agentReview = nil
+    }
+
+    /// A preview of the small, explicitly authorized local context. No model
+    /// may request arbitrary records; never include sensitive records or IDs in
+    /// the provider payload. Revalidate profile, rights and current revisions.
+    package struct AgentLocalContext: Equatable, Sendable {
+        package struct Item: Equatable, Sendable, Identifiable {
+            package let id: UUID
+            package let revision: Int
+            package let text: String
+        }
+        package let items: [Item]
+        fileprivate let scope: UUID
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+        package var lines: [String] { items.map(\.text) }
+    }
+
+    package func agentLocalContext(confidential: Bool, now: Date = Date()) -> AgentLocalContext {
+        let rows = confidential || networked ? [] : operationalRecords(confidential: false, now: now)
+        let candidates = PersonalContext.authorizedRows(rows, mode: .local, audience: nil, now: now)
+            .filter { _, d in
+                (d.isTask || d.kind == .goal) && !d.done &&
+                ![.finance, .feelings, .relationships, .sport].contains(d.category) &&
+                !AgentMissionModelContract.suspect(d.text)
+            }
+        let items = candidates.prefix(6).map { record, d in
+            let detail = d.kind.rawValue + ": " + String(d.text.prefix(180)) +
+                (d.due.map { " · срок " + Intent.dateText($0) } ?? "")
+            return AgentLocalContext.Item(id: record.id, revision: record.revision, text: detail)
+        }
+        return .init(items: Array(items), scope: navigationIdentity, generation: generation, grants: grants)
+    }
+
+    package func isAgentLocalContextCurrent(_ context: AgentLocalContext, confidential: Bool,
+                                            now: Date = Date()) -> Bool {
+        !confidential && !networked && context == agentLocalContext(confidential: false, now: now)
+    }
+
+    /// One-use, short-lived review for a bounded device-local creation batch.
+    /// No provider gets this capability or any operation/record ID.
+    package struct AgentBatchReview: Equatable, Sendable {
+        package let id: UUID
+        package let operations: [Mutation]
+        package let project: AgentProjectTarget?
+        package let newProjectTitle: String?
+        package let expires: Date
+        fileprivate let scope: UUID
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+    }
+
+    package func prepareAgentBatch(_ steps: [AgentMissionStep], project: AgentProjectTarget?,
+                                   newProjectTitle: String? = nil,
+                                   confidential: Bool, now: Date = Date()) throws -> AgentBatchReview {
+        agentReview = nil
+        guard !confidential, !networked, !busy, approval == nil,
+              steps.count <= AgentMissionDraft.maximum, !steps.isEmpty || newProjectTitle != nil,
+              project == nil || newProjectTitle == nil,
+              newProjectTitle.map(AgentMissionDraft.validProjectTitle) ?? true,
+              Set(steps.map(\.id)).count == steps.count else { throw DomainError.forbidden }
+        let operations = try steps.map { step -> Mutation in
+            let draft = try step.draft(grants: grants, now: now)
+            return .init(draft.isTask ? .createTask : .remember,
+                         data: draft, origin: step.fromModel && step.destination == .task ? .model : .editor)
+        }
+        let result = AgentBatchReview(id: UUID(), operations: operations, project: project, newProjectTitle: newProjectTitle,
+            expires: now.addingTimeInterval(120), scope: navigationIdentity, generation: generation, grants: grants)
+        // Dry-run the whole batch against current permissions, schedule and
+        // project revision, without touching the actual encrypted replica.
+        _ = try projectedAgentBatch(result, now: now)
+        agentReview = result
+        return result
+    }
+
+    package func cancelAgentBatch(_ review: AgentBatchReview? = nil) {
+        if review == nil || agentReview == review { agentReview = nil }
+    }
+
+    package struct AgentBatchOutcome: Sendable {
+        package let receipts: [ActionReceipt]
+        package let projectID: UUID?
+        package let projectCreated: Bool
+    }
+
+    @discardableResult package func confirmAgentBatch(_ review: AgentBatchReview, confidential: Bool,
+                                                       now: Date = Date()) throws -> [ActionReceipt] {
+        try confirmAgentMission(review, confidential: confidential, now: now).receipts
+    }
+
+    /// Distinct entry point for the owner's standing opt-in. Even a model
+    /// proposal cannot broaden it to notes, fixed appointments or arbitrary edits.
+    @discardableResult package func confirmAutomaticAgentMission(_ review: AgentBatchReview, request: AgentMissionRequest,
+                                                                  confidential: Bool, now: Date = Date()) throws -> AgentBatchOutcome {
+        guard agentAutoLocalCreation, request.executeRequested,
+              review.operations.allSatisfy({ op in
+                  guard op.verb == .createTask, let data = op.data, data.isTask,
+                        data.booking?.start == nil else { return false }
+                  return op.origin != .model || (data.due == nil && data.booking == nil)
+              }),
+              review.newProjectTitle == nil || AgentMissionDraft.explicitlyRequestsProject(request.goal) else {
+            throw DomainError.forbidden
+        }
+        return try confirmAgentMission(review, confidential: confidential, now: now)
+    }
+
+    @discardableResult package func confirmAgentMission(_ review: AgentBatchReview, confidential: Bool,
+                                                         now: Date = Date()) throws -> AgentBatchOutcome {
+        guard agentReview == review else { throw DomainError.conflict }
+        // Consume even on failure. The UI must prepare and review a new batch.
+        agentReview = nil
+        guard !confidential, !networked, !busy, approval == nil, review.scope == navigationIdentity,
+              review.generation == generation, review.grants == grants else { throw DomainError.conflict }
+        guard now <= review.expires, now >= review.expires.addingTimeInterval(-120) else { throw DomainError.expired }
+        let (copy, projectID) = try projectedAgentBatch(review, now: now)
+        // All approved local operations and project links become visible in
+        // one sealed atomic file replacement, or none do.
+        try persist(copy)
+        generation += 1
+        return .init(receipts: review.operations.map { ActionReceipt($0, .device) }, projectID: projectID,
+                     projectCreated: review.newProjectTitle != nil)
+    }
+
+    private func projectedAgentBatch(_ review: AgentBatchReview, now: Date) throws -> (Replica, UUID?) {
+        guard review.scope == navigationIdentity, review.grants == grants,
+              review.operations.count <= AgentMissionDraft.maximum,
+              !review.operations.isEmpty || review.newProjectTitle != nil,
+              review.project == nil || review.newProjectTitle == nil else { throw DomainError.forbidden }
+        var copy = replica
+        var state = copy.personal
+        state.records += copy.canonical.records.filter { $0.current?.rules != nil }
+        var visible = records
+        var targets = Set<UUID>()
+        for op in review.operations {
+            guard op.verb == .createTask || op.verb == .remember, op.expected == 0,
+                  let draft = op.data, draft.sensitivity == .device, draft.audience == nil,
+                  !draft.localContext, !draft.done, draft.derivedFrom.isEmpty,
+                  draft.booking?.related == nil, draft.booking?.after == nil,
+                  draft.kind == .task || draft.kind == .summary,
+                  targets.insert(op.target).inserted, !visible.contains(where: { $0.id == op.target }),
+                  !isQueued(op.target), grants.permits(op, prior: nil) else { throw DomainError.forbidden }
+            guard !visible.contains(where: {
+                guard let old = $0.current, old.active else { return false }
+                return old.kind == draft.kind && old.text.normalized == draft.text.normalized
+            }) else { throw DomainError.duplicate }
+            if let due = draft.due, due <= now { throw DomainError.expired }
+            if let start = draft.booking?.start, start <= now { throw DomainError.expired }
+            try Schedule.validate(op, records: visible, now: now)
+            let proof = try PolicyEngine.review(op, snapshot: state, grants: grants, now: now)
+            try PolicyEngine.apply(Approved(proof, key: keys.service), to: &state, grants: grants, key: keys.service, now: now)
+            guard let created = state.record(op.target) else { throw DomainError.damaged }
+            visible.append(created)
+        }
+        var resolved = review.project
+        if let title = review.newProjectTitle {
+            guard AgentMissionDraft.validProjectTitle(title) else { throw DomainError.invalid }
+            var board = copy.projectBoard ?? ProjectBoard()
+            let id = try board.create(title: title, goal: "", now: now)
+            resolved = .init(id: id, revision: 1)
+            copy.projectBoard = board
+        }
+        if let target = resolved {
+            guard var board = copy.projectBoard,
+                  let project = board.projects.first(where: { $0.id == target.id }),
+                  project.revision == target.revision,
+                  project.recordIDs.count + targets.count <= 100 else { throw DomainError.conflict }
+            var rev = target.revision
+            for op in review.operations {
+                try board.change(target.id, revision: rev, edit: .linkRecord(op.target),
+                                 allowedRecords: targets, allowedChats: [], now: now)
+                rev += 1
+            }
+            copy.projectBoard = board
+        }
+        state.records.removeAll { $0.current?.rules != nil }
+        copy.personal = state
+        return (copy, resolved?.id)
     }
 
     package func setAutoArchiveChat(_ enabled: Bool) throws {

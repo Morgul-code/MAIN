@@ -64,4 +64,43 @@ import Testing
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(json["model"] as? String == model.rawValue && json["format"] != nil && json["stream"] as? Bool == false)
     }
+    @Test func missionProposerUsesOnlyPinnedLoopbackGoalAndBoundedTitleSchema() async throws {
+        let http = LocalModelHTTP(), local = LocalProvider(endpoint: LocalProvider.origin, http: http)
+        let model = LocalProvider.Model.balanced
+        local.choose(model)
+        try http.catalog([(model.rawValue, model.digest)])
+        let output = #"["Выбрать тему","Составить план"]"#
+        try http.enqueue(["done": true, "done_reason": "stop", "message": ["content": output]])
+        let goal = "Подготовить синтетический проект"
+        let reply = try await local.proposeAgentMission(goal)
+        #expect(reply == output)
+        #expect(http.sent.count == 2 && http.sent.allSatisfy { $0.url?.host == "127.0.0.1" })
+        let body = try #require(http.sent.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let messages = try #require(json["messages"] as? [[String: String]])
+        let schema = try #require(json["format"] as? [String: Any])
+        #expect(messages.count == 2 && messages.last?["content"] == goal)
+        #expect(schema["type"] as? String == "array" && schema["maxItems"] as? Int == 7)
+        await #expect(throws: Failure.denied) { try await local.proposeAgentMission("token: fixture_value_12345") }
+        #expect(http.sent.count == 2)
+    }
+
+    @Test func missionContextIsDataAndRevocationBeforeInferenceStopsRequest() async throws {
+        let goal = "Подготовить синтетический проект"
+        let lines = ["Задача: проверить синтетическую схему"]
+        let encoded = try #require(AgentMissionModelContract.input(goal: goal, context: lines))
+        let object = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
+        #expect(object["goal"] as? String == goal && object["permittedLocalFacts"] as? [String] == lines)
+        let http = LocalModelHTTP(), local = LocalProvider(endpoint: LocalProvider.origin, http: http)
+        try http.catalog([(LocalProvider.Model.compact.rawValue, LocalProvider.Model.compact.digest)])
+        var validations = 0
+        await #expect(throws: Failure.denied) {
+            _ = try await local.proposeAgentMission(goal, context: lines) {
+                validations += 1
+                return validations == 1
+            }
+        }
+        #expect(http.sent.count == 1 && http.sent.first?.httpBody == nil)
+    }
+
 }

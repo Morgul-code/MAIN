@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix="main-dual-chat-") as name:
     for path in (work/'tests').glob('*.swift'):
         path.unlink()
     (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
-    for name in ('Commands', 'Conversation', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
+    for name in ('Commands', 'Conversation', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History', 'TemporaryDialogue',
                  'DualChatPair', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):

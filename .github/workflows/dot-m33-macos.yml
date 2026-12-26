@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration]
+    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
 permissions:
   contents: read
 jobs:

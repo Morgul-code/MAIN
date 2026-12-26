@@ -120,18 +120,29 @@ import Observation
         return try await structuredCandidate(request.source, instructions: request.instructions, schema: request.schema)
     }
 
-    private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable]) async throws -> String {
+    package func proposeAgentMission(_ goal: String, context: [String] = [],
+                                     valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
+        guard valid(), let input = AgentMissionModelContract.input(goal: goal, context: context) else { throw Failure.denied }
+        return try await structuredCandidate(input, instructions: AgentMissionModelContract.instructions,
+                                             schema: AgentMissionModelContract.schema, maxTokens: 640, valid: valid)
+    }
+
+    private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable],
+                                     maxTokens: Int = 320, valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         let selected = try await verifiedModel()
+        guard valid() else { throw Failure.denied }
         var req = URLRequest(url: URL(string: endpoint + "/api/chat")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": selected.rawValue, "stream": false, "think": false, "format": schema,
             "messages": [["role": "system", "content": instructions], ["role": "user", "content": source]],
-            "options": ["temperature": 0, "num_ctx": 4096, "num_predict": 320]
+            "options": ["temperature": 0, "num_ctx": 4096, "num_predict": maxTokens]
         ], options: .sortedKeys)
         let response = try await http.fetch(req)
+        try Task.checkCancellation()
         guard selected == model else { throw CancellationError() }
+        guard valid() else { throw Failure.denied }
         let chunk = try JSONDecoder().decode(Chunk.self, from: response.checked())
         guard chunk.done == true, chunk.done_reason == "stop", chunk.error == nil,
               let text = chunk.message?.content else { throw Failure.interrupted }
