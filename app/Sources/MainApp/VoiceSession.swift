@@ -1,0 +1,181 @@
+import Foundation
+import MainCore
+import Observation
+
+@MainActor protocol DictationInput: AnyObject {
+    func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String
+    func finish()
+    func cancel()
+}
+
+@MainActor protocol SpeechOutput: AnyObject {
+    func speak(_ text: String, voice: String, speed: Double, finished: @escaping @MainActor () -> Void) throws
+    func stop()
+}
+
+enum VoiceError: String, Error {
+    case bundle = "Для диктовки запустите собранное приложение MAIN.app."
+    case permission = "Разрешите MAIN доступ к микрофону в настройках конфиденциальности macOS."
+    case retry = "Доступ разрешён. Нажмите микрофон ещё раз для записи."
+    case input = "Микрофон недоступен. Проверьте устройство в настройках голоса."
+    case language = "Русская диктовка недоступна на Mac. Проверьте язык диктовки в настройках клавиатуры."
+    case recognition = "Не удалось распознать речь на Mac. Повторите запись."
+    case silence = "Речь не распознана. Попробуйте ещё раз."
+    case timeout = "Время обработки истекло. Попробуйте ещё раз."
+    case voice = "Русский голос недоступен. Выберите другой голос в настройках."
+}
+
+@MainActor @Observable final class VoiceSession {
+    enum Phase { case idle, preparing, recording, processing, speaking }
+    private(set) var phase = Phase.idle
+    private(set) var preview = false
+    var notice: String?
+    var capturing: Bool { phase == .preparing || phase == .recording || phase == .processing }
+    var microphoneEnabled: Bool { didSet {
+        defaults.set(microphoneEnabled, forKey: "voice.input")
+        if !microphoneEnabled && capturing { stop() }
+    } }
+    var muted: Bool { didSet {
+        defaults.set(muted, forKey: "voice.muted")
+        if muted { stopSpeaking() }
+    } }
+    var device: String { didSet { defaults.set(device, forKey: "voice.device") } }
+    var voice: String { didSet { defaults.set(voice, forKey: "voice.identifier") } }
+    var speed: Double { didSet { defaults.set(speed, forKey: "voice.speed") } }
+
+    private let defaults: UserDefaults
+    private let makeInput: @MainActor () -> any DictationInput
+    private let output: any SpeechOutput
+    private let limit: Duration
+    private let timeout: Duration
+    @ObservationIgnored private var input: (any DictationInput)?
+    @ObservationIgnored private var recognition: Task<Void, Never>?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var expectedPrompt: String?
+
+    init(defaults: UserDefaults = .standard, makeInput: @escaping @MainActor () -> any DictationInput = { MacDictation() },
+         output: any SpeechOutput = MacSpeech(), limit: Duration = .seconds(45), timeout: Duration = .seconds(10)) {
+        self.defaults = defaults
+        self.makeInput = makeInput
+        self.output = output
+        self.limit = limit
+        self.timeout = timeout
+        microphoneEnabled = defaults.object(forKey: "voice.input") as? Bool ?? true
+        muted = defaults.bool(forKey: "voice.muted")
+        voice = defaults.string(forKey: "voice.identifier") ?? ""
+        device = defaults.string(forKey: "voice.device") ?? ""
+        let rate = defaults.double(forKey: "voice.speed")
+        speed = (0.6...1.4).contains(rate) ? rate : 1
+    }
+
+    func begin(in chat: Dialogue) {
+        guard microphoneEnabled, !capturing else { return }
+        stop()
+        chat.stop()
+        notice = nil
+        phase = .preparing
+        let id = generation, conversation = chat.conversationID
+        let source = makeInput()
+        input = source
+        schedule(timeout: timeout)
+        recognition = Task { [weak self, device] in
+            do {
+                let text = try await source.recognize(device: device) { [weak self] in
+                    guard let self, generation == id, phase == .preparing else { return }
+                    phase = .recording
+                    schedule(timeout: limit)
+                }.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { throw VoiceError.silence }
+                guard let self, generation == id else { return }
+                stop()
+                guard chat.conversationID == conversation else { return }
+                if let last = chat.draft.last, !last.isWhitespace { chat.draft += " " }
+                chat.draft += text
+                preview = true
+            } catch {
+                guard let self, generation == id else { return }
+                stop()
+                notice = (error as? VoiceError ?? .recognition).rawValue
+            }
+        }
+    }
+
+    private func schedule(timeout duration: Duration) {
+        timer?.cancel()
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            if phase == .recording { finish() }
+            else { stop(); notice = VoiceError.timeout.rawValue }
+        }
+    }
+
+    func finish() {
+        guard phase == .recording else { return }
+        phase = .processing
+        input?.finish()
+        schedule(timeout: timeout)
+    }
+
+    func stop() {
+        generation = UUID()
+        timer?.cancel()
+        timer = nil
+        recognition?.cancel()
+        recognition = nil
+        input?.cancel()
+        input = nil
+        stopSpeaking()
+        phase = .idle
+    }
+
+    func stopSpeaking() {
+        expectedPrompt = nil
+        if phase == .speaking {
+            generation = UUID()
+            phase = .idle
+            output.stop()
+        }
+    }
+
+    func clearPreview() {
+        preview = false
+        notice = nil
+    }
+
+    func willSubmit(_ prompt: String) {
+        stopSpeaking()
+        if preview && !muted { expectedPrompt = prompt }
+        clearPreview()
+    }
+
+    func cancelReview() {
+        if expectedPrompt != nil { preview = true }
+        expectedPrompt = nil
+    }
+
+    func received(_ item: Exchange) {
+        defer { expectedPrompt = nil }
+        guard expectedPrompt == item.prompt, item.state == .complete, !item.withheld else { return }
+        speak(item.answer)
+    }
+
+    func speak(_ text: String) {
+        guard !muted, !capturing, !text.isEmpty else { return }
+        stopSpeaking()
+        let id = UUID()
+        generation = id
+        notice = nil
+        phase = .speaking
+        do {
+            try output.speak(text.replacingOccurrences(of: "**", with: ""), voice: voice, speed: speed) { [weak self] in
+                guard let self, generation == id else { return }
+                phase = .idle
+            }
+        } catch {
+            phase = .idle
+            notice = VoiceError.voice.rawValue
+        }
+    }
+}

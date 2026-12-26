@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent]
+    branches: [dot/m33-independent, dot/m3-m4-integration]
 permissions:
   contents: read
 jobs:
@@ -40,11 +40,11 @@ jobs:
         if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
         run: scripts/check_restart.sh
       - name: Real isolated embedding and held-out retrieval
-        if: ${{ !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
+        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
         run: python3 -B scripts/dot_native_hybrid.py
       - name: Baseline tests at original commit (same toolchain)
         continue-on-error: true
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.privacy.outcome == 'success' }}
+        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.toolchain.outcome == 'success' && steps.privacy.outcome == 'success' }}
         run: |
           baseline="$RUNNER_TEMP/main-baseline"
           git worktree add --detach "$baseline" 82d584cdce036e940c62e90e90c45b7a3e97d43e

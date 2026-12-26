@@ -78,6 +78,7 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        voice.willSubmit(question)
         if TaskTriage.isRequest(question) {
             conversation = Conversation()
             guard mode != .demo, let workspace else {
@@ -277,6 +278,7 @@ import Observation
     }
 
     func cancelGeminiApproval() {
+        voice.cancelReview()
         gemini.cancelApproval(); geminiApproval = nil
     }
 
@@ -286,6 +288,7 @@ import Observation
         }
         do {
             try chat.approveGemini(prepared)
+            if voice.preview { voice.willSubmit(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)) }
             geminiApproval = nil
             sendQuestion(.empty)
         } catch { cancelGeminiApproval(); actionMessage = Failure.safe(error).message }
@@ -301,7 +304,7 @@ import Observation
             if mode == .cloud, chat.exchanges.last?.id == sentID, case let .failed(failure) = completed.state,
                [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) { fallback = failure.message }
             if completed.state == .complete, let space, workspace === space {
-                if !completed.localOperation {
+                if mode != .demo && !completed.localOperation {
                     do {
                         if try space.autoRemember(completed.prompt, confidential: confidential) {
                             chat.markAutomaticallyRemembered(sentID)

@@ -96,9 +96,14 @@ struct Content: View {
         }
         .alert("Начать новый диалог?", isPresented: $main.newChat) {
             Button("Отмена", role: .cancel) {}
-            Button("Начать заново", role: .destructive) { main.conversation = Conversation(); chat.reset(); focused = true }
+            Button("Начать заново", role: .destructive) { main.voice.stop(); main.conversation = Conversation(); chat.reset(); focused = true }
         } message: { Text("Переписка и черновик текущего сеанса будут очищены.") }
         .onAppear { focused = true }
+        .onChange(of: main.voice.phase) {
+            if main.voice.phase == .idle && main.voice.preview { focused = true }
+        }
+        .onChange(of: chat.draft) { if chat.draft.isEmpty { main.voice.clearPreview() } }
+        .onChange(of: chat.conversationID) { main.voice.stop(); main.voice.clearPreview() }
         .onChange(of: main.settings) { if !main.settings { focused = true } }
     }
 
@@ -130,7 +135,7 @@ struct Content: View {
                     main.change(to: .demo)
                     if main.pendingMode != nil { main.openSettings() }
                 }
-                Button("Настройки провайдеров…") { main.openSettings() }
+                Button("Модели и голос…") { main.openSettings() }
             } label: {
                 HStack(spacing: 8) {
                     Circle().fill(status.ready && main.mode != .demo ? Theme.accent : Theme.warning)
@@ -159,7 +164,7 @@ struct Content: View {
                 .buttonStyle(RoundButton()).help("Новый диалог (⌘N)")
                 .keyboardShortcut("n").disabled(main.locked || (chat.exchanges.isEmpty && chat.draft.isEmpty))
             Button { main.openSettings() } label: { Image(systemName: "slider.horizontal.3") }
-                .buttonStyle(RoundButton()).disabled(main.locked).help("Настройки провайдера (⌘,)")
+                .buttonStyle(RoundButton()).disabled(main.locked).help("Модели и голос (⌘,)")
         }.padding(.leading, 86).padding(.trailing, 22).frame(height: 58)
     }
 
@@ -210,7 +215,7 @@ struct Content: View {
             }.padding(.horizontal, 15).frame(height: 38)
                 .background(Theme.panel, in: Capsule())
                 .overlay(Capsule().stroke(Theme.stroke))
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).disabled(main.locked || main.voice.preview)
     }
 
     // Support emphasis only. Do not interpret links, images, HTML or other
@@ -289,7 +294,14 @@ struct Content: View {
                                             ProgressView().controlSize(.small)
                                             Text(item.answer.isEmpty ? "Жду ответ…" : "Печатает…")
                                         }.font(.caption).foregroundStyle(Theme.secondary)
-                                    case .complete: EmptyView()
+                                    case .complete:
+                                        if !item.withheld && !item.answer.isEmpty {
+                                            Button { main.voice.speak(item.answer) } label: {
+                                                Label("Прочитать вслух", systemImage: "speaker.wave.2")
+                                            }
+                                            .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.secondary)
+                                            .disabled(main.voice.muted || main.locked)
+                                        }
                                     case .failed(let error):
                                         Label(error.message, systemImage: error == .cancelled ? "stop.circle" : "exclamationmark.triangle")
                                             .foregroundStyle(Theme.warning).font(.callout)
@@ -315,7 +327,7 @@ struct Content: View {
         @Bindable var session = chat
         return VStack(spacing: 10) {
             HStack {
-                Text(main.confidential ? "Конфиденциальный диалог · только Mac" : "M3.3 · синтетические данные")
+                VoiceStatus(main: main)
                 Spacer()
                 if main.mode == .cloud && main.fallback != nil {
                     Button("Перейти на локальную модель") { main.openSettings(); main.change(to: .local, temporary: true) }.buttonStyle(.link)
@@ -327,25 +339,22 @@ struct Content: View {
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
+                    .disabled(main.voice.capturing)
                     .focused($focused).padding(.vertical, 10).onSubmit { send() }
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }
                         send()
                         return .handled
                     }
-                if main.extraction != nil {
-                    if main.searching {
-                        Text("Ищу в памяти…").font(.caption).foregroundStyle(Theme.secondary)
+                VoiceControls(main: main)
+                if main.extraction != nil || chat.streaming || main.voice.phase != .idle {
+                    Button { main.interrupt() } label: {
+                        Image(systemName: main.voice.capturing ? "xmark" : "stop.fill")
                     }
-                    ProgressView().controlSize(.small)
-                    Button { main.extraction?.cancel() } label: { Image(systemName: "stop.fill") }
-                        .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
-                        .help("Остановить (Esc)").accessibilityLabel("Остановить")
-                } else if chat.streaming {
-                    Button { chat.stop() } label: { Image(systemName: "stop.fill") }
-                        .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
-                        .help("Остановить (Esc)").accessibilityLabel("Остановить")
-                } else {
+                    .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
+                    .help("Остановить и отменить (Esc)").accessibilityLabel("Остановить и отменить")
+                }
+                if main.extraction == nil && !chat.streaming && !main.voice.capturing {
                     if main.mode != .demo && main.mode != .gemini && !chat.draft.isEmpty && !CandidateReader.readOnly(chat.draft) {
                         Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
                             .buttonStyle(.plain).foregroundStyle(Theme.accent)
