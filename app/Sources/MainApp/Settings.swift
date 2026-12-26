@@ -3,6 +3,7 @@ import MainCore
 
 struct ProviderSettings: View {
     @Bindable var main: Client
+    @State private var voiceOpen = false
     @State private var geminiOpen = false
     @State private var geminiKey = ""
     @State private var geminiNotice: String?
@@ -11,9 +12,10 @@ struct ProviderSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Провайдер").font(.title2.bold())
+                Text("Настройки").font(.title2.bold())
                 Spacer()
                 if main.busy { ProgressView().controlSize(.small) }
+                Button { voiceOpen = true } label: { Label("Голос…", systemImage: "waveform") }
                 Button("Готово") { main.settings = false }.keyboardShortcut(.defaultAction).disabled(main.busy)
             }
             Picker("Провайдер", selection: Binding(get: { main.mode }, set: main.change)) {
@@ -58,6 +60,7 @@ struct ProviderSettings: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(26).frame(width: 520).background(Theme.background)
         .interactiveDismissDisabled(main.busy)
+        .sheet(isPresented: $voiceOpen) { VoiceSettings(voice: main.voice) }
         .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
         .alert("Очистить текущий диалог?", isPresented: Binding(
             get: { main.pendingMode != nil }, set: { if !$0 { main.pendingMode = nil } }

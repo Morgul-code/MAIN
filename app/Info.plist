@@ -13,6 +13,7 @@
   <key>CFBundleIconFile</key><string>MAIN.icns</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>NSMicrophoneUsageDescription</key><string>По нажатию на микрофон MAIN распознаёт русскую речь на этом Mac и вставляет текст в черновик. Отправка выполняется отдельно.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

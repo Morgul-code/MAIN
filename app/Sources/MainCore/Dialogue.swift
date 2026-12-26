@@ -164,6 +164,7 @@ enum Persona {
 @Observable @MainActor package final class Dialogue {
     package private(set) var exchanges: [Exchange] = []
     package private(set) var conversationID = UUID()
+    @ObservationIgnored package var onReply: (@MainActor (Exchange) -> Void)?
     package var draft = ""
     package private(set) var provider: any AIProvider
     @ObservationIgnored private var request: Task<Void, Never>?
@@ -203,6 +204,7 @@ enum Persona {
         exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true,
                                   contextCount: sources.count, sources: sources, searchCoverage: searchCoverage, receipt: receipt))
         draft = ""
+        if let item = exchanges.last { onReply?(item) }
     }
 
     package func invalidatePersonalContext() {
@@ -325,6 +327,7 @@ enum Persona {
             guard let self, self.accepts(current.id) else { return }
             self.exchanges[self.exchanges.count - 1].state = state
             self.request = nil
+            self.onReply?(self.exchanges[self.exchanges.count - 1])
         }
         request = task
         return task

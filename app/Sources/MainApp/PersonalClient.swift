@@ -78,6 +78,7 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        voice.willSubmit(question)
         if TaskTriage.isRequest(question) {
             conversation = Conversation()
             guard mode != .demo, let workspace else {
@@ -276,6 +277,7 @@ import Observation
     }
 
     func cancelGeminiApproval() {
+        voice.cancelReview()
         gemini.cancelApproval(); geminiApproval = nil
     }
 
@@ -285,6 +287,7 @@ import Observation
         }
         do {
             try chat.approveGemini(prepared)
+            if voice.preview { voice.willSubmit(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)) }
             geminiApproval = nil
             sendQuestion(.empty)
         } catch { cancelGeminiApproval(); actionMessage = Failure.safe(error).message }
@@ -292,10 +295,10 @@ import Observation
 
     private func sendQuestion(_ context: PersonalContext) {
         let session = chat.conversationID, selected = chat.provider, space = workspace
-        guard let request = chat.send(personal: context) else { return }
+        guard let request = chat.send(personal: context), let id = chat.exchanges.last?.id else { return }
         Task {
             await request.value
-            guard chat.conversationID == session, chat.provider === selected, !chat.streaming else { return }
+            guard chat.exchanges.last?.id == id, chat.conversationID == session, chat.provider === selected, !chat.streaming else { return }
             if mode == .cloud, case let .failed(failure) = chat.exchanges.last?.state,
                [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) {
                 fallback = failure.message

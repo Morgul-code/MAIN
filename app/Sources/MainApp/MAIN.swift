@@ -31,7 +31,7 @@ import MainDomain
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Настройки провайдера…") { main.openSettings() }
+                Button("Модели и голос…") { main.openSettings() }
                     .keyboardShortcut(",", modifiers: .command)
                     .disabled(main.locked || CommandLine.arguments.contains(where: ["--audit31","--audit32"].contains))
             }
@@ -41,6 +41,7 @@ import MainDomain
 
 @Observable @MainActor final class Client {
     let chat: Dialogue
+    let voice: VoiceSession
     let mock = MockProvider()
     let local = LocalProvider()
     let gemini = GeminiChatProvider()
@@ -52,7 +53,7 @@ import MainDomain
     var notice: String?
     var problem: Failure?
     var busy = false
-    var locked: Bool { geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -89,12 +90,34 @@ import MainDomain
     private var launched = false
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
-    init(plan: PlanProvider? = nil) {
+    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession()) {
+        self.voice = voice
         let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/daily-v1")
         let namespace = ProfileNamespace(directory: root)
         profileNamespace = namespace
         self.plan = plan ?? PlanProvider(scopedService: namespace.accountService)
         chat = Dialogue(local)
+        chat.onReply = { [weak voice] item in voice?.received(item) }
+    }
+
+    var canDictate: Bool {
+        guard voice.microphoneEnabled, !settings, !libraryOpen, !historyOpen, !confirming,
+              !newChat, pendingAction == nil, geminiApproval == nil, workspace?.approval == nil else { return false }
+        if voice.capturing { return voice.phase == .recording }
+        return !locked || chat.streaming || extraction != nil
+    }
+
+    func toggleDictation() {
+        guard canDictate else { return }
+        if voice.phase == .recording { voice.finish(); return }
+        extraction?.cancel()
+        voice.begin(in: chat)
+    }
+
+    func interrupt() {
+        voice.stop()
+        extraction?.cancel()
+        chat.stop()
     }
 
     func launch() async {
@@ -175,6 +198,7 @@ import MainDomain
         guard !locked else { return }
         notice = nil
         problem = nil
+        voice.stop()
         settings = true
         if mode == .cloud { restore() }
     }
@@ -269,6 +293,8 @@ import MainDomain
             notice = "В сетевом стенде доступны только демо и локальная модель."
             return
         }
+        voice.stop()
+        voice.clearPreview()
         notice = nil
         problem = nil
         pendingMode = nil
