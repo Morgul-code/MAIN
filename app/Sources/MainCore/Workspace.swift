@@ -78,13 +78,14 @@ private struct Replica: Codable {
     var agentServiceGrants: [AgentServiceStoredGrant]?
     var agentLoopProjectRead: Bool?
     var agentServiceAnalysisGrants: [AgentServiceStoredGrant]?
+    var modelBudgetState: ModelBudgetState?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
     }
 }
 
-@Observable @MainActor package final class Workspace {
+@Observable @MainActor package final class Workspace: ModelBudgetAuthority {
     private let keys: ProfileKeys
     private let cache: URL
     private let cipher: Cipher
@@ -447,10 +448,46 @@ private struct Replica: Codable {
             .sorted { $0.updated == $1.updated ? $0.id.uuidString < $1.id.uuidString : $0.updated > $1.updated }
     }
 
-    private func persist(_ copy: Replica) throws {
+    private func persist(_ candidate: Replica, committingModelBudget: Bool = false) throws {
+        var copy = candidate
+        // Some sync paths carry a replica copy across awaits. Never let
+        // them revert a model reservation/settlement that committed during
+        // that wait. Only the synchronous budget methods write this field.
+        if !committingModelBudget { copy.modelBudgetState = replica.modelBudgetState }
         let data = try cipher.seal(copy, context: keys.owner.uuidString)
         try ProtectedFiles.write(data, to: cache)
         replica = copy
+    }
+
+    package var modelBudgetState: ModelBudgetState { replica.modelBudgetState ?? .init() }
+
+    package func setModelBudgetPolicy(_ policy: ModelBudgetPolicy, contour: IntelligenceContour) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        var state = modelBudgetState
+        try state.setPolicy(policy, contour: contour)
+        copy.modelBudgetState = state
+        try persist(copy, committingModelBudget: true)
+    }
+
+    package func reserveModelCall(estimate: ModelUsageEstimate, module: ModelUsageModule,
+                                  contour: IntelligenceContour) throws -> ModelBudgetTicket {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        var state = modelBudgetState
+        let ticket = try state.reserve(estimate: estimate, module: module, contour: contour)
+        copy.modelBudgetState = state
+        try persist(copy, committingModelBudget: true)
+        return ticket
+    }
+
+    package func finishModelCall(ticket: ModelBudgetTicket, usage: ModelUsageActual,
+                                 unexpectedBilling: Bool) throws {
+        var copy = replica
+        var state = modelBudgetState
+        try state.finish(ticket: ticket, usage: usage, unexpectedBilling: unexpectedBilling)
+        copy.modelBudgetState = state
+        try persist(copy, committingModelBudget: true)
     }
 
     package func setPreferred(_ mode: Mode) throws {

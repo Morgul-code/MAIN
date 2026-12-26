@@ -69,7 +69,9 @@ import MainDomain
         importing = nil
     }
     var locked: Bool { openRouter.busy || remoteAgentPreview != nil || agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
-    var workspace: Workspace?
+    var workspace: Workspace? {
+        didSet { openRouter.bindBudget(to: workspace) }
+    }
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
     let panel = LibraryModel()

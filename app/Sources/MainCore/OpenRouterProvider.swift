@@ -45,6 +45,11 @@ package struct OpenRouterToolDefinition: Sendable {
     private let http: any Transport
     @ObservationIgnored private var key: String?
     private var catalogDate: Date?
+    @ObservationIgnored private var budgetAuthority: (any ModelBudgetAuthority)?
+    @ObservationIgnored private var budgetContour: IntelligenceContour = .personal
+    @ObservationIgnored private var budgetModule: ModelUsageModule = .chat
+    @ObservationIgnored private var accountingUnavailable = false
+    @ObservationIgnored private var billingIncident = false
     package private(set) var sessionID: UUID?
     package private(set) var busy = false
     package private(set) var connected = false
@@ -55,6 +60,79 @@ package struct OpenRouterToolDefinition: Sendable {
 
     package convenience init() { self.init(http: HTTP()) }
     init(http: any Transport) { self.http = http }
+
+    /// The caller explicitly binds every generation lane to the current
+    /// profile. A configured API key alone never authorizes model requests.
+    package func bindBudget(to authority: (any ModelBudgetAuthority)?,
+                            contour: IntelligenceContour = .personal,
+                            module: ModelUsageModule = .chat) {
+        budgetAuthority = authority
+        budgetContour = contour
+        budgetModule = module
+    }
+
+    private struct ReservedCall {
+        let authority: any ModelBudgetAuthority
+        let ticket: ModelBudgetTicket
+    }
+
+    private func reserve(_ estimate: ModelUsageEstimate, tool: Bool) throws -> ReservedCall {
+        guard !accountingUnavailable, let authority = budgetAuthority else {
+            lastIssue = "OpenRouter: защищённый журнал расходов недоступен. Запрос не отправлен."
+            throw Failure.budget
+        }
+        let module = tool && budgetContour == .personal ? .planning : budgetModule
+        do {
+            let ticket = try authority.reserveModelCall(estimate: estimate, module: module, contour: budgetContour)
+            return ReservedCall(authority: authority, ticket: ticket)
+        } catch {
+            lastIssue = "OpenRouter: бюджет текущего контура исчерпан, отключён или недоступен. Запрос не отправлен."
+            throw Failure.budget
+        }
+    }
+
+    private func settle(_ call: ReservedCall, meter: WireUsage?) {
+        var micros: Int64?
+        if let cost = meter?.cost, cost >= 0 {
+            let scaled = cost * 1_000_000
+            var value = scaled, rounded = Decimal()
+            if scaled.isNaN || scaled >= Decimal(Int64.max) {
+                micros = .max
+            } else {
+                NSDecimalRound(&rounded, &value, 0, .up)
+                micros = NSDecimalNumber(decimal: rounded).int64Value
+            }
+        }
+        let actual = ModelUsageActual(inputTokens: meter.map { Int64($0.promptTokens) },
+                                      outputTokens: meter.map { Int64($0.completionTokens) },
+                                      costMicros: micros)
+        do {
+            try call.authority.finishModelCall(ticket: call.ticket, usage: actual,
+                                               unexpectedBilling: billingIncident)
+        } catch {
+            accountingUnavailable = true
+            connected = false
+            catalogDate = nil
+            lastIssue = "OpenRouter: учёт не удалось сохранить. Запросы остановлены; резерв остаётся в журнале."
+        }
+        billingIncident = false
+    }
+
+    /// The exact serialized outbound payload bounds the visible bytes,
+    /// with a margin for chat-template overhead. It is an estimate, not
+    /// a guaranteed provider tokenizer count. Limit max output to fit the
+    /// fresh catalog's context length and reserve before network dispatch.
+    private func boundedRequest(_ payload: [String: Any], key: String) throws -> (URLRequest, ModelUsageEstimate) {
+        guard let model = models.first(where: { $0.id == selectedModelID }) else { throw Failure.unsupported }
+        let bytes = try JSONSerialization.data(withJSONObject: payload).count
+        let input = bytes + 256
+        let output = min(2048, model.contextLength - input)
+        guard output > 0 else { throw Failure.unsupported }
+        var body = payload
+        body["max_tokens"] = output
+        let req = try request(path: "/chat/completions", key: key, body: body)
+        return (req, .init(inputBound: Int64(input), outputBound: Int64(output), price: .free))
+    }
 
     package var isolatedSessionID: UUID? { sessionID }
     package var isolatedArchiveAudience: String? {
@@ -291,10 +369,17 @@ package struct OpenRouterToolDefinition: Sendable {
     }
     private func capture(_ value: WireUsage?, in meter: inout WireUsage?) throws {
         guard let value else { return }
-        guard value.valid, meter == nil || meter == value else { throw Failure.provider }
+        if let cost = value.cost, cost != 0 {
+            billingIncident = true
+        }
+        guard value.valid, meter == nil || meter == value else {
+            if billingIncident { connected = false; catalogDate = nil; throw Failure.budget }
+            throw Failure.provider
+        }
         meter = value
         // Unexpected provider-reported cost disables the route; never repeat automatically.
         if let cost = value.cost, cost != 0 {
+            billingIncident = true
             connected = false
             catalogDate = nil
             throw Failure.budget
@@ -329,12 +414,15 @@ package struct OpenRouterToolDefinition: Sendable {
         guard !busy else { throw Failure.busy }
         guard capabilities.ready, let key, let session = sessionID else { throw capabilities.problem ?? Failure.denied }
         let selected = selectedModelID, known = Set(models.map(\.id))
-        let req = try request(path: "/chat/completions", key: key, body: payload(messages, key: key, streaming: true))
+        let (req, estimate) = try boundedRequest(payload(messages, key: key, streaming: true), key: key)
+        try current(session)
+        let reservation = try reserve(estimate, tool: false)
+        billingIncident = false
         busy = true
         usage.requests += 1
         var meter: WireUsage?
         var done = false
-        defer { busy = false; record(meter, done: done, session: session) }
+        defer { settle(reservation, meter: meter); busy = false; record(meter, done: done, session: session) }
         do {
             var answer = "", emitted = 0, finish: String?, ended = false, chunks = 0, hasModel = false
             try await http.lines(req) { line in
@@ -350,9 +438,9 @@ package struct OpenRouterToolDefinition: Sendable {
                     return true
                 }
                 let chunk = try self.decode(Data(data.utf8))
+                try self.capture(chunk.usage, in: &meter)
                 try self.checkModel(chunk.model, selected: selected, known: known)
                 if chunk.model != nil { hasModel = true }
-                try self.capture(chunk.usage, in: &meter)
                 guard let choices = chunk.choices, choices.count <= 1 else { throw Failure.provider }
                 if choices.isEmpty { guard chunk.usage != nil else { throw Failure.provider }; return false }
                 let choice = choices[0]
@@ -414,22 +502,25 @@ package struct OpenRouterToolDefinition: Sendable {
             "name": tool.name, "description": tool.description, "parameters": tool.parameters]]]
         body["tool_choice"] = ["type": "function", "function": ["name": tool.name]]
         body["parallel_tool_calls"] = false
-        let req = try request(path: "/chat/completions", key: key, body: body)
+        let (req, estimate) = try boundedRequest(body, key: key)
         let selected = selectedModelID, known = Set(models.map(\.id))
+        try current(session)
         guard valid(), authorizeDispatch(), valid() else { throw Failure.denied }
+        let reservation = try reserve(estimate, tool: true)
+        billingIncident = false
         busy = true
         usage.requests += 1
         var meter: WireUsage?
         var done = false
-        defer { busy = false; record(meter, done: done, session: session) }
+        defer { settle(reservation, meter: meter); busy = false; record(meter, done: done, session: session) }
         do {
             let reply = try await http.fetch(req)
             try current(session)
             guard valid() else { throw Failure.cancelled }
             let chunk = try decode(Self.checked(reply))
+            try capture(chunk.usage, in: &meter)
             guard chunk.model != nil else { throw Failure.provider }
             try checkModel(chunk.model, selected: selected, known: known)
-            try capture(chunk.usage, in: &meter)
             guard let choices = chunk.choices, choices.count == 1, choices[0].index == 0,
                   choices[0].finishReason == "tool_calls", let message = choices[0].message,
                   message.content == nil || message.content == "", let calls = message.toolCalls, calls.count == 1,

@@ -15,7 +15,7 @@ import Testing
         case "/api/v1/key": object = ["data": ["label": "synthetic"]]
         case "/api/v1/models":
             object = ["data": [["id": "openrouter/free", "name": "Synthetic free router",
-                               "pricing": ["prompt": "0", "completion": "0"], "context_length": 8192,
+                               "pricing": ["prompt": "0", "completion": "0"], "context_length": 32768,
                                "supported_parameters": ["tools", "tool_choice"]]]]
         case "/api/v1/chat/completions":
             object = ["model": "openrouter/free", "choices": [[
@@ -125,6 +125,9 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         let http = OpenRouterAppTransport(), provider = try await ready(http)
         let localHTTP = OpenRouterFallbackLocalTransport()
         let main = Client(local: LocalProvider(endpoint: LocalProvider.origin, http: localHTTP), openRouter: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-openrouter-fallback-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        main.workspace = try Workspace(directory: root, keys: ProfileKeys(), server: OpenRouterAppOfflineServer())
         main.chat.reset(to: provider)
         http.streamFailure = .quota
         let original = "Синтетический вопрос для fallback"
