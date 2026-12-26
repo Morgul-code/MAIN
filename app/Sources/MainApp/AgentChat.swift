@@ -11,7 +11,7 @@ extension Client {
             actionMessage = "Локальный агент недоступен в этом режиме. Ничего не отправлено."; return
         }
         let goal = command.goal, profile = space.navigationIdentity, chatID = chat.conversationID
-        let selected = local.model, selectedChat = chat.provider, startingGrants = space.grants
+        let selected = local.model, selectedChat = ObjectIdentifier(chat.provider), startingGrants = space.grants
         let useLocalContext = space.agentUseLocalContext
         let readTasks = useLocalContext && space.grants.tasks
         let readProjects = space.agentLoopProjectRead
@@ -81,9 +81,9 @@ extension Client {
                 agentChatReview.resolve(false)
                 agentChatStatus = nil; agentChatTask = nil
             }
-            func current() -> Bool {
+            let current: @MainActor @Sendable () -> Bool = { [self] in
                 self.workspace === space && space.navigationIdentity == profile &&
-                    chat.conversationID == chatID && chat.provider === selectedChat &&
+                    chat.conversationID == chatID && ObjectIdentifier(chat.provider) == selectedChat &&
                     local.model == selected && !confidential && !inLab && !space.networked &&
                     space.grants == startingGrants && space.agentUseLocalContext == useLocalContext &&
                     space.agentLoopProjectRead == readProjects && space.agentAutoLocalCreation == auto &&
