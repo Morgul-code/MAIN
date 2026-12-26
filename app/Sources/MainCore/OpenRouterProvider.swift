@@ -356,7 +356,7 @@ package struct OpenRouterToolDefinition: Sendable {
                 guard let choices = chunk.choices, choices.count <= 1 else { throw Failure.provider }
                 if choices.isEmpty { guard chunk.usage != nil else { throw Failure.provider }; return false }
                 let choice = choices[0]
-                guard choice.index == 0, choice.message == nil, choice.delta?.toolCalls == nil else { throw Failure.provider }
+                guard choice.index == 0, choice.message == nil, choice.delta?.toolCalls?.isEmpty != false else { throw Failure.provider }
                 if let reason = choice.finishReason {
                     guard reason == "stop", finish == nil || finish == reason else { throw Failure.interrupted }
                     finish = reason
@@ -438,7 +438,7 @@ package struct OpenRouterToolDefinition: Sendable {
                   Self.safeText(raw, key: key), let fields = AgentLoopContract.strictObject(raw),
                   Set(fields.keys) == Set(required) else { throw Failure.input }
             for (field, value) in fields {
-                guard let spec = properties[field] as? [String: any Sendable] else { throw Failure.input }
+                guard Self.safeText(value, key: key), let spec = properties[field] as? [String: any Sendable] else { throw Failure.input }
                 if let allowed = spec["enum"] as? [String], !allowed.contains(value) { throw Failure.input }
                 if let limit = spec["maxLength"] as? Int, value.count > limit { throw Failure.input }
             }

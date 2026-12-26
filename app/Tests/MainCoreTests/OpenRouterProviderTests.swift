@@ -143,6 +143,24 @@ import Testing
         #expect(mock.requests.count == count)
     }
 
+    @Test func invalidCatalogAndUnknownMeterRemainExplicit() async throws {
+        let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
+        try provider.configure(key: key)
+        try mock.enqueue(["error": ["message": key]], status: 401)
+        await #expect(throws: Failure.expired) { try await provider.refreshCatalog() }
+        #expect(!provider.connected && !provider.capabilities.ready && mock.requests.count == 1)
+        try mock.enqueue(["data": ["label": "fixture"]])
+        try mock.enqueue(["data": [entry("lab/paid:free", prices: ["prompt": "1", "completion": "0"])]])
+        await #expect(throws: Failure.unsupported) { try await provider.refreshCatalog() }
+        #expect(!provider.connected && provider.models.isEmpty)
+        let (ready, http) = try await prepare()
+        try ready.choose(chosen)
+        try stream(http)
+        http.streamLines.remove(at: http.streamLines.count - 2)
+        try await ready.stream([Turn(role: .user, content: "fixture")]) { _ in }
+        #expect(ready.usage.completed == 1 && ready.usage.unknownUsageRequests == 1 && ready.usage.totalTokens == 0)
+    }
+
     @Test func reportedNonzeroCostStopsFutureDispatch() async throws {
         let (provider, mock) = try await prepare()
         try provider.choose(chosen)
@@ -177,7 +195,8 @@ import Testing
         let result = try await provider.proposeTool(goal: "fixture", tool: definition, valid: { true }, authorizeDispatch: { true })
         #expect(AgentLoopContract.strictObject(result) == ["tool": "create_task", "title": "fixture"])
         let request = try #require(mock.requests.last)
-        let json = try #require(JSONSerialization.jsonObject(with: #require(request.httpBody)) as? [String: Any])
+        let bytes = try #require(request.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         #expect(json["stream"] as? Bool == false)
         #expect(json["parallel_tool_calls"] as? Bool == false && json["tools"] != nil)
         for malformed in [#"{"tool":"create_task","tool":"finish","title":"fixture"}"#,
