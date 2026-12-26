@@ -251,12 +251,18 @@ import Observation
     }
 
     private func sendQuestion(_ context: PersonalContext) {
-        if let request = chat.send(personal: context), mode == .cloud {
-            Task {
-                await request.value
-                guard mode == .cloud, case let .failed(failure) = chat.exchanges.last?.state,
-                      [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) else { return }
+        let session = chat.conversationID, selected = chat.provider, space = workspace
+        guard let request = chat.send(personal: context) else { return }
+        Task {
+            await request.value
+            guard chat.conversationID == session, chat.provider === selected, !chat.streaming else { return }
+            if mode == .cloud, case let .failed(failure) = chat.exchanges.last?.state,
+               [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) {
                 fallback = failure.message
+            }
+            if case .complete = chat.exchanges.last?.state, let space, workspace === space {
+                do { try space.autoArchive(chat, confidential: confidential) }
+                catch { archiveMessage = Client.describe(error); actionMessage = "Диалог не сохранён автоматически. Проверьте раздел истории." }
             }
         }
     }

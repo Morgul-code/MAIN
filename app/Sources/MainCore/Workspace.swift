@@ -47,6 +47,9 @@ private struct Replica: Codable {
     var preferred = Mode.cloud.rawValue
     var autoConnect = false
     var history: [SavedDialogue]?
+    var geminiModel: String?
+    var geminiLoadSavedKey: Bool?
+    var autoArchiveChat: Bool?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -150,6 +153,9 @@ private struct Replica: Codable {
 
     package var preferred: Mode { Mode(rawValue: replica.preferred) ?? .cloud }
     package var autoConnect: Bool { replica.autoConnect }
+    package var preferredGeminiModel: GeminiProbe.Model { replica.geminiModel.flatMap(GeminiProbe.Model.init(rawValue:)) ?? .lite }
+    package var geminiLoadSavedKey: Bool { replica.geminiLoadSavedKey ?? false }
+    package var autoArchiveChat: Bool { replica.autoArchiveChat ?? false }
     package var lastSync: Date? { replica.lastSync }
     package var queue: [PendingWrite] { replica.pending }
     package var grants: Grants { replica.grants }
@@ -172,6 +178,21 @@ private struct Replica: Codable {
         guard !busy else { throw DomainError.pending }
         var copy = replica
         copy.preferred = mode.rawValue
+        try persist(copy)
+    }
+
+    package func setGeminiPreferences(model: GeminiProbe.Model, loadKey: Bool) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        copy.geminiModel = model.rawValue
+        copy.geminiLoadSavedKey = loadKey
+        try persist(copy)
+    }
+
+    package func setAutoArchiveChat(_ enabled: Bool) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        copy.autoArchiveChat = enabled
         try persist(copy)
     }
 
@@ -563,6 +584,20 @@ private struct Replica: Codable {
         var copy = replica
         let kept = (copy.history ?? []).filter { $0.expires > now }
         guard !kept.contains(where: { $0.messages == entry.messages }) else { throw DomainError.duplicate }
+        let updated = [entry] + kept
+        guard updated.count <= 20, try Codec.encode(updated).count <= 4_000_000 else { throw DomainError.limit }
+        copy.history = updated
+        try persist(copy)
+    }
+
+    // Explicit opt-in; archive updated in place for one in-memory conversation.
+    // No implicit replay, external sync or attachment to provider requests.
+    package func autoArchive(_ chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
+        guard autoArchiveChat, !confidential, !busy, approval == nil,
+              !SavedDialogue.eligible(chat, confidential: confidential).isEmpty else { return }
+        let entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID)
+        var copy = replica
+        let kept = (copy.history ?? []).filter { $0.expires > now && $0.id != entry.id }
         let updated = [entry] + kept
         guard updated.count <= 20, try Codec.encode(updated).count <= 4_000_000 else { throw DomainError.limit }
         copy.history = updated

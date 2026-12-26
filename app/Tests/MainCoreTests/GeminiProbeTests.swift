@@ -301,7 +301,8 @@ import Testing
         #expect(!String(decoding:request,as:UTF8.self).contains("PRIVATE_LOCAL"))
         dialogue.draft="Что ты помнишь о проекте?"
         #expect(dialogue.send() == nil && http.requests.count == 1)
-        #expect(SavedDialogue.eligible(dialogue,confidential:false).isEmpty)
+        #expect(SavedDialogue.eligible(dialogue,confidential:false).count == 1)
+        #expect(SavedDialogue.eligible(dialogue,confidential:true).isEmpty)
         dialogue.draft="Explain a fictional star."
         try provider.configure(key:"another-fixture-key"); provider.allowFree(true)
         try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP","content":["role":"model","parts":[["text":"A star."]]]]]])

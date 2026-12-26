@@ -52,7 +52,7 @@ struct ProviderSettings: View {
                     .font(.caption).foregroundStyle(Theme.secondary)
             }
             #endif
-            Text(main.mode == .gemini ? "Диалог Gemini временный; сохранение в архив отключено." : "По умолчанию переписка временная. Сохранённые вручную диалоги доступны на этом Mac.")
+            Text("Переписку можно сохранить в локальном зашифрованном архиве; автоматическое сохранение настраивается в истории.")
                 .font(.callout).foregroundStyle(Theme.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -85,7 +85,7 @@ struct ProviderSettings: View {
     @ViewBuilder private var geminiSettings: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Gemini API · Free tier", systemImage: "sparkles").font(.headline)
-            Picker("Модель", selection: Binding(get: { main.gemini.model }, set: main.gemini.choose)) {
+            Picker("Модель", selection: Binding(get: { main.gemini.model }, set: main.setGeminiModel)) {
                 ForEach(GeminiProbe.Model.allCases) { Text($0.title).tag($0) }
             }
             Text(main.gemini.hasKey ? "Ключ готов к использованию" : "Введите ключ или загрузите сохранённый из Связки ключей.")
@@ -106,11 +106,17 @@ struct ProviderSettings: View {
                 }
             }.font(.caption)
             Button("Удалить локальный ключ", role: .destructive) {
+                main.setGeminiLoadKey(false)
                 main.gemini.clear(); main.chat.reset(); main.conversation = Conversation()
                 do { try GeminiKeychain().erase(); geminiNotice = "Ключ удалён на этом Mac." }
                 catch { geminiNotice = GeminiProbe.Issue.keychain.message }
                 geminiKey = ""
             }.font(.caption)
+            if let space = main.workspace {
+                Toggle("При запуске загружать сохранённый ключ Gemini", isOn: Binding(
+                    get: { space.geminiLoadSavedKey }, set: main.setGeminiLoadKey
+                )).help("Только локальная Связка ключей. Разрешение на Free tier нужно на каждый новый сеанс. Никаких запросов при запуске.")
+            }
             if let geminiNotice { Text(geminiNotice).font(.caption).foregroundStyle(Theme.secondary) }
             Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. В запрос попадут ваш текст и до четырёх предыдущих пар реплик этого чата. Память, файлы, почта, календарь и записи MAIN не передаются. Приложение не может проверить биллинг.")
                 .font(.callout).foregroundStyle(Theme.secondary)

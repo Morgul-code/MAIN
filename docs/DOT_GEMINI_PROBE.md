@@ -137,7 +137,7 @@ extraction are passed to Gemini. Local operation replies never enter cloud
 history. Local MAIN modules remain available but use separate local commands
 and confirmation flows. Gemini ordinary answers are not evidence of action.
 Read-only explicit memory requests instruct the owner to use local mode.
-The Gemini dialogue is temporary and not eligible for archive storage.
+The Gemini dialogue starts temporary; an explicit local archive setting is described below.
 No paid fallback, no automated requests on launch, no secret in Git.
 The app cannot prove Free tier billing status. This route does not close M3.3
 or grant personal-data use; use only fictional or nonpersonal text.
@@ -168,3 +168,32 @@ approve that specific identity. Test closing/reopening and rebuilding with
 the same persistent signer. This is a proposed remedy, not a confirmed
 resolution of the owner's same-build prompt; real Mac verification needed.
 Do not place keys in plaintext or use "allow all applications".
+
+## Everyday-client follow-up: preferences and local history
+
+The selected Gemini model is stored in the encrypted local profile. In
+Settings the owner may explicitly enable loading the already saved device
+Keychain key when choosing Gemini or reopening MAIN with Gemini selected.
+This is credential retrieval only: it never authorizes or sends a request.
+Free-tier consent is still per session and default off. Deleting the saved
+key turns off auto-loading. No plaintext secret or remote billing changes.
+
+The history button works with Gemini as well as local and ChatGPT modes.
+Manual save continues to use the established encrypted profile archive.
+Optional automatic saving is OFF until the owner enables it in History.
+Once enabled, after a completed ordinary answer MAIN updates one local
+archive entry per conversation rather than appending duplicates. It excludes
+local operations, failed answers, private mode and memory-personalized
+responses; no archive is automatically restored into cloud context.
+The archive is bounded by the existing 30-day, 20-dialogue, 4 MB limits.
+If the limit is reached, MAIN reports the failed save rather than silently
+discarding another entry. Gemini archives belong to the local profile, not
+an API key; they remain local when the owner changes key. Disable auto-save
+before deleting an active conversation if you don't want a later turn to
+recreate it. This is not yet a durable cross-device conversation store.
+No personal profile deployment until the separate storage/signing/recovery
+audit and owner approval.
+
+This batch advances the practical one-Mac client, not M3.3 acceptance.
+Use in the synthetic/nonpersonal alpha until that audit passes. The
+existing search thresholds and independent test corpora are unchanged.

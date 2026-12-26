@@ -161,3 +161,49 @@ import Testing
         await ws.offline()
     }
 }
+
+@MainActor struct DailyClientSettingsTests {
+    @Test func localPreferencesAndOptInHistorySurviveReopen() async throws {
+        let lab = Lab(), http = StubHTTP()
+        defer { lab.clean() }
+        let ws = try lab.workspace(lab.server())
+        #expect(ws.preferredGeminiModel == .lite && !ws.geminiLoadSavedKey && !ws.autoArchiveChat)
+        try ws.setGeminiPreferences(model: .flash, loadKey: true)
+        try ws.setPreferred(.gemini)
+        let local = LocalProvider(endpoint: LocalProvider.origin, http: http)
+        try http.localCatalog(); try await local.check()
+        let chat = Dialogue(local), marker = UUID().uuidString
+        http.linesToSend = [#"{"message":{"content":"Пример"},"done":true,"done_reason":"stop"}"#]
+        try http.localCatalog()
+        chat.draft = marker
+        await chat.send()?.value
+        try ws.autoArchive(chat, confidential: false)
+        #expect(ws.history(for: chat, confidential: false).isEmpty)
+        try ws.setAutoArchiveChat(true)
+        try ws.autoArchive(chat, confidential: true)
+        #expect(ws.history(for: chat, confidential: false).isEmpty)
+        try ws.autoArchive(chat, confidential: false)
+        let saved = try #require(ws.history(for: chat, confidential: false).first)
+        #expect(saved.id == chat.conversationID && saved.messages.count == 1)
+        chat.localReply("PRIVATE_LOCAL", "Do not archive")
+        try http.localCatalog()
+        chat.draft = "Почему небо голубое?"
+        await chat.send()?.value
+        try ws.autoArchive(chat, confidential: false)
+        let updated = ws.history(for:chat,confidential:false)
+        #expect(updated.count == 1 && updated.first?.id == saved.id && updated.first?.messages.count == 2)
+        #expect(updated.first?.messages.contains(where: { $0.question == "PRIVATE_LOCAL" }) == false)
+        let sealed = try Data(contentsOf:lab.dir.appendingPathComponent("client/replica.sealed"))
+        #expect(sealed.range(of:Data(marker.utf8)) == nil)
+        let reopened = try lab.workspace(lab.server())
+        #expect(reopened.preferred == .gemini && reopened.preferredGeminiModel == .flash && reopened.geminiLoadSavedKey && reopened.autoArchiveChat)
+        #expect(reopened.history(for:chat,confidential:false).first?.messages.count == 2)
+        try reopened.setAutoArchiveChat(false)
+        chat.reset()
+        try http.localCatalog()
+        chat.draft = "Что такое квазары?"
+        await chat.send()?.value
+        try reopened.autoArchive(chat, confidential: false)
+        #expect(reopened.history(for:chat,confidential:false).count == 1)
+    }
+}

@@ -136,7 +136,7 @@ struct Content: View {
                 main.historyOpen = true
             } label: { Image(systemName: "clock.arrow.circlepath") }
                 .buttonStyle(RoundButton()).help("Сохранённые диалоги на Mac")
-                .disabled(main.locked || main.confidential || main.workspace == nil || main.mode == .demo || main.mode == .gemini)
+                .disabled(main.locked || main.confidential || main.workspace == nil || main.mode == .demo)
                 .accessibilityLabel("Сохранённые диалоги")
             Button { main.newChat = true } label: { Image(systemName: "square.and.pencil") }
                 .buttonStyle(RoundButton()).help("Новый диалог (⌘N)")
@@ -354,6 +354,9 @@ struct Content: View {
                     if let usage = main.plan.usage { Text("· \(usage) токенов") }
                     Link("Управление лимитом", destination: Client.usageURL)
                 } else if main.mode == .gemini {
+                    if main.gemini.hasKey && !main.gemini.confirmed {
+                        Button("Разрешить Free tier…") { main.openSettings() }.buttonStyle(.link)
+                    }
                     Text("Gemini Free tier · без памяти MAIN")
                     if let usage = main.gemini.usage { Text("· последний запрос: \(usage) токенов") }
                 } else if main.mode == .demo {

@@ -161,6 +161,7 @@ enum Persona {
 
 @Observable @MainActor package final class Dialogue {
     package private(set) var exchanges: [Exchange] = []
+    package private(set) var conversationID = UUID()
     package var draft = ""
     package private(set) var provider: any AIProvider
     @ObservationIgnored private var request: Task<Void, Never>?
@@ -180,6 +181,7 @@ enum Persona {
     package func reset(to next: (any AIProvider)? = nil) {
         stop()
         exchanges.removeAll()
+        conversationID = UUID()
         draft = ""
         if let next { provider = next }
     }
@@ -250,7 +252,9 @@ enum Persona {
         }
         let owner = registration, currentSession = session
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
+        let priorCount = exchanges.count
         exchanges.removeAll { ($0.registration != nil || $0.session != nil) && ($0.registration != owner || $0.session != currentSession) }
+        if exchanges.count != priorCount { conversationID = UUID() }
         let current = Exchange(prompt: trimmed, contextCount: personal.ids.count, sources: personal.sources, searchCoverage: personal.searchCoverage, registration: owner, session: currentSession)
         var context = exchanges.suffix(4).filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 && $0.registration == owner && $0.session == currentSession

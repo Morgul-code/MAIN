@@ -127,7 +127,11 @@ import MainDomain
         }
         if let workspace {
             if workspace.preferred == .demo { chat.reset(to: mock) }
-            if workspace.preferred == .gemini { chat.reset(to: gemini) }
+            gemini.choose(workspace.preferredGeminiModel)
+            if workspace.preferred == .gemini {
+                chat.reset(to: gemini)
+                restoreGeminiIfAllowed()
+            }
             if workspace.preferred == .cloud {
                 busy = true
                 if workspace.autoConnect {
@@ -200,9 +204,39 @@ import MainDomain
 
     func chooseGemini(_ model: GeminiProbe.Model) {
         guard !locked, !inLab, !confidential else { return }
-        gemini.choose(model)
+        setGeminiModel(model)
         if mode != .gemini { change(to: .gemini) }
         if !gemini.capabilities.ready || pendingMode != nil { openSettings() }
+    }
+
+    func setGeminiModel(_ model: GeminiProbe.Model) {
+        guard !locked, !inLab, !confidential else { return }
+        gemini.choose(model)
+        do {
+            if let workspace {
+                try workspace.setGeminiPreferences(model: model, loadKey: workspace.geminiLoadSavedKey)
+            }
+        } catch { memoryIssue = Client.describe(error) }
+    }
+
+    func setGeminiLoadKey(_ enabled: Bool) {
+        guard !locked, !inLab, !confidential, let workspace else { return }
+        do {
+            if enabled {
+                guard try GeminiKeychain().load() != nil else { notice = "Сначала сохраните ключ в Связке ключей."; return }
+            }
+            try workspace.setGeminiPreferences(model: gemini.model, loadKey: enabled)
+        } catch { notice = GeminiProbe.Issue.keychain.message }
+    }
+
+    private func restoreGeminiIfAllowed() {
+        guard mode == .gemini, !inLab, !confidential, !gemini.hasKey,
+              workspace?.geminiLoadSavedKey == true else { return }
+        do {
+            // Access the saved local credential only, no network/consent.
+            guard let key = try GeminiKeychain().load() else { return }
+            try gemini.configure(key: key)
+        } catch { notice = GeminiProbe.Issue.keychain.message }
     }
 
     func change(to chosen: Mode) { change(to: chosen, temporary: false) }
@@ -243,6 +277,7 @@ import MainDomain
             perform { try await self.connectLocal() }
         case .gemini:
             chat.reset(to: gemini)
+            restoreGeminiIfAllowed()
         case .cloud:
             chat.reset(to: plan)
             restore()

@@ -15,7 +15,16 @@ struct ArchiveView: View {
                     .disabled(SavedDialogue.eligible(main.chat, confidential: main.confidential).isEmpty)
                 Button("Готово") { main.historyOpen = false }.keyboardShortcut(.cancelAction)
             }
-            Text("Архив остаётся на Mac на 30 дней. Здесь видны только беседы текущего режима и регистрации. Архив не используется моделью.")
+            Toggle("Автоматически сохранять завершённые обычные диалоги на Mac", isOn: Binding(
+                get: { space.autoArchiveChat }, set: { enabled in
+                    do {
+                        try space.setAutoArchiveChat(enabled)
+                        if enabled { try space.autoArchive(main.chat, confidential: main.confidential) }
+                        main.archiveMessage = enabled ? "Автосохранение включено." : "Автосохранение выключено; существующий архив сохранён."
+                    } catch { main.archiveMessage = Client.describe(error) }
+                }
+            )).disabled(main.confidential || main.locked)
+            Text("Архив остаётся на Mac на 30 дней, максимум 20 бесед. Виден только текущий режим и регистрация ChatGPT. Архив Gemini принадлежит локальному профилю, не API-ключу. Архив не используется моделью.")
                 .font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(alignment: .top, spacing: 16) {
