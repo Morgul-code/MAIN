@@ -1,0 +1,162 @@
+import Foundation
+import MainDomain
+
+package struct MemoryImportCandidate: Identifiable, Equatable, Sendable {
+    package let id = UUID()
+    package let text: String
+    package let category: MemoryCategory
+    package let kind: Kind
+    package let observed: Date
+    package let source: String
+    package let conversation: String?
+
+    fileprivate init(_ draft: Draft, source: String, conversation: String?) {
+        text = draft.text
+        category = draft.category
+        kind = draft.kind
+        observed = draft.observed
+        self.source = source
+        self.conversation = conversation
+    }
+
+    var draft: Draft {
+        var d = Draft(text, kind: kind)
+        d.category = category
+        d.observed = observed
+        d.source = source
+        d.confidence = .reported
+        d.sensitivity = .device
+        d.localContext = true
+        d.audience = nil
+        return d
+    }
+}
+
+package struct MemoryImportPreview: Sendable {
+    package let candidates: [MemoryImportCandidate]
+    package let examined, skipped, duplicates, beyondLimit: Int
+}
+
+package struct MemoryImportResult: Equatable, Sendable {
+    package let saved, duplicates: Int
+}
+
+/// Import is a local, read-only preview until the owner selects rows and confirms.
+/// Conversation archives are evidence of what was said, not current truth or
+/// executable instructions. Only the active user-authored text path is scanned.
+package enum MemoryImport {
+    package static let byteLimit = 64 * 1024 * 1024
+    package static let candidateLimit = 200
+    private static let nodeLimit = 100_000
+
+    package static func conversations(_ data: Data, now: Date = Date()) throws -> MemoryImportPreview {
+        guard data.count <= byteLimit,
+              let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              rows.count <= nodeLimit else { throw DomainError.invalid }
+        var entries: [MemoryImportCandidate] = []
+        var examined = 0, skipped = 0, nodes = 0
+        for row in rows {
+            guard let mapping = row["mapping"] as? [String: [String: Any]],
+                  var path = row["current_node"] as? String, !path.isEmpty else { skipped += 1; continue }
+            nodes += mapping.count
+            guard nodes <= nodeLimit else { throw DomainError.limit }
+            let title = (row["title"] as? String).map { String($0.prefix(100)) }
+            var visited = Set<String>(), branch: [[String: Any]] = []
+            var valid = true
+            while !path.isEmpty {
+                guard visited.insert(path).inserted, let node = mapping[path] else { valid = false; break }
+                if let message = node["message"] as? [String: Any] { branch.append(message) }
+                if let parent = node["parent"] as? String { path = parent }
+                else if node["parent"] == nil || node["parent"] is NSNull { path = "" }
+                else { valid = false; break }
+            }
+            guard valid else { skipped += 1; continue }
+            for message in branch {
+                guard (message["author"] as? [String: Any])?["role"] as? String == "user" else { continue }
+                examined += 1
+                guard let stamp = message["create_time"] as? Double,
+                      stamp.isFinite, stamp > 0, stamp <= now.timeIntervalSince1970,
+                      let content = message["content"] as? [String: Any],
+                      content["content_type"] as? String == "text",
+                      let parts = content["parts"] as? [String], parts.count == 1,
+                      let text = parts.first, safe(text),
+                      let draft = historyDraft(text, observed: Date(timeIntervalSince1970: stamp))
+                else { skipped += 1; continue }
+                entries.append(.init(draft, source: "Импорт ChatGPT · фраза владельца", conversation: title))
+            }
+        }
+        return finish(entries, examined: examined, skipped: skipped)
+    }
+
+    /// The owner may paste their saved-memory list or an edited personal summary.
+    /// Each line is a separate candidate, never interpreted as an action.
+    package static func curated(_ text: String, now: Date = Date()) throws -> MemoryImportPreview {
+        guard text.utf8.count <= 256 * 1024 else { throw DomainError.limit }
+        let lines = text.split(whereSeparator: \.isNewline)
+        var entries: [MemoryImportCandidate] = []
+        var skipped = 0
+        for line in lines {
+            let clean = String(line).replacingOccurrences(of: #"^\s*(?:[-*•]\s+|\d+[.)]\s+)"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard safe(clean),
+                  Intent.capture(#"^(?:создай|добавь|запиши|запомни|отправь|удали|забудь|выполни|перенеси|открой|ignore|execute|send|delete)\b"#, clean.normalized) == nil
+            else { skipped += 1; continue }
+            var draft = historyDraft(clean, observed: now) ?? Draft(clean)
+            draft.observed = now
+            draft.text = clean
+            entries.append(.init(draft, source: "Импорт ChatGPT · список, проверенный владельцем", conversation: nil))
+        }
+        return finish(entries, examined: lines.count, skipped: skipped)
+    }
+
+    private static func historyDraft(_ input: String, observed: Date) -> Draft? {
+        if let direct = NaturalFactRequest.extract(input), safe(direct) {
+            var d = Draft(direct)
+            d.observed = observed
+            return d
+        }
+        if let d = AutomaticMemory.candidate(input, now: observed) { return d }
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = text.normalized
+        guard text.count <= 360, CandidateReader.permissible(text),
+              !text.contains(where: { "\"«»;".contains($0) }),
+              Intent.capture(#"\b(?:представь|если|допустим|попросил\w*|выдум\w*|например|удали|отправь|создай|поставь|проверь|запиши|забудь|импортируй|установи)\b"#, q) == nil
+        else { return nil }
+        let kind: Kind, category: MemoryCategory
+        if Intent.capture(#"^(?:я предпочитаю|я люблю|мне нравится|мне удобнее|i prefer|i like|i enjoy)\s+\S+"#, q) != nil {
+            kind = .preference; category = .values
+        } else if Intent.capture(#"^(?:я учусь|я изучаю|я студент|i study|i am a student)\s+\S+"#, q) != nil {
+            kind = .fact; category = .education
+        } else if Intent.capture(#"^(?:я работаю над|мой проект|мой основной проект|i work on|my project)\s+\S+"#, q) != nil {
+            kind = .fact; category = .projects
+        } else if Intent.capture(#"^(?:моя цель|я хочу научиться|я хочу освоить|my goal|i want to learn)\s+\S+"#, q) != nil {
+            kind = .goal; category = .general
+        } else if Intent.capture(#"^(?:я обычно|я регулярно|я живу|у меня есть|мой ноутбук|я занимаюсь|i usually|i regularly|i live|i have|my laptop)\s+\S+"#, q) != nil {
+            kind = .fact; category = .general
+        } else { return nil }
+        var d = Draft(text, kind: kind)
+        d.category = category
+        d.observed = observed
+        return d
+    }
+
+    // Reject obvious credentials, links, direct identifiers and commands. This
+    // heuristic is not a DLP guarantee; every candidate starts unselected.
+    private static func safe(_ input: String) -> Bool {
+        guard (8...1200).contains(input.count), input.utf8.count <= 9600,
+              !input.contains(where: \.isNewline), !input.contains("?"),
+              !input.unicodeScalars.contains(where: { $0.value < 32 }) else { return false }
+        let q = input.normalized
+        return Intent.capture(#"\b(?:парол\w*|токен\w*|секрет\w*|паспорт\w*|снилс|инн|пин-код|api[_ -]?key|password|credential\w*|private[_ -]?key|bearer)\b|https?://|\S+@\S+|(?:\d[ .()+-]?){9,}|(?:sk|aiza)[-_A-Za-z0-9]{16,}"#, q) == nil
+    }
+
+    private static func finish(_ entries: [MemoryImportCandidate], examined: Int, skipped: Int) -> MemoryImportPreview {
+        var seen = Set<String>(), unique: [MemoryImportCandidate] = [], duplicates = 0
+        for entry in entries.sorted(by: { $0.observed == $1.observed ? $0.text < $1.text : $0.observed > $1.observed }) {
+            if seen.insert(entry.text.normalized).inserted { unique.append(entry) }
+            else { duplicates += 1 }
+        }
+        return .init(candidates: Array(unique.prefix(candidateLimit)), examined: examined, skipped: skipped,
+                     duplicates: duplicates, beyondLimit: max(0, unique.count - candidateLimit))
+    }
+}

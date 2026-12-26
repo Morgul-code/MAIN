@@ -7,6 +7,7 @@ struct LibraryView: View {
     @Bindable var panel: LibraryModel
     let space: Workspace
     @State private var autoJournalOnly = false
+    @State private var memoryImportOpen = false
 
     var body: some View {
         Group {
@@ -51,6 +52,7 @@ struct LibraryView: View {
         }
         .frame(width: 830, height: 550).background(Theme.background).tint(Theme.accent)
         .interactiveDismissDisabled(space.approval != nil || space.busy || main.integrations.busy)
+        .sheet(isPresented: $memoryImportOpen) { MemoryImportView(space: space) }
         .onDisappear { main.integrations.cancel() }
     }
 
@@ -85,6 +87,8 @@ struct LibraryView: View {
                         }
                     )).disabled(main.confidential || space.networked)
                     .help("Сохраняет только явные факты, цели и предпочтения из новых завершённых диалогов. Без отправки записей в облако и без подтверждения каждой записи.")
+                    Button("Импорт из ChatGPT…") { memoryImportOpen = true }
+                        .buttonStyle(.bordered).disabled(main.confidential || space.networked)
                     Button("Показать автозаписи") { panel.search = "Автопамять" }.buttonStyle(.link)
                 }
                 if panel.section == .jobs {

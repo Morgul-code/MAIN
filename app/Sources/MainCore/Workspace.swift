@@ -274,6 +274,36 @@ private struct Replica: Codable {
         return ActionReceipt(op, .device)
     }
 
+    /// One review/confirmation for the owner's checked import rows. All
+    /// accepted rows are staged on a copy and encrypted in one local write.
+    /// No server call or model approval; rejected/duplicate rows never replace data.
+    package func importMemory(_ selected: [MemoryImportCandidate], now: Date = Date()) throws -> MemoryImportResult {
+        guard !networked, !busy, approval == nil, grants.memory else { throw DomainError.forbidden }
+        guard !selected.isEmpty, selected.count <= MemoryImport.candidateLimit,
+              Set(selected.map(\.id)).count == selected.count else { throw DomainError.invalid }
+        var known = Set(records.compactMap { $0.current?.text.normalized })
+        var projected = replica.personal
+        projected.records += replica.canonical.records.filter { $0.current?.rules != nil }
+        var saved = 0, duplicates = 0
+        for candidate in selected {
+            let draft = candidate.draft
+            guard draft.observed <= now, !grants.blockedWrites.contains(draft.category) else { throw DomainError.forbidden }
+            guard known.insert(draft.text.normalized).inserted else { duplicates += 1; continue }
+            let op = Mutation(.remember, data: draft, origin: .dialogue)
+            let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
+            try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants, key: keys.service, now: now)
+            saved += 1
+        }
+        if saved > 0 {
+            projected.records.removeAll { $0.current?.rules != nil }
+            var copy = replica
+            copy.personal = projected
+            try persist(copy)
+            generation += 1
+        }
+        return .init(saved: saved, duplicates: duplicates)
+    }
+
     package func useCloudOnLaunch(_ enabled: Bool) throws {
         guard !busy else { throw DomainError.pending }
         var copy = replica

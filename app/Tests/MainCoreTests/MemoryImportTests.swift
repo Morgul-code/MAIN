@@ -1,0 +1,74 @@
+import Foundation
+import MainDomain
+import Testing
+@testable import MainCore
+
+struct MemoryImportTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func archive(_ text: String, stale: String = "Я люблю старые карты",
+                         assistant: String = "Я люблю придуманные факты") throws -> Data {
+        func node(_ parent: Any, _ role: String, _ text: String, _ stamp: Double) -> [String: Any] {
+            ["parent": parent, "message": ["author": ["role": role], "create_time": stamp,
+                                           "content": ["content_type": "text", "parts": [text]]]]
+        }
+        let mapping: [String: [String: Any]] = [
+            "root": ["parent": NSNull(), "message": NSNull()],
+            "old": node("root", "user", stale, 1_780_000_000),
+            "actual": node("root", "user", text, 1_790_000_000),
+            "answer": node("actual", "assistant", assistant, 1_790_000_001)
+        ]
+        return try JSONSerialization.data(withJSONObject: [
+            ["title": "Synthetic", "current_node": "answer", "mapping": mapping]
+        ])
+    }
+
+    @Test func activeBranchOnlyAndObservedDate() throws {
+        let p = try MemoryImport.conversations(archive("Я учусь на 2 курсе"), now: now)
+        #expect(p.examined == 1)
+        let c = try #require(p.candidates.first)
+        #expect(p.candidates.count == 1 && c.text == "Я учусь на 2 курсе")
+        #expect(c.observed == Date(timeIntervalSince1970: 1_790_000_000))
+        #expect(c.conversation == "Synthetic" && c.category == .education)
+        #expect(c.draft.sensitivity == .device && c.draft.audience == nil && c.draft.confidence == .reported)
+    }
+
+    @Test(arguments: ["Я предпочитаю короткие ответы", "I prefer short reports", "Я работаю над учебным проектом", "Я живу в небольшом городе"])
+    func historyRecognizesLiteralStatements(_ text: String) throws {
+        let p = try MemoryImport.conversations(archive(text), now: now)
+        #expect(p.candidates.first?.text == text)
+    }
+
+    @Test(arguments: ["Создай задачу купить макет", "Я предпочитаю пароль abcdef", "Я люблю https://example.invalid", "Я думаю что люблю тесты", "Я хочу освоить язык?"])
+    func historyRejectsUnsafeOrUncertain(_ text: String) throws {
+        let p = try MemoryImport.conversations(archive(text), now: now)
+        #expect(p.candidates.isEmpty && p.skipped == 1)
+    }
+
+    @Test func curatedExactRecordsDeduplicateAndDoNotExecute() throws {
+        let p = try MemoryImport.curated("""
+        - Предпочитает короткие отчёты
+        2. Предпочитает короткие отчёты
+        • Изучает алгоритмы в учебном проекте
+        - Создай задачу написать отчёт
+        - API key: example-key
+        """, now: now)
+        #expect(p.examined == 5 && p.skipped == 2 && p.duplicates == 1)
+        #expect(Set(p.candidates.map(\.text)) == ["Предпочитает короткие отчёты", "Изучает алгоритмы в учебном проекте"])
+        #expect(p.candidates.allSatisfy { !$0.draft.isTask && $0.draft.localContext && $0.draft.audience == nil })
+    }
+
+    @Test func malformedAndCyclicDoNotImport() throws {
+        #expect(throws: (any Error).self) { try MemoryImport.conversations(Data("bad".utf8), now: now) }
+        let cyclic = try JSONSerialization.data(withJSONObject: [["current_node": "a", "mapping": ["a": ["parent": "b"], "b": ["parent": "a"]]]])
+        let p = try MemoryImport.conversations(cyclic, now: now)
+        #expect(p.candidates.isEmpty && p.skipped == 1)
+    }
+
+    @Test func boundPreviewAndDistinctRows() throws {
+        let data = (0..<220).map { "Учебный проект номер \($0)" }.joined(separator: "\n")
+        let p = try MemoryImport.curated(data, now: now)
+        #expect(p.candidates.count == 200 && p.beyondLimit == 20)
+        #expect(Set(p.candidates.map(\.id)).count == 200)
+    }
+}
