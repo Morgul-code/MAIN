@@ -10,9 +10,11 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     case large = "Qwen3.5 9B"
     case geminiLite = "Gemini 3.5 Flash-Lite"
     case geminiFlash = "Gemini 3.8 Flash"
+    case openRouter = "OpenRouter · Free"
 
     package var id: String { rawValue }
-    package var isCloud: Bool { self == .geminiLite || self == .geminiFlash }
+    package var isGemini: Bool { self == .geminiLite || self == .geminiFlash }
+    package var isCloud: Bool { isGemini || self == .openRouter }
 
     @MainActor fileprivate func makeProvider() -> any AIProvider {
         switch self {
@@ -20,6 +22,8 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
             let local = LocalProvider()
             local.choose(self == .compact ? .compact : self == .balanced ? .balanced : .large)
             return local
+        case .openRouter:
+            return OpenRouterProvider()
         case .geminiLite, .geminiFlash:
             let gemini = GeminiChatProvider()
             gemini.choose(self == .geminiLite ? .lite : .flash)
@@ -47,6 +51,49 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     package var dialogue: Dialogue { dialogues[selected]! }
     package var local: LocalProvider? { dialogue.provider as? LocalProvider }
     package var gemini: GeminiChatProvider? { dialogue.provider as? GeminiChatProvider }
+    package var openRouter: OpenRouterProvider? { dialogue.provider as? OpenRouterProvider }
+    @ObservationIgnored private var authorizeOpenRouter: (@MainActor (OpenRouterProvider) throws -> Void)?
+    package private(set) var openRouterDispatchBound = false
+    package var canDispatch: Bool { dialogue.canSend && (selected != .openRouter || openRouterDispatchBound) }
+
+    /// Register only an owner-scoped engineering budget guard. No default bypass.
+    package func bindOpenRouterDispatch(_ authorize: (@MainActor (OpenRouterProvider) throws -> Void)?) {
+        authorizeOpenRouter = authorize
+        openRouterDispatchBound = authorize != nil
+        if authorize == nil { dialogues[.openRouter]?.stop() }
+    }
+
+    package func configureOpenRouter(_ key: String) throws {
+        guard let router = openRouter, !busy, !router.hasKey else { throw Failure.denied }
+        let pendingDraft = dialogue.draft
+        try router.configure(key: key)
+        dialogue.reset()
+        dialogue.draft = pendingDraft
+    }
+
+    package func refreshOpenRouter() async throws {
+        guard let router = openRouter, !busy, router.hasKey else { throw Failure.denied }
+        checking = true
+        defer { checking = false }
+        try await router.refreshCatalog()
+    }
+
+    /// Another model cannot inherit this model’s ordinary history. Clear the
+    /// selected OpenRouter conversation explicitly before changing model IDs.
+    package func chooseOpenRouter(_ id: String) throws {
+        guard let router = openRouter, !busy else { throw Failure.denied }
+        guard id != router.selectedModelID else { return }
+        guard !dialogue.hasDraft, dialogue.exchanges.isEmpty else { throw Failure.denied }
+        try router.choose(id)
+        dialogue.reset()
+    }
+
+    package func resetOpenRouter() {
+        guard let router = openRouter, !busy else { return }
+        dialogue.reset()
+        router.clear()
+    }
+
     package var occupied: Bool {
         dialogues.values.contains { $0.hasDraft || !$0.exchanges.isEmpty }
     }
@@ -88,13 +135,15 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     fileprivate func resetAll(to model: DualChatModel) {
         stopAll()
         for provider in cloudProviders { provider.clear() }
+        for chat in dialogues.values { (chat.provider as? OpenRouterProvider)?.clear() }
+        bindOpenRouterDispatch(nil)
         dialogues.removeAll()
         selected = model
         dialogues[model] = Dialogue(factory(model))
     }
 
     fileprivate func restore(_ session: WorkPairArchive.Session) throws {
-        guard session.valid, !busy else { throw Failure.denied }
+        guard session.valid, session.model != .openRouter, !busy else { throw Failure.denied }
         let chat = dialogues[session.model] ?? Dialogue(factory(session.model))
         guard chat.provider.capabilities.mode == (session.model.isCloud ? .gemini : .local) else {
             throw Failure.denied
@@ -108,6 +157,12 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         var entries: [WorkPairArchive.Session] = [], omitted = 0
         for model in DualChatModel.allCases {
             guard let dialogue = dialogues[model] else { continue }
+            // Router credentials do not use the Gemini proof format. Keep
+            // its ordinary conversations in RAM only; never mis-bind them.
+            if model == .openRouter {
+                omitted += dialogue.exchanges.count + (dialogue.hasDraft ? 1 : 0)
+                continue
+            }
             let eligibleMode = dialogue.provider.capabilities.mode == (model.isCloud ? .gemini : .local)
             // A cloud lifetime without proof of which account produced it is
             // never persisted or replayed after restart.
@@ -125,14 +180,14 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
 
     /// Explicit account reset removes only this lane's cloud conversations.
     fileprivate func resetCloud() {
-        for model in DualChatModel.allCases where model.isCloud {
+        for model in DualChatModel.allCases where model.isGemini {
             if let chat = dialogues[model] {
                 chat.stop()
                 (chat.provider as? GeminiChatProvider)?.clear()
                 dialogues.removeValue(forKey: model)
             }
         }
-        if selected.isCloud { dialogues[selected] = Dialogue(factory(selected)) }
+        if selected.isGemini { dialogues[selected] = Dialogue(factory(selected)) }
     }
 
     /// Called only on an explicit Send. No Workspace, memory snapshot,
@@ -150,6 +205,10 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         }
         let cap = chat.provider.capabilities
         guard cap.ready else { throw cap.problem ?? Failure.denied }
+        if selected == .openRouter {
+            guard let router = openRouter, let authorizeOpenRouter, !Attachment.suspect(question) else { throw Failure.budget }
+            try authorizeOpenRouter(router)
+        }
         if gemini != nil {
             guard !Attachment.suspect(question) else { throw Failure.denied }
             let prepared = try chat.prepareGemini()
@@ -162,7 +221,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
 
     fileprivate func stopAll() { dialogues.values.forEach { $0.stop() } }
     fileprivate func stopCloud() {
-        for (model, chat) in dialogues where model.isCloud { chat.stop() }
+        for (model, chat) in dialogues where model.isGemini { chat.stop() }
     }
 
     /// Clear the selected conversation only when the owner explicitly asks;
@@ -351,7 +410,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
             case .unsupported: "Передать можно только готовый обычный ответ модели."
             case .busy: "Дождитесь окончания ответа в соседней панели или остановите его."
             case .tooLong: "Текст вместе с черновиком превышает 4 000 символов. Скопируйте нужный фрагмент вручную."
-            case .privateData: "В ответе обнаружен путь или возможный секрет. Перед переносом в Gemini удалите его вручную."
+            case .privateData: "В ответе обнаружен путь или возможный секрет. Перед переносом в облачную модель удалите его вручную."
             case .lockedHistory: "Сначала подключите сохранённый ключ Gemini или явно сбросьте его архив."
             }
         }
@@ -368,7 +427,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
               !item.localOperation, item.contextCount == 0, !item.withheld, item.attachments.isEmpty
         else { throw TransferIssue.unsupported }
         let target = source === left ? right : left
-        guard !target.selected.isCloud || !hasDeferredCloudHistory else { throw TransferIssue.lockedHistory }
+        guard !target.selected.isGemini || !hasDeferredCloudHistory else { throw TransferIssue.lockedHistory }
         guard !target.busy, target.dialogue.attachments.isEmpty else { throw TransferIssue.busy }
         let previous = target.dialogue.draft
         // Delimit as quoted input; never inject a system/assistant message

@@ -25,7 +25,7 @@ package struct WorkPairArchive: Codable, Equatable, Sendable {
         let rows: [Row]
         var bytes: Int { 512 + draft.utf8.count + rows.reduce(0) { $0 + $1.bytes } }
         var valid: Bool {
-            draft.count <= 4000 && !Attachment.suspect(draft) &&
+            model != .openRouter && draft.count <= 4000 && !Attachment.suspect(draft) &&
                 rows.count <= WorkPairArchive.turnLimit && rows.allSatisfy(\.valid) &&
                 bytes <= WorkPairArchive.sessionBytes && (!draft.isEmpty || !rows.isEmpty)
         }
