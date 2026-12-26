@@ -1,0 +1,164 @@
+import Foundation
+import Testing
+@testable import MainCore
+
+private final class ObservationFixtureStore: ObservationStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    private var fail = false
+    init(_ initial: Data? = nil) { data = initial }
+    func load() throws -> Data? { lock.withLock { data } }
+    func save(_ bytes: Data) throws {
+        try lock.withLock {
+            if fail { throw ObservationIssue.storage }
+            data = bytes
+        }
+    }
+    func setFailure(_ enabled: Bool) { lock.withLock { fail = enabled } }
+}
+private actor ObservationFixtureAdapter: ObservationAdapter {
+    nonisolated let scope: ObservationScope
+    private let events: [ObservationEvent]
+    private let fails: Bool
+    private var calls = 0
+    init(scope: ObservationScope, events: [ObservationEvent], fails: Bool = false) {
+        self.scope = scope; self.events = events; self.fails = fails
+    }
+    func read(grant: ObservationGrant, now: Date) async throws -> [ObservationEvent] {
+        calls += 1
+        if fails { throw ObservationIssue.adapter }
+        return events
+    }
+    func count() -> Int { calls }
+}
+private actor ObservationBlockingAdapter: ObservationAdapter {
+    nonisolated let scope: ObservationScope
+    private var continuation: CheckedContinuation<[ObservationEvent], Never>?
+    init(_ scope: ObservationScope) { self.scope = scope }
+    func read(grant: ObservationGrant, now: Date) async throws -> [ObservationEvent] {
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func waiting() -> Bool { continuation != nil }
+    func resume(_ event: ObservationEvent) { continuation?.resume(returning: [event]); continuation = nil }
+}
+
+struct ObservationEngineTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private func event(_ scope: ObservationScope, subject: UUID = UUID(), id: UUID = UUID(),
+                       kind: ObservationKind = .taskChanged, due: Date? = nil) -> ObservationEvent {
+        .init(id: id, scope: scope, subject: subject, kind: kind, observedAt: now, dueAt: due)
+    }
+
+    @Test func explicitOptInDedupReplayAndRevoke() async throws {
+        let store = ObservationFixtureStore(), scope = ObservationScope(source: .todoist, id: UUID())
+        let e = event(scope), adapter = ObservationFixtureAdapter(scope: scope, events: [e,e])
+        let first = try ObservationService(storage: store, limit: 4)
+        #expect(await first.status(scope).health == .disabled)
+        await #expect(throws: ObservationIssue.denied) { _ = try await first.refresh(adapter, now: now) }
+        #expect(await adapter.count() == 0)
+        let grant = try await first.enable(scope: scope, kinds: [.taskChanged])
+        #expect(await first.status(scope).health == .idle)
+        let receipt = try await first.refresh(adapter, now: now)
+        #expect(receipt.accepted == 1 && receipt.duplicates == 1 && receipt.pending == 1)
+        #expect(await first.status(scope).health == .ready)
+        let restarted = try ObservationService(storage: store, limit: 4)
+        #expect(await restarted.pending() == [e])
+        try await restarted.acknowledge([e.id])
+        #expect(await restarted.pending().isEmpty)
+        let duplicate = try await restarted.ingest([e], grant: grant, now: now)
+        #expect(duplicate.duplicates == 1 && duplicate.accepted == 0)
+        try await restarted.disable(scope: scope)
+        #expect(await restarted.snapshot().entries.isEmpty)
+        await #expect(throws: ObservationIssue.staleGrant) { _ = try await restarted.ingest([e], grant: grant, now: now) }
+        #expect(await restarted.status(scope).health == .disabled)
+    }
+
+    @Test func capacityAndStorageFailureNeverDropPending() async throws {
+        let store = ObservationFixtureStore(), scope = ObservationScope(source: .calendar, id: UUID())
+        let service = try ObservationService(storage: store, limit: 2)
+        let grant = try await service.enable(scope: scope, kinds: [.taskChanged])
+        let a = event(scope), b = event(scope), c = event(scope)
+        _ = try await service.ingest([a,b], grant: grant, now: now)
+        await #expect(throws: ObservationIssue.capacity) { _ = try await service.ingest([c], grant: grant, now: now) }
+        #expect(await service.pending() == [a,b])
+        store.setFailure(true)
+        await #expect(throws: ObservationIssue.storage) { try await service.acknowledge([a.id]) }
+        #expect(await service.pending() == [a,b])
+        store.setFailure(false)
+        try await service.acknowledge([a.id])
+        _ = try await service.ingest([c], grant: grant, now: now)
+        #expect(await service.pending() == [b,c])
+        let restored = try ObservationService(storage: store, limit: 2)
+        #expect(await restored.pending() == [b,c])
+    }
+
+    @Test func invalidWrongScopeAndConflictingDuplicateRejectWholeBatch() async throws {
+        let scope = ObservationScope(source: .github, id: UUID())
+        let service = try ObservationService(storage: ObservationFixtureStore(), limit: 4)
+        let grant = try await service.enable(scope: scope, kinds: [.taskChanged])
+        let first = event(scope), conflict = event(scope, id: first.id)
+        await #expect(throws: ObservationIssue.duplicateConflict) {
+            _ = try await service.ingest([first, conflict], grant: grant, now: now)
+        }
+        let wrong = event(.init(source: .github, id: UUID()))
+        await #expect(throws: ObservationIssue.invalid) { _ = try await service.ingest([first,wrong], grant: grant, now: now) }
+        #expect(await service.pending().isEmpty)
+        let invalid = ObservationEvent(id: UUID(), scope: scope, subject: UUID(), kind: .appointment,
+            observedAt: now, startsAt: now, endsAt: now)
+        #expect(!invalid.valid)
+        #expect(throws: ObservationIssue.corruptStore) {
+            _ = try ObservationService(storage: ObservationFixtureStore(Data("not-json".utf8)), limit: 4)
+        }
+    }
+
+    @Test func adapterFailureRecordedWithoutRetryAndRevocationDiscardsInflight() async throws {
+        let scope = ObservationScope(source: .gmail, id: UUID()), store = ObservationFixtureStore()
+        let service = try ObservationService(storage: store, limit: 4)
+        _ = try await service.enable(scope: scope, kinds: [.taskChanged])
+        let failure = ObservationFixtureAdapter(scope: scope, events: [], fails: true)
+        await #expect(throws: ObservationIssue.adapter) { _ = try await service.refresh(failure, now: now) }
+        #expect(await failure.count() == 1)
+        let reopened = try ObservationService(storage: store, limit: 4)
+        #expect(await reopened.status(scope).health == .failed)
+        #expect(await reopened.status(scope).failures == 1)
+        let blocking = ObservationBlockingAdapter(scope)
+        let task = Task { try await reopened.refresh(blocking, now: now) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !(await blocking.waiting()) && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(await blocking.waiting())
+        try await reopened.disable(scope: scope)
+        _ = try await reopened.enable(scope: scope, kinds: [.taskChanged])
+        await blocking.resume(event(scope))
+        await #expect(throws: ObservationIssue.staleGrant) { _ = try await task.value }
+        #expect(await reopened.pending().isEmpty)
+    }
+
+    @Test func attentionUsesNoThoughtForDeadlinesAndGroupsConflict() throws {
+        let scope = ObservationScope(source: .calendar, id: UUID())
+        let first = ObservationEvent(id: UUID(), scope: scope, subject: UUID(), kind: .appointment,
+            observedAt: now, startsAt: now.addingTimeInterval(60), endsAt: now.addingTimeInterval(3600))
+        let second = ObservationEvent(id: UUID(), scope: scope, subject: UUID(), kind: .appointment,
+            observedAt: now, startsAt: now.addingTimeInterval(120), endsAt: now.addingTimeInterval(7200))
+        let due = event(scope, kind: .deadline, due: now.addingTimeInterval(120))
+        let result = AttentionEngine().evaluate([first, second, due], now: now)
+        #expect(result.groups.count == 2 && result.processedIDs.count == 3)
+        let conflict = try #require(result.groups.first)
+        #expect(conflict.level == .urgent && conflict.reasons == [.scheduleConflict])
+        #expect(Set(conflict.eventIDs) == [first.id, second.id])
+        #expect(ObservationThoughtPlanner.requests(result).isEmpty)
+        #expect(ObservationActionPlanner.suggestions(result).count == 2)
+    }
+
+    @Test func repeatedProblemsAggregateAndRoutineNeverTriggersThought() throws {
+        let scope = ObservationScope(source: .training, id: UUID()), subject = UUID()
+        let rows = (0..<3).map { offset in ObservationEvent(id: UUID(), scope: scope, subject: subject,
+             kind: .problem, observedAt: now.addingTimeInterval(Double(-offset*3600))) }
+        let quiet = event(scope, kind: .training)
+        let result = AttentionEngine().evaluate(rows + [quiet], now: now)
+        let group = try #require(result.groups.first)
+        #expect(group.eventIDs.count == 3 && group.reasons == [.repeatedProblem])
+        #expect(ObservationThoughtPlanner.requests(result).count == 1)
+        #expect(ObservationActionPlanner.suggestions(result).count == 1)
+        #expect(AttentionEngine().evaluate([quiet,quiet], now: now).processedIDs.isEmpty)
+    }
+}
