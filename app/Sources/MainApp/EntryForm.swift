@@ -18,28 +18,45 @@ struct EntryForm: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(panel.current == nil ? "Новая запись" : "Редактирование").font(.title2.bold())
-                    TextField(panel.draft.isTask ? "Название задачи" : panel.draft.kind.structured ? "Название" : "Текст воспоминания", text: $panel.draft.text, axis: .vertical)
-                        .lineLimit(2...6).textFieldStyle(.roundedBorder)
-                    if panel.draft.kind.structured {
-                        ActivityForm(draft: $panel.draft)
-                    } else {
-                        if !panel.draft.isTask { memoryFields }
-                        Picker("Категория", selection: $panel.draft.category) {
-                            ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.disabled(panel.draft.booking?.related != nil)
+                    DashboardTitle(title: formTitle, subtitle: panel.current == nil ? "Новая запись останется в черновике до проверки." : "Обновление существующей записи.", icon: formIcon)
+                    DashboardCard {
+                        DashboardSection(panel.draft.isTask ? "Что сделать" : "Основное")
+                        TextField(panel.draft.isTask ? "Название задачи" : panel.draft.kind.structured ? "Название" : "Текст воспоминания", text: $panel.draft.text, axis: .vertical)
+                            .lineLimit(2...6).textFieldStyle(.roundedBorder)
                     }
-                    TextField("Источник", text: $panel.draft.source)
-                        .textFieldStyle(.roundedBorder)
-                    DatePicker("Дата сведений", selection: $panel.draft.observed, displayedComponents: [.date, .hourAndMinute])
+                    DashboardCard {
+                        DashboardSection(panel.draft.kind.structured ? "Сведения" : panel.draft.isTask ? "Приоритет и категория" : "Тип и достоверность")
+                        if panel.draft.kind.structured {
+                            ActivityForm(draft: $panel.draft)
+                        } else {
+                            if !panel.draft.isTask { memoryFields }
+                            Picker("Категория", selection: $panel.draft.category) {
+                                ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }.disabled(panel.draft.booking?.related != nil)
+                            if panel.draft.isTask { taskFields }
+                        }
+                    }
                     if panel.draft.isTask {
-                        taskFields
-                        BookingForm(draft: $panel.draft, locked: panel.current?.current?.booking?.fixed == true,
-                                    options: space.records.filter { $0.id != panel.current?.id &&
-                                        $0.current?.isTask == true && $0.current?.sensitivity == panel.draft.sensitivity })
+                        DashboardCard {
+                            DashboardSection("Время и расписание")
+                            BookingForm(draft: $panel.draft, locked: panel.current?.current?.booking?.fixed == true,
+                                        options: space.records.filter { $0.id != panel.current?.id &&
+                                            $0.current?.isTask == true && $0.current?.sensitivity == panel.draft.sensitivity })
+                        }
                     }
-                    if panel.draft.rules == nil { privacy }
-                }.padding(20)
+                    DashboardCard {
+                        DashboardSection("Происхождение")
+                        TextField("Источник", text: $panel.draft.source)
+                            .textFieldStyle(.roundedBorder)
+                        DatePicker("Дата сведений", selection: $panel.draft.observed, displayedComponents: [.date, .hourAndMinute])
+                    }
+                    if panel.draft.rules == nil {
+                        DashboardCard {
+                            DashboardSection("Приватность и доступ")
+                            privacy
+                        }
+                    }
+                }.padding(16).textFieldStyle(.roundedBorder)
             }
             Divider()
             HStack {
@@ -52,10 +69,31 @@ struct EntryForm: View {
                 Button("Проверить изменения…") { panel.propose(in: space) }
                     .disabled(panel.draft.text.isEmpty || panel.draft.source.isEmpty)
                     .buttonStyle(.borderedProminent).tint(Theme.control)
-            }.padding(16)
+            }.padding(16).background(Theme.rail)
         }.environment(\.timeZone, Intent.zone)
         .onChange(of: panel.draft.sensitivity) { if !allowCloud { panel.draft.audience = nil } }
         .onChange(of: panel.draft.category) { if !allowCloud { panel.draft.audience = nil } }
+    }
+
+    private var formTitle: String {
+        if panel.current != nil { return "Редактирование" }
+        switch panel.draft.kind {
+        case .task: return "Новая задача"
+        case .course: return "Новый предмет"
+        case .job: return "Новая вакансия"
+        case .workout: return "Тренировка"
+        default: return "Новая запись"
+        }
+    }
+
+    private var formIcon: String {
+        switch panel.draft.kind {
+        case .task: return "checklist"
+        case .course: return "graduationcap"
+        case .job: return "briefcase"
+        case .workout: return "figure.wrestling"
+        default: return "bookmark"
+        }
     }
 
     private var memoryFields: some View {
@@ -105,7 +143,6 @@ struct EntryForm: View {
 
     private var privacy: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Divider()
             Picker("Чувствительность", selection: $panel.draft.sensitivity) {
                 ForEach(Sensitivity.allCases.filter { s in
                     if panel.draft.training != nil && s == .ordinary { return false }

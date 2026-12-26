@@ -42,6 +42,8 @@ struct ProviderSettings: View {
                 Text("Вес модели: " + main.local.model.download + ". Для 9B может потребоваться больше свободной памяти; 4B рекомендуется для Mac 16 ГБ.")
                     .font(.caption).foregroundStyle(Theme.secondary)
                 if !main.local.capabilities.ready {
+                    Text(main.local.connectionDetail).font(.callout).foregroundStyle(Theme.warning).textSelection(.enabled)
+                    if let detail = Runtime.shared.diagnostic { Text(verbatim: detail).font(.caption).foregroundStyle(Theme.warning).textSelection(.enabled) }
                     Text("В отдельном терминале: scripts/local.sh pull " + main.local.model.rawValue)
                         .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     Text("Если сервер ещё не работает, сначала запустите scripts/local.sh serve.")
@@ -160,7 +162,7 @@ struct ProviderSettings: View {
                 )).help("Только локальная Связка ключей. Разрешение на Free tier нужно на каждый новый сеанс. Никаких запросов при запуске.")
             }
             if let geminiNotice { Text(geminiNotice).font(.caption).foregroundStyle(Theme.secondary) }
-            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. При отправке Google получит вопрос, выбранные изображения, извлечённый текст и до четырёх предыдущих пар реплик. Прошлые вложения и записи памяти MAIN не передаются. Приложение не может проверить биллинг.")
+            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. При отправке Google получит вопрос, выбранные изображения, извлечённый текст и до 24 предыдущих доступных пар реплик в пределах бюджета запроса. Прошлые вложения и записи памяти MAIN не передаются. Приложение не может проверить биллинг.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Toggle("Подтверждаю Free tier без биллинга и разрешаю этот сеанс чата", isOn: Binding(
                 get: { main.gemini.confirmed }, set: main.gemini.allowFree

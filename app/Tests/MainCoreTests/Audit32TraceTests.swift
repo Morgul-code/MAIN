@@ -74,8 +74,9 @@ import Testing
             }).records
             let context = PersonalContext.retrieve(turn.question, records: records, mode: .cloud, audience: plan.audience)
             #expect(context.ids.count == turn.context, "turn \(turn.n), got \(context.ids.count), clarification \(context.clarification != nil)")
-            let permitted = Array(history.suffix(4)).filter { $0.contextCount == 0 }
-            #expect(permitted.count == turn.history)
+            // Historical trace assertions above remain frozen. Current
+            // replay selects the last four eligible pairs (not slots).
+            let permitted = Array(history.filter { $0.contextCount == 0 && $0.state == .complete }.suffix(4))
             try gate.authorize(plan, question: turn.question, context: context, history: permitted)
             let bytes = try JSONSerialization.data(withJSONObject: ["type": "response.output_text.delta",
                                                                       "delta": turn.excerpt])
@@ -120,11 +121,11 @@ import Testing
             let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
             let turns = try #require(json["input"] as? [[String: String]])
             let queries = turns.filter { $0["role"] == "user" }.compactMap { $0["content"] }
-            #expect(queries == prior.suffix(4).compactMap { $0 } + [question])
+            #expect(queries == Array(prior.compactMap { $0 }.suffix(4)) + [question])
             #expect(!String(decoding: body, as: UTF8.self).contains("Локальное сообщение"))
             prior.append(question)
         }
         let archive = SavedDialogue.eligible(chat, confidential: false)
-        #expect(archive.map(\.question) == prior.suffix(40).compactMap { $0 })
+        #expect(archive.map(\.question) == Array(prior.compactMap { $0 }.suffix(40)))
     }
 }

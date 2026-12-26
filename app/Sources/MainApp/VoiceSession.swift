@@ -66,10 +66,21 @@ enum VoiceError: String, Error {
     var device: String { didSet { defaults.set(device, forKey: "voice.device") } }
     var voice: String { didSet { defaults.set(voice, forKey: "voice.identifier") } }
     var speed: Double { didSet { defaults.set(speed, forKey: "voice.speed") } }
+    // Separate opt-in because it opens the microphone while audio plays.
+    var voiceInterruptionEnabled: Bool { didSet {
+        defaults.set(voiceInterruptionEnabled, forKey: "voice.interruption")
+        if !voiceInterruptionEnabled { stopInterruption() }
+    } }
+    private(set) var monitoringInterruption = false
 
     private(set) var conversational = false
     @ObservationIgnored var onSend: (@MainActor () -> Void)?
     @ObservationIgnored var onListen: (@MainActor () -> Void)?
+    @ObservationIgnored var onBargeIn: (@MainActor () -> Void)?
+    @ObservationIgnored private var meter: (any InterruptionInput)?
+    @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var meterDrain: Task<Void, Never>?
+    private let makeMeter: @MainActor () -> any InterruptionInput
     @ObservationIgnored private var sendAfterFinish = false
     private let defaults: UserDefaults
     private let makeInput: @MainActor () -> any DictationInput
@@ -84,9 +95,11 @@ enum VoiceError: String, Error {
     @ObservationIgnored private var submittedDictation = false
 
     init(defaults: UserDefaults = .standard, makeInput: @escaping @MainActor () -> any DictationInput = { MacDictation() },
-         output: any SpeechOutput = MacSpeech(), limit: Duration = .seconds(45), timeout: Duration = .seconds(10)) {
+         output: any SpeechOutput = MacSpeech(), limit: Duration = .seconds(45), timeout: Duration = .seconds(10),
+         makeMeter: @escaping @MainActor () -> any InterruptionInput = { BargeInCapture() }) {
         self.defaults = defaults
         self.makeInput = makeInput
+        self.makeMeter = makeMeter
         self.output = output
         self.limit = limit
         self.timeout = timeout
@@ -96,27 +109,32 @@ enum VoiceError: String, Error {
         playback = Playback(rawValue: defaults.string(forKey: "voice.playback") ?? "") ?? .dictated
         microphoneEnabled = defaults.object(forKey: "voice.input") as? Bool ?? true
         muted = defaults.bool(forKey: "voice.muted")
+        voiceInterruptionEnabled = defaults.bool(forKey: "voice.interruption")
         voice = defaults.string(forKey: "voice.identifier") ?? ""
         device = defaults.string(forKey: "voice.device") ?? ""
         let rate = defaults.double(forKey: "voice.speed")
         speed = (0.6...1.4).contains(rate) ? rate : 1
     }
 
-    func begin(in chat: Dialogue, conversationMode: Bool = false) {
+    func begin(in chat: Dialogue, conversationMode: Bool = false, reviewBeforeSend: Bool = false) {
         guard microphoneEnabled, !capturing else { return }
         stop()
         chat.stop()
-        conversational = conversationMode
+        conversational = conversationMode && !reviewBeforeSend
         let draft = chat.draft, attachments = chat.attachments
         notice = nil
         phase = .preparing
         let id = generation, conversation = chat.conversationID
         let source = makeInput()
-        source.detectsPauses = conversationMode
+        source.detectsPauses = conversationMode || reviewBeforeSend
         input = source
         schedule(timeout: timeout)
+        let drain = meterDrain
         recognition = Task { [weak self, device] in
             do {
+                await drain?.value
+                try Task.checkCancellation()
+                guard self?.generation == id else { return }
                 let text = try await source.recognize(device: device) { [weak self] in
                     guard let self, generation == id, phase == .preparing else { return }
                     phase = .recording
@@ -134,6 +152,9 @@ enum VoiceError: String, Error {
                 if let last = chat.draft.last, !last.isWhitespace { chat.draft += " " }
                 chat.draft += text
                 preview = true
+                if reviewBeforeSend && !send {
+                    notice = "Перебивание: проверьте новую реплику перед отправкой."
+                }
                 if send { onSend?() }
             } catch {
                 guard let self, generation == id else { return }
@@ -180,6 +201,7 @@ enum VoiceError: String, Error {
     }
 
     func stopSpeaking() {
+        stopInterruption()
         expectedPrompt = nil
         submittedDictation = false
         if phase == .speaking {
@@ -233,12 +255,14 @@ enum VoiceError: String, Error {
             piper.start(spoken, speed: speed, speaker: speaker) { [weak self] in
                 guard let self, generation == id else { return }
                 rendering = false
+                startInterruption(id: id)
             } finished: { [weak self] in
                 guard let self, generation == id else { return }
                 playbackEnded()
             } failed: { [weak self] began in
                 guard let self, generation == id else { return }
                 rendering = false
+                stopInterruption()
                 if began || conversational {
                     conversational = false
                     phase = .idle
@@ -260,8 +284,55 @@ enum VoiceError: String, Error {
     }
 
     private func playbackEnded() {
+        stopInterruption()
         phase = .idle
         if conversational { onListen?() }
+    }
+
+    private func startInterruption(id: UUID) {
+        guard voiceInterruptionEnabled, conversational, microphoneEnabled, !muted,
+              phase == .speaking, meter == nil, onBargeIn != nil else { return }
+        let source = makeMeter()
+        meter = source
+        monitoringInterruption = true
+        let previous = meterDrain
+        meterTask = Task { [weak self, device] in
+            do {
+                await previous?.value
+                try Task.checkCancellation()
+                guard let self, generation == id, phase == .speaking,
+                      conversational, voiceInterruptionEnabled, meter === source else { return }
+                try await source.start(device: device, triggered: { [weak self] in
+                    guard let self, generation == id, phase == .speaking,
+                          conversational, voiceInterruptionEnabled, meter === source else { return }
+                    stop()
+                    onBargeIn?()
+                }, failed: { [weak self] in
+                    guard let self, generation == id, meter === source else { return }
+                    stop()
+                    notice = "Перебивание недоступно. Разговор остановлен."
+                })
+            } catch {
+                guard let self, generation == id, meter === source else { return }
+                stop()
+                notice = "Перебивание недоступно. Разговор остановлен."
+            }
+        }
+    }
+
+    private func stopInterruption() {
+        meterTask?.cancel()
+        meterTask = nil
+        monitoringInterruption = false
+        if let source = meter {
+            meter = nil
+            source.cancel()
+            let previous = meterDrain
+            meterDrain = Task {
+                await previous?.value
+                await source.stop()
+            }
+        }
     }
 
     private func speakSystem(_ spoken: String, id: UUID) {
@@ -270,7 +341,9 @@ enum VoiceError: String, Error {
                 guard let self, generation == id else { return }
                 playbackEnded()
             }
+            startInterruption(id: id)
         } catch {
+            stopInterruption()
             phase = .idle
             notice = VoiceError.voice.rawValue
         }

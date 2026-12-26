@@ -9,6 +9,7 @@ import MainCore
         Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(".local")
     }
     private var process: Process?
+    private(set) var diagnostic: String?
     var running: Bool { process?.isRunning == true }
 
     // Only the instance launched from the pinned binary may handle embeddings.
@@ -35,7 +36,11 @@ import MainCore
 
     func start() async throws {
         if process?.isRunning == true { return }
-        guard installed else { throw Failure.localMissing }
+        diagnostic = nil
+        guard installed else {
+            diagnostic = "Не найден исполняемый .local/bin/ollama рядом с этой сборкой MAIN. Проверьте каталог проекта."
+            throw Failure.localMissing
+        }
         let root = Self.root
         let binary = root.appendingPathComponent("bin/ollama")
         let verified = await Task.detached {
@@ -44,7 +49,15 @@ import MainCore
             return digest == "5efe05966431fa3236c272fb8d78268fdad9f7bd0475a6ec4555a25b804829c7"
         }.value
         try Task.checkCancellation()
-        guard verified else { throw Failure.localMissing }
+        guard verified else {
+            diagnostic = "Установленная версия Ollama не совпадает с закреплённой контрольной суммой."
+            throw Failure.localMissing
+        }
+        // New worktrees may be missing only these runtime directories.
+        // Do not touch the installed weights or change the executable.
+        for directory in ["home", "tmp", "models"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(directory), withIntermediateDirectories: true)
+        }
         let runner = Process()
         runner.executableURL = binary
         runner.currentDirectoryURL = root
@@ -62,7 +75,11 @@ import MainCore
         runner.standardOutput = FileHandle.nullDevice
         runner.standardError = FileHandle.nullDevice
         runner.standardInput = FileHandle.nullDevice
-        try runner.run()
+        do { try runner.run() }
+        catch {
+            diagnostic = "Не удалось запустить закреплённый Ollama. Проверьте разрешения запуска и каталог .local."
+            throw error
+        }
         process = runner
     }
     func stop() {

@@ -71,6 +71,14 @@ struct ChatRail: View {
                 ScrollView {
                     let entries = main.archive.filter { $0.matches(query) }
                     LazyVStack(alignment: .leading, spacing: 4) {
+                        if !main.chat.exchanges.isEmpty && !main.archive.contains(where: { $0.id == main.chat.conversationID }) && query.isEmpty {
+                            Button { main.libraryOpen = false } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: String((main.chat.exchanges.first?.prompt ?? "Текущий чат").prefix(80))).lineLimit(2)
+                                    Text("Текущий · ещё не в архиве").font(.caption2).foregroundStyle(Theme.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                            }.background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                        }
                         ForEach(entries) { item in
                             HStack(spacing: 4) {
                                 Button {
@@ -100,7 +108,7 @@ struct ChatRail: View {
                     let auto = main.workspace?.autoArchiveChat == true
                     Label(auto ? "Автосохранение вкл." : "Сохранить вручную", systemImage: auto ? "checkmark.shield" : "tray.and.arrow.down")
                         .foregroundStyle(auto ? Theme.accent : Theme.secondary).font(.callout)
-                }.help("Только обычные завершённые ответы. Настроить хранение на Mac.")
+                }.help("Обычные завершённые ответы и локальные квитанции новых задач. Настроить хранение на Mac.")
             } else {
                 Text(main.confidential ? "Приватный чат · история отключена" : main.workspace == nil ? "Архив недоступен" : "Архив отключён")
                     .foregroundStyle(Theme.secondary).font(.callout)
@@ -134,7 +142,7 @@ struct ChatRail: View {
             Button("Отмена", role: .cancel) {}
             Button("Открыть", role: main.chat.hasDraft ? .destructive : nil) { main.switchChat(to: item.id) }
         } message: { _ in
-            Text("Несохранённые реплики, черновик и вложения будут заменены. Открытие происходит на Mac. Следующий запрос может включать до четырёх предыдущих пар реплик выбранного чата.")
+            Text("Несохранённые реплики, черновик и вложения будут заменены. Открытие происходит на Mac. Следующий запрос может включать ограниченное число предыдущих доступных пар реплик выбранного чата.")
         }
     }
 
@@ -183,7 +191,7 @@ struct ArchiveView: View {
                 Text(main.mode.rawValue).foregroundStyle(Theme.secondary)
                 Spacer()
                 Button("Сохранить текущий…") { main.savingHistory = true }
-                    .disabled(SavedDialogue.eligible(main.chat, confidential: main.confidential).isEmpty)
+                    .disabled(SavedDialogue.stored(main.chat, confidential: main.confidential).isEmpty)
                 Button("Готово") { main.historyOpen = false }.keyboardShortcut(.cancelAction)
             }
             Toggle("Автосохранение обычных диалогов на Mac", isOn: Binding(
@@ -195,7 +203,7 @@ struct ArchiveView: View {
                     } catch { main.archiveMessage = Client.describe(error) }
                 }
             )).disabled(main.confidential || main.locked)
-            Text("30 дней · 20 чатов · 4 МБ. Только завершённые обычные ответы, миниатюры и текст файлов. Команды, личный контекст и черновики исключены.")
+            Text("30 дней · 20 чатов · 4 МБ. Завершённые обычные ответы, миниатюры, текст файлов и квитанции новых задач. Квитанции не передаются модели; личный контекст и черновики исключены.")
                 .font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(alignment: .top, spacing: 16) {
@@ -272,7 +280,7 @@ struct ArchiveView: View {
                 } catch { main.archiveMessage = Client.describe(error) }
             }
         } message: {
-            Text("Войдут миниатюры, извлечённые тексты, обычные завершённые ответы и ваши вопросы из последних 40 обменов. Команды, персонализированные ответы и приватные диалоги исключены. Срок хранения — 30 дней.")
+            Text("Войдут миниатюры, извлечённые тексты, обычные завершённые ответы, локальные квитанции новых задач и ваши вопросы из последних 40 допустимых обменов. Квитанции не будут отправлены модели. Персонализированные ответы и приватные диалоги исключены. Срок хранения — 30 дней.")
         }
         .alert("Название чата", isPresented: $renaming) {
             TextField("Название", text: $renameText)
@@ -295,7 +303,7 @@ struct ArchiveView: View {
                 resumeTarget = nil
             }
         } message: {
-            Text("Текущий черновик и несохранённая переписка будут заменены. Восстановление не отправляет запрос. При следующей отправке выбранная модель может получить до четырёх предыдущих пар реплик из этого чата. Для Gemini используйте только неперсональный текст.")
+            Text("Текущий черновик и несохранённая переписка будут заменены. Восстановление не отправляет запрос. При следующей отправке выбранная модель может получить ограниченное число предыдущих доступных пар реплик из этого чата. Для Gemini используйте только неперсональный текст.")
         }
         .alert("Удалить сохранённую беседу?", isPresented: $main.deletingHistory) {
             Button("Отмена", role: .cancel) {}

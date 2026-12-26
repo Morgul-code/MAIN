@@ -24,13 +24,13 @@ struct VoiceControls: View {
                     voice.notice = "Сначала отправьте или уберите черновик и вложения."
                 } else if !main.chat.provider.capabilities.ready || main.mode == .demo {
                     voice.notice = "Для разговора подключите модель."
-                } else { main.voiceConsent.toggle() }
+                } else { main.listenAgain() }
             } label: {
                 Image(systemName: voice.conversational ? "phone.down.fill" : "waveform")
             }
             .buttonStyle(RoundButton(highlighted: voice.conversational))
             .disabled(!voice.conversational && main.locked)
-            .help(voice.conversational ? "Завершить разговор (Esc)" : "Разговор с MAIN · Piper (⇧⌘V)")
+            .help(voice.conversational ? "Завершить разговор (Esc)" : "Начать разговор · текст отправляется выбранной модели (⇧⌘V)")
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .accessibilityLabel(voice.conversational ? "Завершить разговор" : "Начать разговор")
             Button { main.toggleDictation() } label: {
@@ -86,6 +86,9 @@ struct VoiceStatus: View {
                 Label(voice.conversational ? "Слушаю · отправлю после паузы" : "Идёт запись · до 45 с", systemImage: "record.circle.fill").foregroundStyle(Theme.warning)
                 if !voice.conversational { Button("В черновик  ⇧⌘R") { voice.finish() }.buttonStyle(.link) }
             case .speaking:
+                if voice.monitoringInterruption {
+                    Label("Слушаю перебивание", systemImage: "mic.fill").foregroundStyle(Theme.warning)
+                }
                 Label(voice.rendering ? "Синтез речи на Mac…" : "MAIN говорит · Esc для остановки", systemImage: "waveform")
                 if let notice = voice.notice { Text(notice).foregroundStyle(Theme.warning) }
             case .idle:
@@ -129,6 +132,10 @@ struct VoiceSettings: View {
             ScrollView {
             VStack(alignment: .leading, spacing: 14) {
             Toggle("Разрешить диктовку и разговор", isOn: $voice.microphoneEnabled)
+            Toggle("Перебивать голосом (эксперимент)", isOn: $voice.voiceInterruptionEnabled)
+                .disabled(!voice.microphoneEnabled)
+            Text("Только во время явно запущенного разговора. Рекомендуются наушники: пока нет проверенного подавления эха. После перебивания новая реплика остаётся в черновике до отправки.")
+                .font(.caption).foregroundStyle(Theme.secondary)
             Picker("Микрофон", selection: $voice.device) {
                 Text("Системный").tag("")
                 ForEach(devices, id: \.uniqueID) { device in
@@ -138,7 +145,7 @@ struct VoiceSettings: View {
                     Text("Устройство отключено").tag(voice.device)
                 }
             }.disabled(!voice.microphoneEnabled)
-            Text("⇧⌘R — диктовка на Mac. Ещё раз — в черновик. Стрелка отправки завершает запись и отправляет текст. Для разговора выберите Piper и нажмите волну в чате. Esc выключает микрофон.")
+            Text("⇧⌘R — диктовка на Mac. Ещё раз — в черновик. Стрелка отправки завершает запись и отправляет текст. Выберите Piper и нажмите волну, чтобы начать разговор; текст отправляется выбранной модели после паузы. Esc выключает микрофон. Скажите «говори чуть быстрее» или «говори помедленнее» для настройки скорости.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Divider()
             Picker("Движок", selection: $voice.engine) {

@@ -20,7 +20,7 @@ case "${1:-serve}" in
             *) echo "Выберите одну из разрешённых локальных моделей" >&2; exit 64 ;;
         esac
         manifest="$OLLAMA_MODELS/manifests/registry.ollama.ai/library/${model%%:*}/${model#*:}"
-        if [[ -f "$manifest" ]] && [[ "$(shasum -a 256 "$manifest" | awk '{print $1}')" == "$digest" ]]; then
+        if python3 -B scripts/verify_local_model.py "$OLLAMA_MODELS" "$manifest" "$digest"; then
             echo "MAIN: проверенная модель $model уже установлена."; exit 0
         fi
         # The public manifest must match before a large download. Do not
@@ -33,8 +33,7 @@ case "${1:-serve}" in
             echo "Публичный тег изменился. Установка остановлена до проверки новой версии." >&2; exit 1
         }
         "$root/bin/ollama" pull "$model"
-        actual="$(shasum -a 256 "$manifest" | awk '{print $1}')"
-        if [[ "$actual" != "$digest" ]]; then
+        if ! python3 -B scripts/verify_local_model.py "$OLLAMA_MODELS" "$manifest" "$digest"; then
             echo "Версия модели отличается от проверенного манифеста; MAIN не будет её использовать." >&2; exit 1
         fi
         echo "MAIN: проверенная модель $model установлена."

@@ -186,6 +186,7 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
         main.workspace = space
         main.chat.reset(to: provider)
+        try space.setAutoRememberOrdinary(false)
         let phrase = "Ну вот пусть как факт будет что после отпуска я буду заниматься языком в 8 вечера"
         main.chat.draft = phrase
         main.submit()

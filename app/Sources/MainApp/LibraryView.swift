@@ -140,10 +140,17 @@ struct LibraryView: View {
                     ForEach(Sensitivity.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }.labelsHidden()
                 if panel.section == .tasks {
+                    Toggle("Простые задачи без подтверждения", isOn: Binding(
+                        get: { space.autoCreateSimpleTasks }, set: { enabled in
+                            do { try space.setAutoCreateSimpleTasks(enabled) }
+                            catch { panel.message = Client.describe(error) }
+                        }
+                    )).disabled(main.confidential || space.networked)
+                    .help("Создание одной явно названной задачи без даты или времени сохраняется только на Mac. Планы, изменения и удаления по-прежнему проверяются.")
                     Button("Разбор задач") { panel.select(nil); summary = true; panel.message = nil }
                         .buttonStyle(.bordered)
                 }
-                if panel.section == .jobs || panel.section == .sport {
+                if [.jobs,.sport,.study,.memories].contains(panel.section) {
                     Button("Сводка") { panel.select(nil); summary = true; panel.message = nil }
                         .buttonStyle(.bordered)
                 }
@@ -182,6 +189,10 @@ struct LibraryView: View {
                 TaskTriageView(main: main, panel: panel, space: space)
             } else if panel.section == .jobs || panel.section == .sport {
                 ModuleReviewView(main: main, panel: panel, space: space)
+            } else if panel.section == .study {
+                StudyOverviewView(main: main, panel: panel, space: space)
+            } else if panel.section == .memories {
+                MemoryOverviewView(main: main, panel: panel, space: space)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: panel.section == .tasks ? "checklist" : "books.vertical")

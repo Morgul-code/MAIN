@@ -53,6 +53,7 @@ private struct Replica: Codable {
     // Legacy 0.x preference retained for decoding older profiles, not used by the composer.
     var geminiPreviewEverySend: Bool?
     var autoArchiveChat: Bool?
+    var autoCreateSimpleTasks: Bool?
     var autoRememberOrdinary: Bool?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
@@ -178,8 +179,9 @@ private struct Replica: Codable {
     package var preferredGeminiModel: GeminiProbe.Model { replica.geminiModel.flatMap(GeminiProbe.Model.init(rawValue:)) ?? .lite }
     package var geminiLoadSavedKey: Bool { replica.geminiLoadSavedKey ?? false }
     package var geminiPreviewEverySend: Bool { replica.geminiPreviewEverySend ?? false }
-    package var autoArchiveChat: Bool { replica.autoArchiveChat ?? false }
-    package var autoRememberOrdinary: Bool { replica.autoRememberOrdinary ?? false }
+    package var autoCreateSimpleTasks: Bool { replica.autoCreateSimpleTasks ?? true }
+    package var autoArchiveChat: Bool { replica.autoArchiveChat ?? true }
+    package var autoRememberOrdinary: Bool { replica.autoRememberOrdinary ?? true }
     package var lastSync: Date? { replica.lastSync }
     package var queue: [PendingWrite] { replica.pending }
     package var grants: Grants { replica.grants }
@@ -225,6 +227,34 @@ private struct Replica: Codable {
         var copy = replica
         copy.geminiPreviewEverySend = enabled
         try persist(copy)
+    }
+
+    package func setAutoCreateSimpleTasks(_ enabled: Bool) throws {
+        guard !busy, approval == nil, !networked else { throw DomainError.pending }
+        var copy = replica
+        copy.autoCreateSimpleTasks = enabled
+        try persist(copy)
+    }
+
+    /// The local deterministic command is the only authority for auto-create.
+    /// No model-provided mutation, edits, deletes, dates or external operation.
+    package func autoCreateSimpleTask(_ source: String, confidential: Bool, now: Date = Date()) throws -> ActionReceipt? {
+        guard autoCreateSimpleTasks, !confidential, !networked, !busy, approval == nil,
+              let d = SimpleTaskCommand.draft(source, now: now) else { return nil }
+        guard grants.tasks, !grants.blockedWrites.contains(d.category) else { throw DomainError.forbidden }
+        guard !records.contains(where: { $0.current?.isTask == true && $0.current?.active == true && $0.current?.text.normalized == d.text.normalized }) else {
+            throw DomainError.duplicate
+        }
+        let op = Mutation(.createTask, data: d, origin: .dialogue)
+        var projected = state(for: op)
+        let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
+        try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants, key: keys.service, now: now)
+        projected.records.removeAll { $0.current?.rules != nil }
+        var copy = replica
+        copy.personal = projected
+        try persist(copy)
+        generation += 1
+        return ActionReceipt(op, .device)
     }
 
     package func setAutoArchiveChat(_ enabled: Bool) throws {
@@ -765,7 +795,7 @@ private struct Replica: Codable {
     // No implicit replay, external sync or attachment to provider requests.
     package func autoArchive(_ chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
         guard autoArchiveChat, !confidential, !busy, approval == nil,
-              !SavedDialogue.eligible(chat, confidential: confidential).isEmpty else { return }
+              !SavedDialogue.stored(chat, confidential: confidential).isEmpty else { return }
         try updateArchive(chat, confidential: confidential, now: now, duplicateIsError: false)
     }
 

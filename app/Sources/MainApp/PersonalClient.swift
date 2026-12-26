@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import MainCore
 import MainDomain
 import Observation
@@ -69,7 +70,7 @@ import Observation
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return nil }
         var check = conversation
-        guard !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
+        guard ChatHistoryCommand.match(question) == nil, SimpleTaskCommand.draft(question) == nil, VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
               ModuleReviewQuery.match(question) == nil, !WeekReview.isRequest(question),
               !Dialogue.statusQuery(question), PersonalContext.exactQuery(question) == nil,
               !PersonalContext.explicitRecall(question), PersonalContext.candidateQuery(question) == nil,
@@ -83,7 +84,7 @@ import Observation
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
         if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
-        if DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.draft(chat.draft) != nil || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -96,6 +97,28 @@ import Observation
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         voice.willSubmit(question)
+        if chat.attachments.isEmpty, let command = ChatHistoryCommand.match(question) {
+            switch command {
+            case .copy:
+                let transcript = chat.transcript
+                guard !transcript.isEmpty else { chat.localReply(question, "Пока нет сообщений для копирования."); return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(transcript, forType: .string)
+                chat.localReply(question, "Текущий чат скопирован в буфер обмена, с разделением реплик.")
+            case .status:
+                if confidential { chat.localReply(question, "Приватный чат не записывается в архив."); return }
+                guard let space = workspace else { chat.localReply(question, "Локальный архив недоступен."); return }
+                let exists = space.history(for: chat, confidential: false).contains { $0.id == chat.conversationID }
+                let enabled = space.autoArchiveChat ? "Автосохранение включено." : "Автосохранение выключено."
+                chat.localReply(question, enabled + (exists ? " Этот чат есть в левой панели." : " Пока архивной записи нет. Обычная завершённая переписка сохраняется, приватные и защищённые ответы не добавляются."))
+            }
+            return
+        }
+        if chat.attachments.isEmpty, let rate = VoiceRateCommand.rate(question, current: voice.speed) {
+            voice.speed = rate
+            chat.localReply(question, "Скорость речи · " + String(Int((rate * 100).rounded())) + "%.")
+            return
+        }
         if DayBrief.isRequest(question) {
             conversation = Conversation()
             guard mode != .demo, let workspace else {
@@ -182,11 +205,27 @@ import Observation
             chat.localReply(question, reply.answer, sources: reply.sources)
             return
         }
+        if chat.attachments.isEmpty, mode != .demo, !inLab, let space = workspace,
+           space.autoCreateSimpleTasks, SimpleTaskCommand.draft(question) != nil {
+            do {
+                if let receipt = try space.autoCreateSimpleTask(question, confidential: confidential) {
+                    chat.invalidatePersonalContext(preserveTaskReceipts: true)
+                    let saved = space.record(receipt.target)
+                    conversation.committed(saved, confidential: confidential)
+                    let title = saved?.current?.text ?? "Задача"
+                    chat.localReply(question, "Сохранено только на Mac · " + title, receipt: receipt)
+                    return
+                }
+            } catch {
+                chat.localReply(question, Client.describe(error) + " Ничего не добавлено.")
+                return
+            }
+        }
         if NaturalFactRequest.matches(question), mode != .demo, let space = workspace, space.autoRememberOrdinary {
             do {
                 if let receipt = try space.autoRememberExplicit(question, confidential: confidential) {
                     conversation = Conversation()
-                    chat.invalidatePersonalContext()
+                    chat.invalidatePersonalContext(preserveTaskReceipts: true)
                     chat.localReply(question, "Запомнено только на Mac · точная фраза владельца.", receipt: receipt)
                     return
                 }
@@ -206,7 +245,12 @@ import Observation
             extractProposal()
             return
         }
-        let intent = conversation.interpret(question, records: records, confidential: confidential)
+        let intent: Intent
+        if let simple = SimpleTaskCommand.draft(question) {
+            var d = simple
+            if !confidential { d.sensitivity = .ordinary }
+            intent = .propose(.init(.createTask, data: d, origin: .dialogue))
+        } else { intent = conversation.interpret(question, records: records, confidential: confidential) }
         switch intent {
         case .chat:
             if let action = ActionRequest.classify(question) {
@@ -461,7 +505,7 @@ import Observation
             } else {
                 result = pendingPrompt == nil ? title : [title, details, hint].filter { !$0.isEmpty }.joined(separator: "\n")
             }
-            chat.invalidatePersonalContext()
+            chat.invalidatePersonalContext(preserveTaskReceipts: op.verb.creating)
             let saved = workspace.record(op.target)
             conversation.committed(pendingPrompt != nil && delivery != .queued ? saved : nil, confidential: confidential)
             panel.select(saved)

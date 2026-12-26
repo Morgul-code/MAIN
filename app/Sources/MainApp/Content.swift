@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import MainCore
 import MainDomain
 
@@ -6,6 +7,9 @@ struct Content: View {
     @Bindable var main: Client
     @Environment(\.dismissWindow) private var dismissWindow
     @FocusState private var focused: Bool
+    @State private var copied = false
+    @State private var workPair = DualChatPair()
+    @State private var workPairOpen = false
     private var chat: Dialogue { main.chat }
     private var status: Capabilities { chat.provider.capabilities }
 
@@ -32,6 +36,7 @@ struct Content: View {
             }
             Button("Продолжить работу", role: .cancel) {}
         }
+        .sheet(isPresented: $workPairOpen) { DualChatView(pair: workPair, namespace: main.profileNamespace) }
         .sheet(isPresented: $main.voiceSettings) { VoiceSettings(voice: main.voice) }
         .sheet(isPresented: $main.historyOpen) {
             if let space = main.workspace { ArchiveView(main: main, space: space) }
@@ -106,8 +111,7 @@ struct Content: View {
             composer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RadialGradient(colors: [Color.indigo.opacity(0.16), Theme.background],
-            center: .top, startRadius: 10, endRadius: 600))
+        .background { CyberBackdrop() }
         .modifier(AttachmentInput(main: main))
     }
 
@@ -117,7 +121,7 @@ struct Content: View {
                 Text(verbatim: main.archive.first(where: { $0.id == chat.conversationID })?.displayTitle ??
                      chat.exchanges.first?.prompt ?? "Новый чат")
                     .font(.headline).lineLimit(1)
-                Text(main.confidential ? "Приватный режим" : main.mode == .demo ? "Диагностика" :
+                Text(copied ? "Скопировано" : main.confidential ? "Приватный режим" : main.mode == .demo ? "Диагностика" :
                      main.busy ? "Подключение…" : status.ready ? status.model : "Нет подключения")
                     .foregroundStyle(Theme.secondary).font(.caption).lineLimit(1)
             }
@@ -153,6 +157,13 @@ struct Content: View {
                 }.padding(.horizontal, 12).frame(height: 34)
                     .background(Color.white.opacity(0.055), in: Capsule())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(main.locked || main.confidential).help("Выбрать модель")
+            Menu {
+                Button("Рабочая пара…") { workPairOpen = true }.disabled(main.confidential || main.inLab || main.locked)
+                Button("Копировать весь чат") { copyText(chat.transcript) }.disabled(chat.exchanges.isEmpty)
+            } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Рабочая пара и копирование")
+                .help("Рабочая пара и копирование")
             Button { chat.draft = "/помощь"; send() } label: { Image(systemName: "questionmark") }
                 .buttonStyle(RoundButton()).help("Примеры диалогов и команд MAIN")
                 .disabled(main.locked || chat.hasDraft).accessibilityLabel("Команды")
@@ -198,7 +209,7 @@ struct Content: View {
         case .local: return "Модель работает на этом Mac. Переписка остаётся здесь."
         case .demo: return "Демо без ИИ. Ответы подготовлены заранее."
         case .cloud: return "Запросы отправляются в OpenAI и используют лимит ChatGPT."
-        case .gemini: return "Gemini получит вопрос, выбранные вложения и до четырёх предыдущих пар реплик. Личная память не передаётся."
+        case .gemini: return "Gemini получит вопрос, выбранные вложения и до 24 предыдущих доступных пар реплик (в пределах бюджета запроса). Личная память не передаётся."
         }
     }
 
@@ -237,9 +248,14 @@ struct Content: View {
                     ForEach(chat.exchanges) { item in
                         VStack(alignment: .leading, spacing: 20) {
                             AttachmentStrip(files: item.attachments)
-                            Text(verbatim: item.prompt).textSelection(.enabled).padding(.horizontal, 17).padding(.vertical, 12)
-                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
-                                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 45)
+                            HStack(alignment: .bottom, spacing: 7) {
+                                Spacer(minLength: 10)
+                                Button { copyText(item.prompt) } label: { Image(systemName: "doc.on.doc").font(.caption) }
+                                    .buttonStyle(.plain).foregroundStyle(Theme.secondary).help("Копировать моё сообщение")
+                                    .accessibilityLabel("Копировать сообщение пользователя")
+                                Text(verbatim: item.prompt).textSelection(.enabled).padding(.horizontal, 17).padding(.vertical, 12)
+                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
+                            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 45)
                             HStack(alignment: .top, spacing: 12) {
                                 Mark().frame(width: 24)
                                 VStack(alignment: .leading, spacing: 8) {
@@ -295,11 +311,14 @@ struct Content: View {
                                         }.font(.caption).foregroundStyle(Theme.secondary)
                                     case .complete:
                                         if !item.withheld && !item.answer.isEmpty {
-                                            Button { main.voice.speak(item.answer) } label: {
-                                                Label("Прочитать вслух", systemImage: "speaker.wave.2")
-                                            }
-                                            .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.secondary)
-                                            .disabled(main.voice.muted || main.locked)
+                                            HStack(spacing: 18) {
+                                                Button { main.voice.speak(item.answer) } label: {
+                                                    Label("Прочитать вслух", systemImage: "speaker.wave.2")
+                                                }.disabled(main.voice.muted || main.locked)
+                                                Button { copyText(item.answer) } label: {
+                                                    Label("Копировать", systemImage: "doc.on.doc")
+                                                }.accessibilityLabel("Копировать ответ модели")
+                                            }.buttonStyle(.plain).font(.caption).foregroundStyle(Theme.secondary)
                                         }
                                     case .failed(let error):
                                         Label(error.message, systemImage: error == .cancelled ? "stop.circle" : "exclamationmark.triangle")
@@ -435,6 +454,17 @@ struct Content: View {
                 Text("↩ Отправить     ⇧↩ Новая строка").lineLimit(1)
             }.padding(.horizontal, 6).font(.system(size: 12)).foregroundStyle(Theme.secondary)
         }.frame(maxWidth: 720).padding(.horizontal, 18).padding(.bottom, 18).padding(.top, 10)
+    }
+
+    private func copyText(_ value: String) {
+        guard !value.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        copied = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
     }
 
     private func send() {

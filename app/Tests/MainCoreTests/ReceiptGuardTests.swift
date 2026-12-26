@@ -8,7 +8,9 @@ struct ReceiptGuardTests {
         "Я уже внес встречу в расписание.",
         "Сохранил факт в память MAIN.",
         "В локальной памяти MAIN пока пусто, записей нет.",
-        "План обновлен."
+        "План обновлен.",
+        "Записал: вымышленный проект.",
+        "Сохранил."
     ])
     func catchesUnverifiedAction(_ text: String) { #expect(ReceiptGuard.unsupported(text)) }
 

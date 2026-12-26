@@ -7,6 +7,7 @@ struct IntegrationView: View {
     let space: Workspace
     @Bindable var hub: Integrations
     @State private var todoistOpen = false
+    @State private var calendarReadOpen = false
 
     var body: some View {
         ScrollView {
@@ -14,7 +15,9 @@ struct IntegrationView: View {
                 Text("Сервисы").font(.title2.bold())
                 Button { todoistOpen = true } label: { Label("Todoist · реальные задачи…", systemImage: "checklist") }
                     .buttonStyle(.borderedProminent).disabled(main.inLab || main.confidential)
-                Text("Todoist доступен только на чтение. Calendar и Gmail ниже пока используют вымышленные данные. Все тестовые разрешения действуют до выхода из MAIN.")
+                Button { calendarReadOpen = true } label: { Label("Календарь Mac · реальные события…", systemImage: "calendar.badge.clock") }
+                    .buttonStyle(.bordered).disabled(main.inLab || main.confidential)
+                Text("Todoist и события из выбранного календаря Mac доступны на чтение. Calendar и Gmail ниже — симуляторы. Их тестовые разрешения действуют до выхода из MAIN.")
                     .foregroundStyle(Theme.secondary)
                 if let preview = hub.pending {
                     review(preview)
@@ -37,6 +40,7 @@ struct IntegrationView: View {
                 }
             }.padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading)
         }.sheet(isPresented: $todoistOpen) { TodoistView(main: main, space: space) }
+            .sheet(isPresented: $calendarReadOpen) { CalendarReadView() }
             .onDisappear { hub.cancel() }
     }
 

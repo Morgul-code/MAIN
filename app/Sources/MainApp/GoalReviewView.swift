@@ -10,52 +10,77 @@ struct GoalReviewView: View {
 
     var body: some View {
         let review = space.goalReview(confidential: main.confidential)
-        DisclosureGroup("Цели · \(review.goals.count)", isExpanded: $expanded) {
+        DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 10) {
                 if !review.available {
-                    Text("Нет доступного подтверждённого снимка.")
+                    DashboardEmpty(title: "Сводка недоступна", subtitle: "Нет доступного подтверждённого снимка.", icon: "lock")
                 } else if review.goals.isEmpty {
-                    Text("Нет доступных записей о целях. Добавьте цель в памяти, затем выделите время для шага.")
+                    DashboardEmpty(title: "Нет целей", subtitle: "Добавьте цель в памяти, затем выделите время для шага.", icon: "target")
                 }
-                ForEach(review.goals.prefix(15)) { goal in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top) {
-                            Text(verbatim: goal.record.current?.text ?? "").font(.headline)
-                                .lineLimit(3)
-                            Spacer()
-                            Button("Открыть") { open(goal.record, isTask: false) }
-                        }
-                        if goal.reviewDue {
-                            Text("Требуется пересмотр цели.").foregroundStyle(Theme.warning)
-                        } else if goal.stepsAvailable {
-                            Text("Выполнено шагов: \(goal.completed)/\(goal.steps.count) · просрочено: \(goal.overdue) · без времени: \(goal.unplanned)")
-                            if goal.staleLinks > 0 {
-                                Text("Прежняя версия цели: \(goal.staleLinks) связей не учтено.").foregroundStyle(Theme.warning)
-                            }
-                            ForEach(goal.steps.prefix(5)) { step in
-                                HStack {
-                                    Image(systemName: step.done ? "checkmark.circle.fill" : step.blocked ? "lock.circle" : "circle")
-                                        .foregroundStyle(step.done ? Theme.accent : Theme.secondary)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(verbatim: step.record.current?.text ?? "")
-                                        Text(step.done ? "Выполнено" : step.blocked ? "Зависимость не подтверждена" :
-                                             step.due.map(Intent.dateText) ?? (step.scheduled ? "Запланировано" : "Без времени"))
-                                            .font(.caption).foregroundStyle(Theme.secondary)
-                                    }
-                                    Spacer()
-                                    Button("Открыть") { open(step.record, isTask: true) }
-                                }
-                            }
-                            if goal.steps.count > 5 { Text("Ещё \(goal.steps.count - 5) учтённых шагов.") }
-                        } else {
-                            Text("Связанные шаги недоступны.")
-                        }
-                    }.padding(9).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
+                ForEach(review.goals.prefix(15)) { goal in goalCard(goal) }
+                if review.goals.count > 15 {
+                    Text("Ещё \(review.goals.count - 15) целей в памяти.").font(.caption).foregroundStyle(Theme.secondary)
                 }
-                if review.goals.count > 15 { Text("Ещё \(review.goals.count - 15) целей в памяти.") }
-                Text("Только учтённые задачи; это не процент достижения цели.").font(.caption).foregroundStyle(Theme.secondary)
+                Text("Только учтённые задачи; это не процент достижения цели.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
             }.padding(.top, 8)
-        }.padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "target").foregroundStyle(Theme.accent)
+                Text("Цели").font(.headline)
+                Spacer(minLength: 0)
+                Text(String(review.goals.count)).foregroundStyle(Theme.secondary).font(.caption.monospacedDigit())
+            }
+        }.padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func goalCard(_ goal: GoalReview.Goal) -> some View {
+        DashboardCard(tint: goal.reviewDue || goal.overdue > 0 ? Theme.warning : Theme.accent, emphasized: goal.reviewDue) {
+            Text(verbatim: goal.record.current?.text ?? "").font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            if goal.reviewDue {
+                DashboardTag(title: "Требуется пересмотр", icon: "arrow.clockwise", tint: Theme.warning)
+            } else if goal.stepsAvailable {
+                HStack {
+                    Text("Связанные шаги").font(.caption).foregroundStyle(Theme.secondary)
+                    Spacer(minLength: 4)
+                    Text("\(goal.completed)/\(goal.steps.count)").font(.headline.monospacedDigit())
+                }
+                DashboardBar(fraction: goal.steps.isEmpty ? 0 : Double(goal.completed)/Double(goal.steps.count))
+                if goal.overdue > 0 {
+                    DashboardTag(title: "Просрочено: \(goal.overdue)", icon: "exclamationmark.triangle", tint: Theme.warning)
+                }
+                if goal.unplanned > 0 {
+                    DashboardTag(title: "Без времени: \(goal.unplanned)", icon: "clock", tint: Theme.secondary)
+                }
+                if goal.staleLinks > 0 {
+                    Text("Прежняя версия цели: \(goal.staleLinks) связей не учтено.")
+                        .font(.caption).foregroundStyle(Theme.warning)
+                }
+                ForEach(goal.steps.prefix(5)) { step in
+                    Button { open(step.record, isTask: true) } label: {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: step.done ? "checkmark.circle.fill" : step.blocked ? "lock.circle" : "circle")
+                                .foregroundStyle(step.done ? Theme.accent : step.blocked ? Theme.warning : Theme.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(verbatim: step.record.current?.text ?? "").font(.callout).multilineTextAlignment(.leading)
+                                Text(step.done ? "Выполнено" : step.blocked ? "Зависимость не подтверждена" :
+                                     step.due.map(Intent.dateText) ?? (step.scheduled ? "Запланировано" : "Без времени"))
+                                    .font(.caption).foregroundStyle(Theme.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)
+                        }.padding(8).background(Theme.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                    }.buttonStyle(.plain)
+                }
+                if goal.steps.count > 5 {
+                    Text("Ещё \(goal.steps.count - 5) учтённых шагов.").font(.caption).foregroundStyle(Theme.secondary)
+                }
+            } else {
+                Text("Связанные шаги недоступны.").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Button { open(goal.record, isTask: false) } label: { Label("Открыть цель", systemImage: "arrow.up.right") }
+                .buttonStyle(.bordered)
+        }
     }
 
     private func open(_ item: Record, isTask: Bool) {

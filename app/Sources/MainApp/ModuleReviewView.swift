@@ -6,107 +6,197 @@ struct ModuleReviewView: View {
     @Bindable var main: Client
     @Bindable var panel: LibraryModel
     let space: Workspace
+    @State private var period: TrainingPeriod = .week
+
+    private enum TrainingPeriod: String, CaseIterable {
+        case week = "7 дней"
+        case previous = "Пред. 7"
+        case month = "30 дней"
+    }
 
     var body: some View {
         let scope = space.moduleReview(confidential: main.confidential)
+        let isCareer = panel.section == .jobs
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if !scope.availableCategories.contains(panel.section == .jobs ? .career : .sport) {
-                    Text("Сводка недоступна").font(.title2.bold())
-                    Text("Нет доступного подтверждённого снимка.").foregroundStyle(Theme.secondary)
-                } else if panel.section == .jobs {
+            VStack(alignment: .leading, spacing: 16) {
+                DashboardTitle(title: isCareer ? "Карьера" : "Тренировки",
+                               subtitle: isCareer ? "От вакансии к следующему шагу." : "Регулярность, нагрузка и восстановление.",
+                               icon: isCareer ? "briefcase" : "figure.wrestling",
+                               tint: isCareer ? Theme.signal : Theme.accent)
+                Button {
+                    panel.start(nil, confidential: main.confidential)
+                } label: {
+                    Label(isCareer ? "Добавить вакансию" : "Записать тренировку", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).tint(Theme.control)
+                if !scope.availableCategories.contains(isCareer ? .career : .sport) {
+                    DashboardEmpty(title: "Сводка недоступна", subtitle: "Нет доступного подтверждённого снимка.", icon: "lock")
+                } else if isCareer {
                     career(CareerReview.make(scope))
                 } else {
                     training(TrainingReview.make(scope))
                 }
-                Button("Добавить запись") { panel.start(nil, confidential: main.confidential) }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }
     }
 
-    private func open(_ item: Record) {
+    private func live(_ item: Record) -> Record? {
         guard let current = space.moduleReview(confidential: main.confidential).records.first(where: {
             $0.id == item.id && $0.revision == item.revision
-        }) else { panel.message = "Запись изменилась или недоступна."; return }
+        }) else { panel.message = "Запись изменилась или недоступна."; return nil }
+        return current
+    }
+
+    private func open(_ item: Record) {
+        guard let current = live(item) else { return }
         panel.select(current)
     }
 
+    private func prepare(_ item: Record) {
+        guard let current = live(item), !space.isQueued(current.id),
+              !main.confidential || current.current?.sensitivity == .device else { return }
+        do { panel.startTask(try Modules.preparation(current, minutes: panel.minutes, records: space.records)) }
+        catch { panel.message = Client.describe(error) }
+    }
+
     private func career(_ review: CareerReview) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Карьера · этапы и сроки").font(.title2.bold())
-            HStack {
-                metric("Активных", review.active)
-                metric("Просрочено", review.overdue)
-                metric("Ближайшие 7 дней", review.dueWithin7)
+        VStack(alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 8, alignment: .top)], spacing: 8) {
+                DashboardMetric(title: "Активных", value: String(review.active), icon: "briefcase")
+                DashboardMetric(title: "Просрочено", value: String(review.overdue), icon: "exclamationmark.triangle", tint: Theme.warning)
+                DashboardMetric(title: "Сроки · 7 дней", value: String(review.dueWithin7), icon: "calendar", tint: Theme.signal)
             }
-            ForEach(Stage.allCases, id: \.self) { stage in
-                HStack { Text(stage.rawValue); Spacer(); Text(String(review.counts[stage] ?? 0)).monospacedDigit() }
+
+            DashboardCard {
+                DashboardSection("Воронка откликов")
+                let stageMax = max(1, review.counts.values.max() ?? 1)
+                ForEach(Stage.allCases, id: \.self) { stage in
+                    VStack(alignment: .leading, spacing: 4) {
+                        let amount = review.counts[stage] ?? 0
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(stage.rawValue).font(.caption).foregroundStyle(Theme.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Text(String(amount)).font(.caption.monospacedDigit().bold())
+                        }
+                        DashboardBar(fraction: Double(amount) / Double(stageMax),
+                                     tint: stage == .interview ? Theme.signal : Theme.accent.opacity(amount == 0 ? 0.3 : 0.9))
+                    }.accessibilityElement(children: .combine)
+                }
+                Divider()
+                Label("Без срока: \(review.noDeadline)", systemImage: "calendar.badge.questionmark")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+                Label("Проверка старше 14 дней или отсутствует: \(review.notRecentlyChecked)", systemImage: "clock")
+                    .font(.caption).foregroundStyle(Theme.secondary)
             }
-            Text("Без срока: \(review.noDeadline) · без свежей отметки проверки (14 дней): \(review.notRecentlyChecked)")
-                .foregroundStyle(Theme.secondary).font(.caption)
-            Divider()
-            Text("На контроле").font(.headline)
-            ForEach(review.positions.prefix(12)) { position in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(verbatim: position.record.current?.text ?? "").font(.headline)
-                        Spacer()
-                        Button("Открыть") { open(position.record) }
-                    }
-                    Text(position.stage.rawValue + " · " + (position.deadline.map(Intent.dateText) ?? "без срока"))
-                    Text("Подтверждённые: " + (position.matched.isEmpty ? "нет совпадений" : position.matched.joined(separator: ", ")))
-                        .foregroundStyle(Theme.accent)
-                    Text("Проверить: " + (position.toCheck.isEmpty ? "нет непроверенных указанных навыков" : position.toCheck.joined(separator: ", ")))
-                        .foregroundStyle(Theme.secondary)
-                }.font(.callout).padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+
+            DashboardSection("На контроле", count: review.positions.count)
+            if review.positions.isEmpty {
+                DashboardEmpty(title: "Нет активных вакансий", subtitle: "Добавьте вакансию или откройте закрытые записи в общем списке.",
+                               icon: "briefcase")
             }
-            if review.positions.count > 12 { Text("Ещё \(review.positions.count - 12) активных записей в списке.") }
-            Text("Только локальные записи и этапы со слов владельца. Точные совпадения с подтверждёнными навыками; отсутствие записи не доказывает отсутствие навыка.")
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(review.positions.prefix(12)) { position in careerCard(position) }
+            }
+            if review.positions.count > 12 {
+                Text("Ещё \(review.positions.count - 12) активных записей в списке.").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Text("Только локальные записи и этапы со слов владельца. Отсутствие подтверждённого навыка не доказывает его отсутствие.")
                 .font(.caption).foregroundStyle(Theme.secondary)
         }
     }
 
-    private func metric(_ title: String, _ amount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(String(amount)).font(.title2.monospacedDigit().bold()).foregroundStyle(Theme.accent)
-            Text(title).font(.caption).foregroundStyle(Theme.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+    private func careerCard(_ position: CareerReview.Position) -> some View {
+        let overdue = position.deadline.map { $0 < Date() } ?? false
+        let tint = overdue ? Theme.warning : position.stage == .interview ? Theme.signal : Theme.accent
+        return DashboardCard(tint: tint, emphasized: overdue || position.stage == .interview) {
+            Text(verbatim: position.record.current?.text ?? "").font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            DashboardTag(title: position.stage.rawValue, icon: "flag", tint: tint)
+            Label(position.deadline.map(Intent.dateText) ?? "Без срока", systemImage: "calendar")
+                .font(.caption).foregroundStyle(overdue ? Theme.warning : Theme.secondary)
+            VStack(alignment: .leading, spacing: 7) {
+                skillLine("Подтверждённые", icon: "checkmark.shield", terms: position.matched,
+                          empty: "Нет совпадений", tint: Theme.accent)
+                skillLine("Проверить", icon: "magnifyingglass", terms: position.toCheck,
+                          empty: "Нет непроверенных указанных навыков", tint: Theme.secondary)
+            }.padding(.top, 2)
+            HStack(spacing: 8) {
+                Button { open(position.record) } label: { Label("Открыть", systemImage: "arrow.up.right") }
+                Spacer(minLength: 0)
+                Button { prepare(position.record) } label: { Text("Подготовиться…") }
+                    .buttonStyle(.borderedProminent).tint(Theme.control)
+                    .disabled(space.isQueued(position.id) || (main.confidential && position.record.current?.sensitivity != .device))
+            }.controlSize(.small)
+        }
+    }
+
+    private func skillLine(_ title: String, icon: String, terms: [String], empty: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(title, systemImage: icon).foregroundStyle(tint).font(.caption.weight(.medium))
+            Text(verbatim: terms.isEmpty ? empty : terms.joined(separator: ", "))
+                .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func training(_ review: TrainingReview) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Борьба · журнал тренировок").font(.title2.bold())
-            HStack {
-                metric("7 дней", review.week.sessions)
-                metric("Предыдущие 7", review.previousWeek.sessions)
-                metric("30 дней", review.month.sessions)
+        VStack(alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 8, alignment: .top)], spacing: 8) {
+                DashboardMetric(title: "Тренировок · 7 дней", value: String(review.week.sessions), icon: "bolt")
+                DashboardMetric(title: "Предыдущие 7 дней", value: String(review.previousWeek.sessions), icon: "clock.arrow.circlepath", tint: Theme.secondary)
+                DashboardMetric(title: "Тренировок · 30 дней", value: String(review.month.sessions), icon: "calendar", tint: Theme.signal)
             }
-            HStack(alignment: .bottom, spacing: 10) {
-                ForEach(review.days) { day in
-                    VStack(spacing: 4) {
-                        Text(String(day.sessions)).font(.caption).monospacedDigit()
-                        RoundedRectangle(cornerRadius: 3).fill(Theme.accent.opacity(0.8))
-                            .frame(height: day.sessions == 0 ? 2 : 56 * CGFloat(day.sessions) / CGFloat(max(1, review.days.map(\.sessions).max() ?? 1)))
-                        Text(String(Planner.dateLabel(day.date).prefix(5))).font(.caption2)
-                    }.frame(maxWidth: .infinity)
-                    .accessibilityLabel(Text(Planner.dateLabel(day.date) + ": \(day.sessions) тренировок"))
+            DashboardCard {
+                DashboardSection("Последние 7 дней")
+                let peak = max(1, review.days.map(\.sessions).max() ?? 1)
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(review.days) { day in
+                        VStack(spacing: 5) {
+                            Text(String(day.sessions)).font(.caption.monospacedDigit().bold())
+                                .foregroundStyle(day.sessions > 0 ? Theme.accent : Theme.secondary)
+                            ZStack(alignment: .bottom) {
+                                RoundedRectangle(cornerRadius: 4).fill(Theme.background.opacity(0.65))
+                                RoundedRectangle(cornerRadius: 4).fill(Theme.accent.opacity(0.85))
+                                    .frame(height: day.sessions == 0 ? 2 : 72 * CGFloat(day.sessions) / CGFloat(peak))
+                            }.frame(height: 72)
+                            Text(String(Planner.dateLabel(day.date).prefix(5)))
+                                .font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                        }.frame(maxWidth: .infinity)
+                        .accessibilityLabel(Text(Planner.dateLabel(day.date) + ": \(day.sessions) тренировок"))
+                    }
                 }
             }
-            period("За 7 дней", review.week)
-            period("За предыдущие 7 дней", review.previousWeek)
-            period("За 30 дней", review.month)
-            Divider()
-            Text("Недавние записи").font(.headline)
-            ForEach(review.recent) { item in
-                if let d = item.current {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
+
+            DashboardCard {
+                DashboardSection("Показатели")
+                Picker("Период", selection: $period) {
+                    ForEach(TrainingPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden()
+                let p: TrainingReview.Period = period == .week ? review.week : period == .previous ? review.previousWeek : review.month
+                periodDetails(p)
+            }
+            DashboardSection("Недавние записи", count: review.recent.count)
+            if review.recent.isEmpty {
+                DashboardEmpty(title: "Нет тренировок за 30 дней", subtitle: "Запишите длительность, приёмы и ощущения после тренировки.",
+                               icon: "figure.wrestling")
+            }
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(review.recent) { item in
+                    if let d = item.current {
+                        DashboardCard {
                             Text(verbatim: d.text).font(.headline)
                             Text(Intent.dateText(d.observed)).font(.caption).foregroundStyle(Theme.secondary)
+                            if let t = d.training {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 5, alignment: .leading)], spacing: 5) {
+                                    if let n = t.minutes { DashboardTag(title: "\(n) мин", icon: "clock") }
+                                    if let n = t.load { DashboardTag(title: "Нагрузка \(n)/10", icon: "bolt", tint: Theme.signal) }
+                                    if let n = t.recovery { DashboardTag(title: "Восст. \(n)/10", icon: "heart", tint: Theme.secondary) }
+                                }
+                                Text(verbatim: t.focus).font(.caption).foregroundStyle(Theme.secondary).lineLimit(2)
+                            }
+                            Button { open(item) } label: { Label("Открыть тренировку", systemImage: "arrow.up.right") }
+                                .buttonStyle(.bordered)
                         }
-                        Spacer()
-                        Button("Открыть") { open(item) }
                     }
                 }
             }
@@ -115,13 +205,26 @@ struct ModuleReviewView: View {
         }
     }
 
-    private func period(_ title: String, _ p: TrainingReview.Period) -> some View {
+    private func periodDetails(_ p: TrainingReview.Period) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            periodRow("Время", value: p.minutes.recorded > 0 ? "\(p.minutes.total) мин" : "Нет данных",
+                      recorded: p.minutes.recorded, sessions: p.sessions, tint: Theme.accent)
+            periodRow("Нагрузка", value: p.load.average.map { String(describing: $0) + "/10" } ?? "Нет данных",
+                      recorded: p.load.recorded, sessions: p.sessions, tint: Theme.signal)
+            periodRow("Восстановление", value: p.recovery.average.map { String(describing: $0) + "/10" } ?? "Нет данных",
+                      recorded: p.recovery.recorded, sessions: p.sessions, tint: Theme.secondary)
+        }
+    }
+
+    private func periodRow(_ title: String, value: String, recorded: Int, sessions: Int, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
-            Text("Записано минут: \(p.minutes.total) · длительность известна для \(p.minutes.recorded)/\(p.sessions)")
-            Text("Средняя нагрузка: " + (p.load.average.map { String(describing:$0) } ?? "нет данных") + " · \(p.load.recorded)/\(p.sessions)")
-            Text("Среднее восстановление: " + (p.recovery.average.map { String(describing:$0) } ?? "нет данных") + " · \(p.recovery.recorded)/\(p.sessions)")
-        }.font(.callout).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+            HStack {
+                Text(title).font(.callout.weight(.medium))
+                Spacer(minLength: 4)
+                Text(value).font(.callout.monospacedDigit().bold()).foregroundStyle(tint)
+            }
+            DashboardBar(fraction: sessions == 0 ? 0 : Double(recorded) / Double(sessions), tint: tint)
+            Text("Заполнено: \(recorded) из \(sessions) тренировок").font(.caption2).foregroundStyle(Theme.secondary)
+        }.accessibilityElement(children: .combine)
     }
 }

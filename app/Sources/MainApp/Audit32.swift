@@ -126,7 +126,7 @@ import MainDomain
                                 && !context.payload.contains("16:00") && !context.payload.contains("Парус"))
                 }
                 stage = "dispatch-\(n)"
-                let history = chat.exchanges.suffix(4).filter { $0.contextCount == 0 && !$0.localOperation && $0.state == .complete }
+                let history = Array(chat.exchanges.filter { $0.contextCount == 0 && !$0.localOperation && $0.state == .complete }.suffix(4))
                 if live { try gate.authorize(plan, question: q, context: context, history: history) }
                 let start = ProcessInfo.processInfo.systemUptime
                 chat.draft = q

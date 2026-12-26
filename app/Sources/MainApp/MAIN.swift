@@ -133,7 +133,15 @@ import MainDomain
         chat = Dialogue(local)
         voice.onSend = { [weak self] in self?.sendRecognition() }
         voice.onListen = { [weak self] in self?.listenAgain() }
-        chat.onReply = { [weak voice] item in voice?.received(item) }
+        voice.onBargeIn = { [weak self] in self?.listenAfterBargeIn() }
+        chat.onReply = { [weak self, weak voice] item in
+            voice?.received(item)
+            guard let self, item.localOperation, item.state == .complete, let space = self.workspace else { return }
+            if item.receipt?.verb == .createTask {
+                do { try space.autoArchive(self.chat, confidential: self.confidential) }
+                catch { self.archiveMessage = Self.describe(error) }
+            }
+        }
     }
 
     // Every recognized turn goes through submit(), including all existing
@@ -171,6 +179,16 @@ import MainDomain
             return
         }
         voice.begin(in: chat, conversationMode: true)
+    }
+
+    func listenAfterBargeIn() {
+        guard foreground(), canDictate, !locked, !chat.hasDraft, !voice.muted,
+              mode != .demo, chat.provider.capabilities.ready else {
+            voice.stop()
+            voice.notice = "Разговор остановлен. Проверьте черновик, модель и звук."
+            return
+        }
+        voice.begin(in: chat, conversationMode: false, reviewBeforeSend: true)
     }
 
     var canDictate: Bool {
@@ -273,11 +291,21 @@ import MainDomain
 
     func connectLocal() async throws {
         if (try? await local.check()) != nil { return }
-        try await Runtime.shared.start()
+        if local.catalogReachable {
+            notice = local.connectionDetail
+            throw Failure.localMissing
+        }
+        do { try await Runtime.shared.start() }
+        catch {
+            notice = Runtime.shared.diagnostic ?? local.connectionDetail
+            throw error
+        }
         for _ in 0..<24 {
             try await Task.sleep(for: .milliseconds(180))
             if (try? await local.check()) != nil { return }
         }
+        notice = local.connectionDetail
+        if let detail = Runtime.shared.diagnostic { notice = detail }
         throw Failure.localMissing
     }
 

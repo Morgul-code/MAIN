@@ -362,7 +362,7 @@ import FoundationNetworking
     func prepare(_ messages: [Turn]) throws -> Prepared {
         guard capabilities.ready else { throw capabilities.problem ?? Failure.denied }
         guard !busy else { throw Failure.busy }
-        guard (1...9).contains(messages.count), messages.count % 2 == 1,
+        guard (1...49).contains(messages.count), messages.count % 2 == 1,
               messages.enumerated().allSatisfy({ index, message in
                   message.role == (index % 2 == 0 ? .user : .assistant) &&
                   !message.content.isEmpty && !message.content.contains(credential) &&

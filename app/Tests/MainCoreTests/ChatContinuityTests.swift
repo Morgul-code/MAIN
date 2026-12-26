@@ -1,0 +1,69 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import MainDomain
+import Testing
+@testable import MainCore
+
+@MainActor private final class ContinuityHTTP: Transport {
+    var requests: [URLRequest] = []
+    var text = "Синтетический ответ."
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        requests.append(request)
+        return Reply(status: 200, body: try JSONSerialization.data(withJSONObject: [
+            "modelVersion": GeminiProbe.Model.lite.rawValue,
+            "candidates": [["finishReason": "STOP", "content": ["role": "model", "parts": [["text": text]]]]]
+        ]))
+    }
+    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws {
+        throw Failure.denied
+    }
+}
+
+@MainActor struct ChatContinuityTests {
+    private func send(_ question: String, _ chat: Dialogue) async throws {
+        chat.draft = question
+        let prepared = try chat.prepareGemini()
+        try chat.approveGemini(prepared)
+        await chat.send()?.value
+        #expect(chat.exchanges.last?.state == .complete)
+    }
+
+    @Test func longGeminiChatKeepsOrdinaryTurnsAcrossLocalReplies() async throws {
+        let http = ContinuityHTTP(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        try provider.configure(key: "synthetic-credential")
+        provider.allowFree(true)
+        let chat = Dialogue(provider)
+        let anchor = "В вымышленном проекте я собираюсь сделать макет маяка."
+        try await send(anchor, chat)
+        for i in 0..<20 {
+            chat.localReply("Локальная команда номер \(i)", "PRIVATE_MARKER \(i)")
+            try await send("Синтетический вопрос \(i)", chat)
+        }
+        chat.draft = "Что я собираюсь сделать?"
+        let prepared = try chat.prepareGemini()
+        #expect(prepared.prompt.contains(anchor))
+        #expect(!prepared.prompt.contains("PRIVATE_MARKER") && !prepared.prompt.contains("Локальная команда"))
+        #expect(prepared.prompt.contains("Синтетический вопрос 0"))
+        #expect(prepared.prompt.utf8.count <= 32_000)
+        #expect(chat.transcript.contains(anchor) && chat.transcript.contains("MAIN (на Mac):") &&
+                chat.transcript.contains("Модель (") && chat.transcript.contains("PRIVATE_MARKER"))
+        try provider.configure(key: "different-fixture-credential")
+        provider.allowFree(true)
+        chat.draft = "Новая регистрация"
+        #expect(!(try chat.prepareGemini()).prompt.contains(anchor))
+    }
+
+    @Test func falseShortReceiptCannotReplayOrArchive() async throws {
+        let http = ContinuityHTTP(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        try provider.configure(key: "synthetic-credential")
+        provider.allowFree(true)
+        let chat = Dialogue(provider)
+        http.text = "Записал: вымышленный проект."
+        try await send("Синтетическая фраза", chat)
+        #expect(chat.exchanges.last?.withheld == true && chat.exchanges.last?.receipt == nil)
+        #expect(SavedDialogue.eligible(chat, confidential: false).isEmpty)
+        #expect(chat.ordinaryContext().isEmpty)
+    }
+}

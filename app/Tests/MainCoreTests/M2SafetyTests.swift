@@ -167,7 +167,8 @@ import Testing
         let lab = Lab(), http = StubHTTP()
         defer { lab.clean() }
         let ws = try lab.workspace(lab.server())
-        #expect(ws.preferredGeminiModel == .lite && !ws.geminiLoadSavedKey && !ws.autoArchiveChat && !ws.geminiPreviewEverySend)
+        #expect(ws.preferredGeminiModel == .lite && !ws.geminiLoadSavedKey && ws.autoArchiveChat && !ws.geminiPreviewEverySend)
+        try ws.setAutoArchiveChat(false)
         try ws.setGeminiPreferences(model: .flash, loadKey: true)
         try ws.setGeminiPreviewEverySend(true)
         try ws.setPreferred(.gemini)
@@ -277,7 +278,8 @@ import Testing
         defer { lab.clean() }
         let ws=try lab.workspace(lab.server())
         let source="Я предпочитаю короткие встречи утром"
-        #expect(!ws.autoRememberOrdinary)
+        #expect(ws.autoRememberOrdinary)
+        try ws.setAutoRememberOrdinary(false)
         #expect(try ws.autoRemember(source,confidential:false) == false && ws.records.isEmpty)
         try ws.setAutoRememberOrdinary(true)
         #expect(try ws.autoRemember(source,confidential:true) == false)

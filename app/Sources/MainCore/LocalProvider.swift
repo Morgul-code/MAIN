@@ -34,11 +34,14 @@ import Observation
     }
     package private(set) var model: Model = .compact
     package private(set) var installed: Set<Model> = []
+    package private(set) var catalogReachable = false
+    package private(set) var connectionDetail = "Подключение ещё не проверено."
 
     package func choose(_ next: Model) {
         guard model != next else { return }
         model = next
         issue = .localMissing
+        connectionDetail = "Выбрана другая модель; проверьте подключение."
     }
 
     private let http: any Transport
@@ -86,13 +89,24 @@ import Observation
                 tags.models.contains(where: { $0.name == known.rawValue && $0.digest == known.digest })
             })
             sawCatalog = true
-            guard installed.contains(selection) else { throw Failure.localMissing }
+            catalogReachable = true
+            guard installed.contains(selection) else {
+                connectionDetail = tags.models.contains { $0.name == selection.rawValue }
+                    ? "Модель найдена, но контрольная сумма не совпадает. MAIN не будет её запускать."
+                    : "Сервер отвечает, но выбранная модель не установлена в каталоге MAIN."
+                throw Failure.localMissing
+            }
+            connectionDetail = "Сервер отвечает, версия модели совпадает."
             issue = nil
             return selection
         } catch {
             if Task.isCancelled || selection != model { throw CancellationError() }
             issue = (error as? Failure) == .unsafeEndpoint ? .unsafeEndpoint : .localMissing
-            if !sawCatalog { installed = [] }
+            if !sawCatalog {
+                catalogReachable = false
+                installed = []
+                connectionDetail = "Локальный сервер не вернул каталог моделей на 127.0.0.1:11438."
+            }
             throw issue ?? .localMissing
         }
     }
