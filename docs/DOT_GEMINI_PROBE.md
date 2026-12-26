@@ -37,9 +37,10 @@ ChatGPT/local/demo provider selector, not a provider fallback.
    model fallback. Cancellation clears the output and does not guarantee
    that already processed tokens are uncounted. Close clears transient state.
 
-Only fixed imaginary prompts are accepted by the adapter. No arbitrary
-prompt field, profile reads, memory, stored dialogue, action channel, Gemini
-Search/tools, sync, network calls on startup, or reuse of ChatGPT consent.
+The original **Проверка API** mode accepts only fixed imaginary prompts.
+The separate fictional dialogue below adds typed text and RAM-only context.
+Neither mode has profile reads, production memory, stored dialogue, action
+channel, Gemini Search/tools, sync, startup calls, or reuse of ChatGPT consent.
 The request uses a fixed HTTPS endpoint and the key only in the HTTP header.
 The existing ephemeral HTTP transport disables redirects and uses TLS
 verification. Error bodies and thought/signature fields are not displayed.
@@ -65,8 +66,55 @@ ability to make one request does not override access/usage restrictions.
 - Reproduce the portable adapter checks with `python3 -B scripts/dot_portable_gemini.py`
   on Linux Swift. Native `scripts/test.sh` includes the new test groups.
 
-Next step is native compilation and the owner's explicit synthetic UI smoke,
-then a design review of a provider-specific consent scope and freetier privacy
-before any new route may use memory or arbitrary dialogue. No production
+The first native compilation and explicit synthetic UI smoke are complete.
+The new dialogue remains experimental; before accessing production memory,
+review provider-specific consent and data handling. No production
 routing, personal-data use, automatic paid fallbacks, or silent relaxation of
 M3.3's existing criteria.
+
+## Synthetic conversation and local execution (second iteration)
+
+The owner confirmed the first probe in MAIN.app itself, built with Xcode 27.2.
+Native CI for fc61d6f passed 331 tests, including the 5 probe and 1 keychain
+tests, plus 178/178 known retrieval cases. The retrospective 79/90 recall
+remained below the M3.3 gate. The original baseline has four failing assertions.
+
+Open the same Gemini settings sheet and select **Диалог и память**. It is
+an isolated session (at most eight requests), not the production chat. Type
+**fictional** text only. Each turn: select **Диалог**, **Память**, or **План**,
+type or use **Пример**, press **Подготовить запрос**, review the exact text
+including previous turns, confirm Free tier/no billing and fictional content,
+then send. The full preview never includes the entered credential. Free-tier
+input may be used by Google to improve products. Do not send personal data,
+including through manually typed text: there is no reliable PII detector.
+
+Suggested test sequence (with exact requested modes):
+
+| Mode | Question | Expected outcome |
+|---|---|---|
+| Память | Когда и где встреча Люмена? | day четверг, time 17:20, place зал Сигма, exact source rows |
+| Память | А у Веспера? | Friday 10:00; location absent if asked, never Sigma |
+| Память | Сколько стоил велосипед Люмена? | no price record; do not borrow Vesper's price |
+| План | Найди окно на 45 минут | model extracts 45, MAIN calculates 10:15–11:00 |
+| План | А если нужно два часа? | model extracts 120, no continuous slot |
+| Диалог | Люмен хочет научиться рисовать. Предложи первый шаг. | unverified, ordinary model advice |
+| Диалог | А что делать потом? | context-aware response, no claimed external actions |
+
+The model's memory answer is a bounded list of typed subject/property pairs.
+The local executor alone retrieves exact immutable fixture values with source
+IDs, including an explicit absence when a recognized pair has no row.
+This validates the values, **not the semantic correctness of the model's
+interpretation**; the interpreted pairs are visible. The plan extracts a
+duration, then MAIN computes the earliest available contiguous window;
+it never writes to the calendar. No arbitrary model value, action or source
+text is accepted in either structured mode. Plain chat is labelled
+unverified. A malformed response is rejected; no retry or fallback.
+
+Each send is explicitly approved. Switching model/key, closing, entering
+confidential/locked/server-lab state or restarting clears the transient
+history; no production profile access, logging or persistence is added.
+The request uses the existing tested stateless endpoint, passing a bounded
+JSON-encoded fictional history as text. No server-side conversation or
+tool calls. The prompt asks for strict JSON; all model responses are checked
+locally, and a single JSON code fence is tolerated. Structured quality
+and real multi-turn responses require the owner's synthetic smoke test.

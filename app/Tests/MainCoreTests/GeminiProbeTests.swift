@@ -118,3 +118,119 @@ import Testing
         #expect(result.text == "OK" && http.requests.count == 2)
     }
 }
+
+@MainActor struct GeminiLabTests {
+    private let key = "fixture-test-credential"
+    private func enqueue(_ http: GeminiMock, _ text: String, model: GeminiProbe.Model = .lite, status: Int = 200) throws {
+        try http.enqueue(["modelVersion":model.rawValue,"candidates":[["finishReason":"STOP",
+            "content":["role":"model","parts":[["text":text]]]]],"usageMetadata":["totalTokenCount":50]],status:status)
+    }
+    private func setup() -> (GeminiMock, GeminiLab) {
+        let http = GeminiMock()
+        return (http, GeminiLab(probe: GeminiProbe(http: http)))
+    }
+    @Test func dialogueCarriesApprovedTurnsAndExactPreviewWithoutKey() async throws {
+        let (http, lab) = setup()
+        let first = try lab.prepare(model:.lite,mode:.chat,question:"Люмен изучает вымышленную историю.")
+        await #expect(throws: GeminiProbe.Issue.consent) { try await lab.submit(first,key:key,confirmedSyntheticFree:false) }
+        #expect(http.requests.isEmpty && lab.turns.isEmpty)
+        try enqueue(http, #"{"text":"Можно начать с карты."}"#)
+        let answer = try await lab.submit(first,key:key,confirmedSyntheticFree:true)
+        #expect(answer.response.contains("Можно начать с карты.") && answer.sources.isEmpty)
+        let next = try lab.prepare(model:.lite,mode:.chat,question:"А затем?")
+        #expect(next.prompt.contains(first.question) && next.prompt.contains("Можно начать с карты."))
+        try enqueue(http, #"{"text":"Сравните два вымышленных маршрута."}"#)
+        _ = try await lab.submit(next,key:key,confirmedSyntheticFree:true)
+        let body = try #require(http.requests.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with:body) as? [String:Any])
+        let content = try #require(json["contents"] as? [[String:Any]])
+        let parts = try #require(content.first?["parts"] as? [[String:String]])
+        #expect(parts == [["text":next.prompt]] && !String(decoding:body,as:UTF8.self).contains(key))
+        #expect(lab.turns.count == 2 && http.requests.count == 2)
+        await #expect(throws:GeminiProbe.Issue.sessionExpired) { try await lab.submit(next,key:key,confirmedSyntheticFree:true) }
+        #expect(http.requests.count == 2)
+        #expect(throws:GeminiProbe.Issue.sessionExpired) { try lab.prepare(model:.flash,mode:.chat,question:"Новый провайдер?") }
+        lab.reset()
+        let reset = try lab.prepare(model:.flash,mode:.chat,question:"Новый диалог")
+        #expect(!reset.prompt.contains(first.question) && lab.turns.isEmpty)
+    }
+
+    @Test func exactLocalValuesUnknownAndCompoundFollowup() async throws {
+        let (http, lab) = setup()
+        let a = try lab.prepare(model:.lite,mode:.memory,question:"Когда и где встреча Люмена?")
+        try enqueue(http, #"{"slots":[{"subject":"lumen-meeting","property":"day"},{"subject":"lumen-meeting","property":"time"},{"subject":"lumen-meeting","property":"place"}]}"#)
+        let t = try await lab.submit(a,key:key,confirmedSyntheticFree:true)
+        #expect(t.sources.map(\.value) == ["четверг","17:20","зал Сигма"])
+        #expect(t.response.contains("Интерпретация"))
+        let b = try lab.prepare(model:.lite,mode:.memory,question:"А где у Веспера?")
+        #expect(b.prompt.contains(a.question))
+        try enqueue(http, #"{"slots":[{"subject":"vesper-meeting","property":"place"}]}"#)
+        let missing = try await lab.submit(b,key:key,confirmedSyntheticFree:true)
+        #expect(missing.sources.isEmpty && missing.response.contains("неизвестно"))
+        let c = try lab.prepare(model:.lite,mode:.memory,question:"Сколько стоил велосипед Люмена?")
+        try enqueue(http, #"{"slots":[{"subject":"lumen-bike","property":"price"}]}"#)
+        let bike = try await lab.submit(c,key:key,confirmedSyntheticFree:true)
+        #expect(bike.sources.isEmpty && !bike.response.contains("9000"))
+    }
+
+    @Test func rejectsFabricatedFieldsDuplicatesAndModelSuppliedFact() async throws {
+        let (http, lab) = setup()
+        let draft = try lab.prepare(model:.lite,mode:.memory,question:"Сколько стоил велосипед?")
+        for invalid in [
+            #"{"slots":[{"subject":"real-person","property":"price"}]}"#,
+            #"{"slots":[{"subject":"lumen-bike","property":"unknown"}]}"#,
+            #"{"slots":[{"subject":"lumen-bike","property":"price","value":"9000"}]}"#,
+            #"{"slots":[{"subject":"lumen-bike","property":"price"},{"subject":"lumen-bike","property":"price"}]}"#,
+            #"{"slots":[],"answer":"9000"}"#,
+            "not JSON"
+        ] {
+            try enqueue(http,invalid)
+            await #expect(throws:GeminiProbe.Issue.invalidResponse) { try await lab.submit(draft,key:key,confirmedSyntheticFree:true) }
+            #expect(lab.turns.isEmpty)
+        }
+        try enqueue(http,#"{"slots":[]}"#)
+        let turn = try await lab.submit(draft,key:key,confirmedSyntheticFree:true)
+        #expect(turn.sources.isEmpty && turn.response.contains("Уточните"))
+    }
+
+    @Test func planningUsesLocalWindowsAndNeverAcceptsModelTime() async throws {
+        let (http, lab) = setup()
+        for (minutes, expected) in [(0,"Уточните"),(5,"09:00–09:05"),(30,"09:00–09:30"),(31,"10:15–10:46"),(45,"10:15–11:00"),(105,"10:15–12:00"),(106,"нет подходящего"),(180,"нет подходящего")] {
+            let draft = try lab.prepare(model:.lite,mode:.plan,question:"Вымышленная задача на \(minutes) минут")
+            try enqueue(http,"{\"minutes\":\(minutes)}")
+            let turn = try await lab.submit(draft,key:key,confirmedSyntheticFree:true)
+            #expect(turn.response.contains(expected) && turn.sources.isEmpty)
+        }
+        #expect(throws:GeminiProbe.Issue.invalidInput) { try lab.prepare(model:.lite,mode:.plan,question:"ещё") }
+        lab.reset()
+        let draft = try lab.prepare(model:.lite,mode:.plan,question:"45 минут")
+        for invalid in [#"{"minutes":45,"start":"09:00"}"#,#"{"minutes":181}"#,#"{"minutes":true}"#,#"{"minutes":"45"}"#] {
+            try enqueue(http,invalid)
+            await #expect(throws:GeminiProbe.Issue.invalidResponse) { try await lab.submit(draft,key:key,confirmedSyntheticFree:true) }
+        }
+        #expect(lab.turns.isEmpty)
+    }
+
+    @Test func invalidInputKeyEchoAndResetWhileInFlight() async throws {
+        let (http, lab) = setup()
+        #expect(throws:GeminiProbe.Issue.invalidInput) { try lab.prepare(model:.lite,mode:.chat,question:"   ") }
+        #expect(throws:GeminiProbe.Issue.invalidInput) { try lab.prepare(model:.lite,mode:.chat,question:String(repeating:"я",count:513)) }
+        let secret = try lab.prepare(model:.lite,mode:.chat,question:key)
+        await #expect(throws:GeminiProbe.Issue.invalidInput) { try await lab.submit(secret,key:key,confirmedSyntheticFree:true) }
+        #expect(http.requests.isEmpty)
+        let draft = try lab.prepare(model:.lite,mode:.chat,question:"Вымышленная история")
+        try enqueue(http,#"{"text":"\u0066ixture-test-credential"}"#)
+        await #expect(throws:GeminiProbe.Issue.invalidResponse) { try await lab.submit(draft,key:key,confirmedSyntheticFree:true) }
+        #expect(lab.turns.isEmpty)
+        http.delay = true
+        let running = Task { try await lab.submit(draft,key:key,confirmedSyntheticFree:true) }
+        for _ in 0..<1000 where http.requests.count < 2 { await Task.yield() }
+        #expect(http.requests.count == 2)
+        lab.reset()
+        running.cancel()
+        await #expect(throws:GeminiProbe.Issue.cancelled) { try await running.value }
+        #expect(lab.turns.isEmpty)
+        await #expect(throws:GeminiProbe.Issue.sessionExpired) { try await lab.submit(draft,key:key,confirmedSyntheticFree:true) }
+        #expect(http.requests.count == 2)
+    }
+}
