@@ -201,6 +201,12 @@ private struct Replica: Codable {
                             grants: grants, connected: connected, now: Date())
     }
 
+    package func taskTriage(confidential: Bool = false, now: Date = Date()) -> TaskTriage {
+        TaskTriage.make(records, owner: keys.owner, grants: grants,
+                        queued: Set(queue.map { $0.operation.target }), connected: connected,
+                        confidential: confidential, now: now)
+    }
+
     package func goalReview(confidential: Bool = false, now: Date = Date()) -> GoalReview {
         GoalReview.make(records, owner: keys.owner, grants: grants,
                         queued: Set(queue.map { $0.operation.target }), connected: connected,

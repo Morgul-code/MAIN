@@ -96,6 +96,10 @@ struct LibraryView: View {
                     Text("Любая чувствительность").tag(Sensitivity?.none)
                     ForEach(Sensitivity.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }.labelsHidden()
+                if panel.section == .tasks {
+                    Button("Разбор задач") { panel.select(nil); panel.message = nil }
+                        .buttonStyle(.bordered)
+                }
                 if panel.section == .jobs || panel.section == .sport {
                     Button("Сводка") { panel.select(nil); panel.message = nil }
                         .buttonStyle(.bordered)
@@ -137,6 +141,8 @@ struct LibraryView: View {
                 EntryForm(main: main, panel: panel, space: space)
             } else if let record = panel.current, let d = record.current {
                 details(record, d)
+            } else if panel.section == .tasks {
+                TaskTriageView(main: main, panel: panel, space: space)
             } else if panel.section == .jobs || panel.section == .sport {
                 ModuleReviewView(main: main, panel: panel, space: space)
             } else {

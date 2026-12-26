@@ -49,3 +49,9 @@ This checklist is a plan, not an execution log.
    links appear as stale without their titles or progress. Expire the
    goal review date and verify current-step view withheld. Toggle
    task/context permission, shield and offline; no model or writes.
+
+10. Tasks → Разбор задач and /приоритеты. Use overdue, today, tomorrow,
+    expired booking, unplanned, blocked predecessor, and completed task.
+    Check category counts and results, change a dependent source
+    revision or block source permission to verify the warning. Open a
+    row then return to summary; no automatic changes or model call.
