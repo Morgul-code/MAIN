@@ -135,7 +135,7 @@ private struct Replica: Codable {
         let visible = operationalRecords(confidential: confidential, now: now)
         let result = PersonalContext.localDisplay(query, records: visible, usable: visible, now: now)
             .binding(scope: sourceScope, generation: generation, session: nil, localDisplay: true)
-        return .init(answer: "Локальная память · запрос модели не отправлен.\n" + result.answer, sources: result.sources)
+        return .init(answer: result.answer == PersonalContext.unconfirmedRecall ? result.answer : "Локальная память · запрос модели не отправлен.\n" + result.answer, sources: result.sources)
     }
 
     package func recordForSource(_ source: PersonalContext.Source, mode: Mode,
@@ -294,8 +294,9 @@ private struct Replica: Codable {
                   !confidential || d.sensitivity == .device else { return false }
             return true
         }
-        let active = UsableEvidence.rows(all, owner: keys.owner, queued: queued, grants: grants,
-                                         connected: connected, now: now).filter(permitted)
+        let permittedRows = all.filter(permitted)
+        let active = UsableEvidence.rows(permittedRows, owner: keys.owner, queued: queued, grants: grants,
+                                         connected: connected, now: now)
         let done = all.filter { row in
             guard permitted(row), let d = row.current, d.isTask, d.done,
                   d.confidence != .outdated, d.confidence != .disputed,

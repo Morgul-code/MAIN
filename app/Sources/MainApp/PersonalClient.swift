@@ -241,6 +241,22 @@ import Observation
         guard !inLab, mode != .demo, let space = workspace else {
             chat.localReply(prompt, "Локальные действия сейчас недоступны. Ничего не изменено."); return
         }
+        if action.kind == .remember && mode != .local {
+            // An explicit memory command can contain personal information.
+            // Keep it local even when a cloud model is selected.
+            conversation = Conversation()
+            switch ActionResolver.localMemory(action) {
+            case .propose(let operation):
+                do {
+                    try space.propose(operation)
+                    pendingPrompt = prompt
+                    confirming = true
+                } catch { chat.localReply(prompt, Client.describe(error)) }
+            case .reply(let answer): chat.localReply(prompt, answer)
+            case .chat: chat.localReply(prompt, ActionResolver.clarification)
+            }
+            return
+        }
         guard !confidential || mode == .local else {
             chat.localReply(prompt, "Конфиденциальное поручение не отправлено. Уточни его локально."); return
         }

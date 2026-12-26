@@ -192,7 +192,10 @@ package struct PersonalContext: Equatable, Sendable {
             // Topic queries sometimes have insufficient evidence for a
             // precise answer. Browse potential cards instead of pretending
             // the unknown fact is absent or switching provider.
-            return candidateReply(topic, records: usable, mode: .local, now: now)
+            let browse = candidateReply(topic, records: usable, mode: .local, now: now)
+            // Preserve the established no-evidence contract, including an
+            // offline restart. A topic match is only a possible card.
+            return browse.sources.isEmpty ? .init(answer: unconfirmedRecall, sources: []) : browse
         }
     }
 

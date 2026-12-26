@@ -88,4 +88,72 @@ struct ActionResolverTests {
         #expect(ActionRequest.classify("Сохрани пароль в памяти")?.kind == .clarify)
         #expect(ActionRequest.classify("Отметь задачу А, а не задачу Б")?.kind == .clarify)
     }
+    @Test(arguments: [
+        "Можешь добавить в список дел проверить чертёж завтра?",
+        "Сможешь запланировать проверить чертёж на завтра?",
+        "Пожалуйста, можешь внести задачу проверить чертёж в план на завтра?",
+        "Можно тебя попросить создать задачу проверить чертёж до завтра?"
+    ])
+    func courteousSpeechRoutesToAction(_ input: String) throws {
+        let f = Examples()
+        let request = try #require(ActionRequest.classify(input))
+        #expect(request.kind == .createTask && Conversation.blocksRemote(input))
+        let raw = try json("create_task", "проверить чертёж", date: "завтра")
+        guard case let .propose(op) = ActionResolver.resolve(raw, request: request, records: [], confidential: false, now: f.now) else {
+            Issue.record("Polite explicit request not understood"); return
+        }
+        #expect(op.data?.text == "проверить чертёж" && op.data?.due == Intent.due("завтра", now: f.now))
+    }
+
+    @Test func noInventedSchedulingOrMultiAction() throws {
+        let f = Examples()
+        for source in ["Сможешь добавить задачу проверить макет к пятнице?",
+                       "Давай добавим в список дел проверить макет через три дня",
+                       "Слушай запланируем проверить макет в 14:00"] {
+            let request = try #require(ActionRequest.classify(source))
+            guard case .reply = ActionResolver.resolve(try json("create_task", "проверить макет"),
+                         request: request, records: [], confidential: false, now: f.now) else {
+                Issue.record("Date/time silently discarded"); continue
+            }
+        }
+        #expect(ActionRequest.classify("Добавь задачу А и добавь задачу Б")?.kind == .clarify)
+        #expect(ActionRequest.classify("Как ты можешь добавить задачу?") == nil)
+        #expect(ActionRequest.classify("Сможешь запомнить, что я предпочитаю короткие встречи?")?.kind == .remember)
+    }
+
+    @Test(arguments: [
+        "Сможешь сохранить в памяти, что я предпочитаю короткие встречи?",
+        "Мэйн, запомни, что я предпочитаю короткие встречи.",
+        "Пожалуйста, зафиксируй в памяти: я предпочитаю короткие встречи"
+    ])
+    func explicitPersonalMemoryNeedsNoCloud(_ input: String) throws {
+        let request = try #require(ActionRequest.classify(input))
+        guard case let .propose(op) = ActionResolver.localMemory(request), let data = op.data else {
+            Issue.record("Expected exact local memory"); return
+        }
+        #expect(data.text == "я предпочитаю короткие встречи" && data.sensitivity == .device &&
+                data.localContext && data.audience == nil && op.origin == .dialogue)
+    }
+
+    @Test func rejectDuplicateKeysTruncatedNumbersAndSpeechClock() throws {
+        let f = Examples()
+        let input = "Слушай добавим в список дел проверить макет завтра 140 минут"
+        let request = try #require(ActionRequest.classify(input))
+        let malformed = [
+            #"{"action":"complete_task","action":"create_task","title":"проверить макет","date":"завтра","replacement":"","duration":"140 минут"}"#,
+            #"{"action":"create_task","title":"проверить макет","date":"завтра","replacement":"","duration":"140 минут","dura\u0074ion":"40 минут"}"#,
+            try json("create_task", "проверить макет", date: "завтра", duration: "40 минут")
+        ]
+        for raw in malformed {
+            guard case .reply = ActionResolver.resolve(raw, request: request, records: [], confidential: false, now: f.now) else {
+                Issue.record("Ambiguous argument accepted"); continue
+            }
+        }
+        let spoken = try #require(ActionRequest.classify("Запланируем проверить макет завтра в три часа"))
+        guard case .reply = ActionResolver.resolve(try json("create_task", "проверить макет", date: "завтра", duration: "три часа"),
+            request: spoken, records: [], confidential: false, now: f.now) else {
+            Issue.record("Spoken appointment converted into duration"); return
+        }
+    }
+
 }

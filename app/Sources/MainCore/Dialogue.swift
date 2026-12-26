@@ -79,6 +79,9 @@ package struct Capabilities: Equatable {
     package let mode: Mode
     package let model: String
     package let problem: Failure?
+    package init(mode: Mode, model: String, problem: Failure?) {
+        self.mode = mode; self.model = model; self.problem = problem
+    }
     package var ready: Bool { problem == nil }
 }
 

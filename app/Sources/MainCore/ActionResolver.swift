@@ -6,12 +6,74 @@ import MainDomain
 package enum ActionResolver {
     package static let clarification = "Уточни, какое одно действие нужно выполнить, и его точные параметры. Ничего не изменено."
 
+    /// Saving an explicitly quoted personal memory while Gemini/GPT is
+    /// selected does not require the cloud to interpret that personal fact.
+    /// Use the literal clause on-device or ask for a clearer formulation.
+    package static func localMemory(_ request: ActionRequest) -> Intent {
+        guard request.kind == .remember, ActionRequest.classify(request.source) == request else {
+            return .reply(clarification)
+        }
+        let clause = Intent.capture(#"\b(?:запомни|запомнить|сохрани|сохранить|зафиксируй|зафиксировать)(?:\s+пожалуйста)?(?:\s+в\s+памяти)?[,: ]+(?:что\s+)?((?:я|мне|мой|моя|у меня|мы)\b.+?)[.?! ]*$"#, request.source)?.first
+        guard let clause, (8...240).contains(clause.count),
+              !clause.contains(where: { ".!?;".contains($0) }),
+              Intent.capture(#"\b(?:возможно|наверное|кажется|если|секрет|пароль|токен|удали|забудь)\b"#, clause) == nil else {
+            return .reply("Назови точную фразу для локальной памяти, например: «Запомни: я предпочитаю короткие встречи». Запрос не отправлен модели.")
+        }
+        var draft = Draft(clause)
+        draft.sensitivity = .device
+        draft.localContext = true
+        draft.source = "Диалог · точная фраза владельца"
+        guard (try? draft.validate()) != nil else { return .reply(clarification) }
+        return .propose(.init(.remember, data: draft, origin: .dialogue))
+    }
+
+    /// Flat JSON string object only. JSONSerialization accepts duplicate
+    /// keys; reject them instead of allowing an ambiguous model argument.
+    private static func strictObject(_ raw: String) -> [String: String]? {
+        let chars = Array(raw.utf8)
+        var i = 0
+        func skip() { while i < chars.count && [9, 10, 13, 32].contains(chars[i]) { i += 1 } }
+        func take(_ byte: UInt8) -> Bool {
+            skip()
+            guard i < chars.count, chars[i] == byte else { return false }
+            i += 1
+            return true
+        }
+        func string() -> String? {
+            skip()
+            let start = i
+            guard i < chars.count, chars[i] == 34 else { return nil }
+            i += 1
+            while i < chars.count {
+                if chars[i] == 92 {
+                    i += 2
+                    continue
+                }
+                if chars[i] == 34 {
+                    i += 1
+                    return try? JSONDecoder().decode(String.self, from: Data(chars[start..<i]))
+                }
+                i += 1
+            }
+            return nil
+        }
+        guard take(123) else { return nil }
+        var result: [String: String] = [:]
+        while true {
+            guard let key = string(), result[key] == nil, take(58),
+                  let value = string() else { return nil }
+            result[key] = value
+            if take(125) { skip(); return i == chars.count ? result : nil }
+            guard take(44) else { return nil }
+        }
+    }
+
     package static func resolve(_ raw: String, request: ActionRequest, records: [Record],
                                  confidential: Bool, now: Date = Date()) -> Intent {
         func reply(_ text: String = clarification) -> Intent { .reply(text) }
         guard request.kind != .clarify, ActionRequest.classify(request.source) == request,
               raw.utf8.count <= 8192,
-              let value = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String],
+              let value = strictObject(raw),
               Set(value.keys) == ["action", "title", "date", "replacement", "duration"],
               value["action"] == request.kind.rawValue else { return reply() }
         func literal(_ key: String, max: Int) -> String? {
@@ -20,11 +82,12 @@ package enum ActionResolver {
             if text.isEmpty { return "" }
             guard let match = request.source.range(of: text, options: [.caseInsensitive, .literal]) else { return nil }
             // Prevent a model selecting an arbitrary substring of a word.
+            func word(_ c: Character?) -> Bool { c.map { $0.isLetter || $0.isNumber } ?? false }
             if match.lowerBound != request.source.startIndex,
-               request.source[request.source.index(before: match.lowerBound)].isLetter,
-               text.first?.isLetter == true { return nil }
+               word(request.source[request.source.index(before: match.lowerBound)]),
+               word(text.first) { return nil }
             if match.upperBound != request.source.endIndex,
-               request.source[match.upperBound].isLetter, text.last?.isLetter == true { return nil }
+               word(request.source[match.upperBound]), word(text.last) { return nil }
             return String(request.source[match])
         }
         guard let title = literal("title", max: 180), !title.isEmpty,
@@ -52,12 +115,17 @@ package enum ActionResolver {
                 return reply("Это время начала события или срок выполнения задачи? Уточни, пожалуйста.")
             }
             due = timestamp
-        } else if [.createTask, .moveTask].contains(request.kind), !specifiedDays.isEmpty {
+        } else if [.createTask, .moveTask].contains(request.kind),
+                  !specifiedDays.isEmpty || Intent.capture(#"\b(?:в|на|к|до|после)\s+(?:понедельник\w*|вторник\w*|сред\w*|четверг\w*|пятниц\w*|суббот\w*|воскресень\w*|следующ\w* недел\w*|выходн\w*)\b|\bчерез\s+\w+\s+(?:день|дня|дней|недел\w*)\b"#, request.source) != nil {
             return reply("Уточни, на какой день поставить срок задачи.")
         }
         if [.createTask, .moveTask].contains(request.kind),
            Intent.capture(#"\d{1,2}:\d{2}"#, request.source) != nil, !date.contains(":") {
             return reply("Уточни указанное время и желаемый срок задачи.")
+        }
+        if [.createTask, .moveTask].contains(request.kind),
+           Intent.capture(#"\b(?:в|к|до)\s+(?:\d{1,2}|час|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|двух|трех|четырех|пяти|шести|семи|восьми|девяти|десяти|одиннадцати|двенадцати)(?:[ -]+(?:утра|дня|вечера|ночи|часа|часов))?\b(?!:)"#, request.source.normalized) != nil {
+            return reply("Назови точное время ЧЧ:ММ и уточни, это начало или срок выполнения.")
         }
         switch request.kind {
         case .createTask:

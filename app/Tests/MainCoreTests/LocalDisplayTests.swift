@@ -21,6 +21,7 @@ struct LocalDisplayTests {
         let recall = PersonalContext.localDisplay(.recall("Что ты помнишь о проекте Орион?"), records: rows, usable: rows, now: f.now)
         #expect(recall.sources.count == 1)
         #expect(PersonalContext.localDisplay(.exact(Intent.reference(rows[0])), records: rows, usable: [], now: f.now).sources.isEmpty)
-        #expect(PersonalContext.localDisplay(.recall("Что ты помнишь о проекте Орион?"), records: rows, usable: [], now: f.now).sources.isEmpty)
+        let missing = PersonalContext.localDisplay(.recall("Что ты помнишь о проекте Орион?"), records: rows, usable: [], now: f.now)
+        #expect(missing.sources.isEmpty && missing.answer == PersonalContext.unconfirmedRecall)
     }
 }

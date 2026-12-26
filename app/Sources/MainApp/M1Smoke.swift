@@ -68,6 +68,7 @@ import MainDomain
                 else { throw DomainError.damaged }
                 client.libraryOpen = false
                 try FeatureSmoke.connected(client, ws)
+                try await FeatureSmoke.actionLifecycle(client, ws)
                 await ws.offline()
                 try FeatureSmoke.offline(client, ws)
                 client.openMemorySource(source)

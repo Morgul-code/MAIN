@@ -106,6 +106,13 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         let source = try #require(main.chat.exchanges.last?.sources.first)
         #expect(space.recordForSource(source, mode: .gemini, audience: nil)?.current?.text == saved.text)
         #expect(transport.requests.isEmpty)
+        main.chat.draft = "Сможешь сохранить в памяти, что я предпочитаю короткие встречи?"
+        main.submit()
+        let memory = try #require(space.approval)
+        #expect(memory.operation.data?.sensitivity == .device && transport.requests.isEmpty)
+        await main.commit(memory)
+        #expect(space.records.count == 2 && space.queue.isEmpty &&
+                main.chat.exchanges.last?.receipt?.delivery == .device)
         provider.allowFree(true)
         transport.resultText = #"{"action":"create_task","title":"проверить чертёж","date":"завтра","replacement":"","duration":""}"#
         main.chat.draft = "Слушай давай добавим мне в список дел проверить чертёж завтра"
@@ -115,7 +122,7 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         try #require(!main.busy)
         let proposal = try #require(space.approval)
         #expect(main.confirming && proposal.operation.data?.text == "проверить чертёж")
-        #expect(space.records.count == 1 && transport.requests.count == 1)
+        #expect(space.records.count == 2 && transport.requests.count == 1)
         let request = try #require(transport.requests.first?.httpBody)
         #expect(!String(decoding: request, as: UTF8.self).contains("Альфа"))
         await main.commit(proposal)

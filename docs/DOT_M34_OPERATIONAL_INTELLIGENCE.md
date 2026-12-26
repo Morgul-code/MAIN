@@ -71,3 +71,23 @@ a tool from an unsolicited model response. No paid calls or real accounts
 were used in testing. Real provider behavior and interactive Mac use remain
 to be checked on synthetic inputs. M3.3 independent memory acceptance and
 full M4 remain open.
+
+
+## Final QA pass before M4 integration
+
+The first native run of M3.4 built and passed 362 tests in 77 suites,
+but the signed restart probe identified one changed empty-memory reply.
+The exact established no-evidence response is restored; neither missing
+memory nor a disconnected replica implies that a remembered fact exists.
+Added the signed app's synthetic interpreter → review → actual local
+server commit → exact task completion → verified receipt smoke path.
+
+The action classifier also recognizes polite/infinitive requests without
+interpreting questions about how to use MAIN as execution requests.
+Duplicate JSON keys, partial numeric arguments and ambiguous spoken clocks
+are rejected rather than silently dropping dates or confusing a start time
+with task duration. An explicit personal memory command from Gemini/GPT
+can use its exact clause on-device without a cloud interpretation call.
+Local operations exclude dependency parents denied by current grants.
+
+No real provider, user profile or paid service was used in this QA pass.

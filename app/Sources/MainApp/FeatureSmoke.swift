@@ -2,8 +2,21 @@ import Foundation
 import MainCore
 import MainDomain
 
+/// A no-network interpreter for the signed-app lifecycle probe. The real
+/// application still runs the normal validation, review and IPC commit path.
+@MainActor private final class SmokeToolProvider: AIProvider {
+    let capabilities = Capabilities(mode: .local, model: "synthetic action resolver", problem: nil)
+    private(set) var actions = 0
+    func stream(_ messages: [Turn], emit: @escaping Emit) async throws { throw Failure.denied }
+    func proposeAction(_ request: ActionRequest) async throws -> String {
+        guard request.kind == .createTask, request.source.contains("проверить тестовый чертёж") else { throw Failure.denied }
+        actions += 1
+        return #"{"action":"create_task","title":"проверить тестовый чертёж","date":"завтра","replacement":"","duration":""}"#
+    }
+}
+
 /// Executed only by the existing signed app --check-restart probe using
-/// its isolated synthetic workspace. Does not launch any model/provider
+/// its isolated synthetic workspace. Does not launch any real model/provider
 /// or access any real profile. No UI click or pixel validation claimed.
 @MainActor enum FeatureSmoke {
     private static func check(_ condition: Bool) throws {
@@ -45,6 +58,7 @@ import MainDomain
         let before = ws.records, cursor = ws.cursor, saved = ws.journal.map(\.id)
         // Explicit local commands still work if the local generator is not
         // running; the fixture restart intentionally never starts Ollama.
+        try local(client, ws, command: "/день", contains: ["Сводка дня", "45 мин"])
         try local(client, ws, command: "/неделя", contains: ["Недельная сводка", "открыто · 2", "45 мин"])
         try local(client, ws, command: "/карьера", contains: ["Активных: 1", "Север", "Swift"])
         try local(client, ws, command: "/тренировки", contains: ["7 дней: 1", "45 мин", "Нагрузка: 5"])
@@ -80,6 +94,7 @@ import MainDomain
         var limited = original
         limited.blockedContext.formUnion([.career, .sport])
         try ws.allow(limited)
+        try local(client, ws, command: "/день", contains: ["Сводка дня"], excludes: ["Север", "45 мин"])
         try local(client, ws, command: "/карьера", contains: ["недоступна"], excludes: ["Север", "Swift"])
         try local(client, ws, command: "/тренировки", contains: ["недоступна"], excludes: ["45 мин"])
         try local(client, ws, command: "/неделя", contains: ["активных вакансий · 0", "записано тренировок · 0"],
@@ -131,9 +146,50 @@ import MainDomain
 
     }
 
+    static func actionLifecycle(_ client: Client, _ ws: Workspace) async throws {
+        let provider = SmokeToolProvider()
+        client.chat.reset(to: provider)
+        client.conversation = Conversation()
+        let count = ws.records.count, cursor = ws.cursor
+        client.chat.draft = "Сможешь добавить в список дел проверить тестовый чертёж завтра?"
+        try check(client.canSubmit)
+        client.submit()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while client.busy && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try check(!client.busy && provider.actions == 1 && ws.records.count == count && ws.cursor == cursor)
+        guard let approval = ws.approval, approval.operation.origin == .model,
+              approval.operation.data?.text == "проверить тестовый чертёж" else {
+            print("FAIL ACTION_LIFECYCLE · proposal")
+            throw DomainError.missing
+        }
+        await client.commit(approval)
+        let id = approval.operation.target
+        try check(ws.records.count == count + 1 && ws.queue.isEmpty &&
+                  ws.record(id)?.current?.done == false &&
+                  client.chat.exchanges.last?.receipt?.target == id &&
+                  client.chat.exchanges.last?.receipt?.delivery == .saved)
+        client.chat.draft = "Заверши задачу проверить тестовый чертёж"
+        client.submit()
+        guard let complete = ws.approval, complete.operation.target == id else {
+            print("FAIL ACTION_LIFECYCLE · follow-up")
+            throw DomainError.missing
+        }
+        await client.commit(complete)
+        try check(ws.record(id)?.current?.done == true && ws.record(id)?.revision == 2 &&
+                  ws.queue.isEmpty && provider.actions == 1 &&
+                  client.chat.exchanges.last?.receipt?.delivery == .saved &&
+                  ws.journal.contains(where: { $0.operation == complete.operation.id && $0.result == .committed }))
+        client.chat.reset(to: client.local)
+        client.conversation = Conversation()
+        print("PASS ACTION_LIFECYCLE · single synthetic model interpretation, local review, signed commit, follow-up, real receipt")
+    }
+
     static func offline(_ client: Client, _ ws: Workspace) throws {
         try check(!ws.connected)
         let commands = [
+            ("/день", "Сводка дня недоступна: нет подтверждённых локальных данных."),
             ("/неделя", "Недельная сводка недоступна: нет подтверждённого снимка."),
             ("/карьера", "Сводка карьеры недоступна: нет подтверждённого доступного снимка."),
             ("/тренировки", "Сводка тренировок недоступна: нет подтверждённого доступного снимка."),

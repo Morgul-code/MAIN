@@ -22,6 +22,13 @@ package struct ActionRequest: Equatable, Sendable {
         (.renameTask, #"\b(?:переименуй|переименуем)\b"#),
         (.remember, #"\b(?:запомни|сохрани|зафиксируй)\b"#)
     ]
+    private static let politeCues: [(Kind, String)] = [
+        (.createTask, #"\b(?:добавить|записать|запланировать|создать|внести|поставить)\b"#),
+        (.completeTask, #"\b(?:завершить|закрыть|отметить)\b"#),
+        (.moveTask, #"\b(?:перенести|передвинуть|сдвинуть|отложить)\b"#),
+        (.renameTask, #"\bпереименовать\b"#),
+        (.remember, #"\b(?:запомнить|сохранить|зафиксировать)\b"#)
+    ]
     private static func contains(_ pattern: String, _ text: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
@@ -29,22 +36,34 @@ package struct ActionRequest: Equatable, Sendable {
         let source = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let q = source.lowercased().replacingOccurrences(of: "ё", with: "е")
         guard (5...1200).contains(source.count) else { return nil }
-        let hasTask = contains(#"\b(?:задач\w*|дел[оа]|план\w*|расписани\w*|дедлайн\w*|срок\w*|список дел|запланируй|запланируем)\b"#, q)
-        let hasMemory = contains(#"\b(?:память|памяти|запомни)\b"#, q)
-        let found = cues.filter { kind, pattern in
-            (kind == .remember ? hasMemory : hasTask) && contains(pattern, q)
-        }.map(\.0)
+        let polite = contains(#"\b(?:можешь|сможешь|мог бы|могла бы|прошу|пожалуйста|можно тебя попросить)\b"#, q)
+        let hasTask = contains(#"\b(?:задач\w*|дел[оа]|план\w*|расписани\w*|дедлайн\w*|срок\w*|список дел|запланируй|запланируем|запланировать)\b"#, q)
+        let hasMemory = contains(#"\b(?:память|памяти|запомни|запомнить)\b"#, q)
+        if contains(#"^(?:как|почему|зачем|что значит|что будет|объясни|расскажи как)\b"#, q) { return nil }
+        let eligible = cues.filter { kind, _ in kind == .remember ? hasMemory : hasTask }
+        let direct = eligible.filter { _, pattern in contains(pattern, q) }
+        // An imperative controls the interpretation; an infinitive may be
+        // part of the task title, not a second operation. Plain discussion
+        // does not acquire authority merely by mentioning an infinitive.
+        let found = !direct.isEmpty ? direct.map(\.0) :
+            (polite ? politeCues.filter { kind, pattern in
+                (kind == .remember ? hasMemory : hasTask) && contains(pattern, q)
+            }.map(\.0) : [])
         guard !found.isEmpty else { return nil }
         // Reject instructions embedded in quotes, another person's message,
         // hypothetical examples, negations, and compound operations.
         if source.contains(where: { $0 == "\n" || "\"«»“”`".contains($0) }) ||
-            contains(#"\b(?:если|представь|допустим|цитата|сказал[аи]?|попросил[аи]?|написал[аи]?|переведи|объясни|пример|отмени|отмена|передумал[а]?|запрещаю)\b"#, q) ||
+            contains(#"\b(?:если|представь|допустим|цитата|сказал[аи]?|попросил[аи]?|написал[аи]?|говорит|просил[аи]?|прислали|переведи|объясни|пример|отмени|отмена|передумал[а]?|запрещаю)\b"#, q) ||
             contains(#"\bне\s+(?:надо|нужно|стоит|записывай|запиши|добавляй|добавь|переноси|перенеси|сохраняй|сохрани|переименовывай|переименуй|отмечай|отметь)\b"#, q) {
             return nil
         }
         // Credentials must not enter the tool interpretation channel even
         // if the selected provider is otherwise allowed for chat.
-        if found.count != 1 || contains(#"\bа не\b"#, q) || contains(#"\b(?:парол\w*|токен\w*|секрет\w*|api[- ]?ключ\w*|ключ доступа|паспорт\w*|кредитн\w* карт\w*)\b"#, q) {
+        let repeated = direct.contains { _, pattern in
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return true }
+            return regex.numberOfMatches(in: q, range: NSRange(q.startIndex..., in: q)) > 1
+        }
+        if found.count != 1 || repeated || contains(#"\bа не\b"#, q) || contains(#"\b(?:парол\w*|токен\w*|секрет\w*|api[- ]?ключ\w*|ключ доступа|паспорт\w*|кредитн\w* карт\w*)\b"#, q) {
             return .init(source: source, kind: .clarify)
         }
         return .init(source: source, kind: found[0])
