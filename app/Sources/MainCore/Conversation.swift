@@ -4,6 +4,7 @@ import MainDomain
 package struct Conversation {
     enum Follow {
         case weighted(Course)
+        case appointment(AppointmentDraft)
         case workout
         case task(UUID, Int)
         case module(UUID, Int)
@@ -16,6 +17,10 @@ package struct Conversation {
     private var privateMode = false
     private var expires = Date.distantPast
     package init() {}
+    package var hasAppointmentDraft: Bool {
+        if case .appointment? = follow { return Date() < expires }
+        return false
+    }
 
     package mutating func committed(_ row: Record?, confidential: Bool, now: Date = Date()) {
         follow = nil
@@ -56,7 +61,7 @@ package struct Conversation {
     package static func blocksRemote(_ input: String) -> Bool {
         if controlReply(input, confidential: false) != nil { return true }
         let q = input.normalized
-        if ActionRequest.classify(input) != nil || DayBrief.isRequest(q) || ModuleReviewQuery.match(q) != nil || WeekReview.isRequest(q) || q.hasPrefix("/") { return true }
+        if NaturalFactRequest.matches(input) || AppointmentDraft.begin(input, now: Date()) != nil || ActionRequest.classify(input) != nil || DayBrief.isRequest(q) || ModuleReviewQuery.match(q) != nil || WeekReview.isRequest(q) || q.hasPrefix("/") { return true }
         if case .chat = Intent.parse(q, in: []) { return false }
         return true
     }
@@ -123,6 +128,24 @@ package struct Conversation {
             follow = nil
             return .reply(reply)
         }
+        if NaturalFactRequest.matches(input) {
+            follow = nil
+            guard let text = NaturalFactRequest.extract(input) else {
+                return .reply("Уточни точную фразу для локальной памяти без секретов или чужих инструкций. Ничего не отправлено и не сохранено.")
+            }
+            var draft = Draft(text)
+            // Literal owner report: a future intention remains a future
+            // statement, not a verified observation or recurring schedule.
+            draft.sensitivity = .device
+            draft.source = "Диалог · точная фраза владельца"
+            return Self.candidate(draft, privateMode: confidential, records: records, now: now)
+        }
+        if let appointment = AppointmentDraft.begin(input, now: now) {
+            follow = .appointment(appointment)
+            privateMode = confidential
+            expires = now.addingTimeInterval(600)
+            return .reply(appointment.question)
+        }
         if let local = Intent.spokenPlan(input, now: now, deviceOnly: confidential) {
             follow = nil
             return local
@@ -175,6 +198,12 @@ package struct Conversation {
         }
         if let pending {
             switch pending {
+            case .appointment(var appointment):
+                if appointment.advance(input, now: now) {
+                    if let draft = appointment.readyDraft() { return candidate(draft) }
+                    follow = .appointment(appointment)
+                    return .reply(appointment.question)
+                }
             case .weighted(var course):
                 if let change = match(#"(?:^|[.!]\s*)(?:за |по )?(\p{L}+)(?: у меня)? (?:теперь |все-таки |тоже )?(\d{1,3}(?:[.,]\d{1,2})?)(?:[.!?]|$)"#),
                    let i = course.parts.firstIndex(where: { $0.title == change[0].normalized }) {

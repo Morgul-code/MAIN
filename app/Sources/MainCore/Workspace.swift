@@ -239,9 +239,29 @@ private struct Replica: Codable {
         guard autoRememberOrdinary, !confidential, !networked, !busy, approval == nil,
               let draft = AutomaticMemory.candidate(source, now: now),
               grants.memory, !grants.blockedWrites.contains(draft.category) else { return false }
+        return try saveAutomatic(draft, now: now) != nil
+    }
+
+    /// The owner's explicit fact wording plus their durable auto-memory
+    /// opt-in authorizes a literal local report, including a future plan.
+    /// No model invocation, scope expansion, revision or deletion.
+    package func autoRememberExplicit(_ source: String, confidential: Bool, now: Date = Date()) throws -> ActionReceipt? {
+        guard autoRememberOrdinary, !confidential, !networked, !busy, approval == nil,
+              let text = NaturalFactRequest.extract(source), grants.memory else { return nil }
+        var draft = Draft(text)
+        draft.sensitivity = .device
+        draft.localContext = true
+        draft.confidence = .reported
+        draft.source = "Автопамять · явная точная фраза владельца"
+        draft.observed = now
+        guard !grants.blockedWrites.contains(draft.category) else { return nil }
+        return try saveAutomatic(draft, now: now)
+    }
+
+    private func saveAutomatic(_ draft: Draft, now: Date) throws -> ActionReceipt? {
         guard !records.contains(where: {
             $0.current?.kind == draft.kind && $0.current?.text.normalized == draft.text.normalized
-        }) else { return false }
+        }) else { return nil }
         let op = Mutation(.remember, data: draft, origin: .automaticMemory)
         var projected = state(for: op)
         let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
@@ -251,7 +271,7 @@ private struct Replica: Codable {
         copy.personal = projected
         try persist(copy)
         generation += 1
-        return true
+        return ActionReceipt(op, .device)
     }
 
     package func useCloudOnLaunch(_ enabled: Bool) throws {

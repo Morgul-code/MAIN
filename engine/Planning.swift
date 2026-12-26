@@ -9,6 +9,12 @@ package struct Booking: Codable, Equatable, Sendable {
     package var start: Date?
     package var type: BlockType
     package var travel = 0
+    // Nil keeps the legacy symmetric travel contract and encoding.
+    package var returnTravel: Int?
+    package var travelBack: Int { returnTravel ?? travel }
+    package var travelDescription: String {
+        travelBack == travel ? "дорога \(travel) мин в каждую сторону" : "дорога туда \(travel) мин, обратно \(travelBack) мин"
+    }
     package var reason = ""
     package var related: UUID?
     package var relatedRevision: Int?
@@ -23,7 +29,7 @@ package struct Booking: Codable, Equatable, Sendable {
     package var end: Date? { start?.addingTimeInterval(Double(minutes) * 60) }
     package var fixed: Bool { type != .flexible }
     func validate() throws {
-        guard (5...720).contains(minutes), (0...180).contains(travel),
+        guard (5...720).contains(minutes), (0...180).contains(travel), (0...180).contains(travelBack),
               !fixed || (start != nil && after == nil), (related == nil) == (relatedRevision == nil),
               relatedRevision.map({ $0 > 0 }) ?? true, reason.count <= 240, reason.utf8.count <= 960,
               [start, earliest].compactMap({ $0 }).allSatisfy({ (0...7258118400).contains($0.timeIntervalSince1970) })
@@ -64,14 +70,15 @@ package enum Schedule {
     }
     package static func overlaps(_ one: Booking, _ two: Booking, gap: Int) -> Bool {
         guard let a = one.start, let b = two.start, let endA = one.end, let endB = two.end else { return false }
-        let margin = Double(one.travel + two.travel + gap) * 60
-        return a < endB.addingTimeInterval(margin) && b < endA.addingTimeInterval(margin)
+        let afterB = Double(two.travelBack + one.travel + gap) * 60
+        let afterA = Double(one.travelBack + two.travel + gap) * 60
+        return a < endB.addingTimeInterval(afterB) && b < endA.addingTimeInterval(afterA)
     }
     // Completing a lesson at its end does not remove the return trip or break.
     // A task finished before its planned start must not reserve a future slot.
     package static func returning(_ draft: Draft, now: Date, gap: Int) -> Booking? {
         guard draft.done, let block = draft.booking, let end = block.end, end <= now,
-              now < end.addingTimeInterval(Double(block.travel + gap) * 60) else { return nil }
+              now < end.addingTimeInterval(Double(block.travelBack + gap) * 60) else { return nil }
         return block
     }
     package static func fits(_ b: Booking, due: Date?, rules: DayRules) -> Bool {
@@ -81,7 +88,7 @@ package enum Schedule {
         if b.fixed { return true }
         let midnight = day(start)
         return start >= midnight.addingTimeInterval(Double(rules.from + b.travel) * 60) &&
-            end <= midnight.addingTimeInterval(Double(rules.until - b.travel) * 60)
+            end <= midnight.addingTimeInterval(Double(rules.until - b.travelBack) * 60)
     }
 
     package static func validate(_ op: Mutation, records: [Record], now: Date) throws {
@@ -125,7 +132,7 @@ package enum Schedule {
         }
         if let old = prior?.booking, old.fixed {
             guard draft.booking?.start == old.start, draft.booking?.type == old.type,
-                  draft.booking?.minutes == old.minutes, draft.booking?.travel == old.travel else { throw DomainError.fixed }
+                  draft.booking?.minutes == old.minutes, draft.booking?.travel == old.travel, draft.booking?.travelBack == old.travelBack else { throw DomainError.fixed }
         }
         if let prior, prior.booking?.related != draft.booking?.related { throw DomainError.forbidden }
         if (draft.kind.structured || prior?.kind == .goal) && others.contains(where: {

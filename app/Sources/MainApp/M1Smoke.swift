@@ -69,6 +69,7 @@ import MainDomain
                 client.libraryOpen = false
                 try FeatureSmoke.connected(client, ws)
                 try await FeatureSmoke.actionLifecycle(client, ws)
+                try await FeatureSmoke.appointmentLifecycle(client, ws)
                 await ws.offline()
                 try FeatureSmoke.offline(client, ws)
                 client.openMemorySource(source)

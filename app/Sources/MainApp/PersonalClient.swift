@@ -150,6 +150,10 @@ import Observation
             return
         }
         if Dialogue.statusQuery(question) {
+            if conversation.hasAppointmentDraft {
+                chat.localReply(question, "Это ещё черновик события. Уточняем параметры, после чего MAIN предложит сохранение. Ничего пока не записано.")
+                return
+            }
             // Journal lookups work even with a disconnected model. Do not
             // refresh external state or let an ambiguous status become a write.
             guard mode != .demo, let workspace else {
@@ -178,13 +182,26 @@ import Observation
             chat.localReply(question, reply.answer, sources: reply.sources)
             return
         }
+        if NaturalFactRequest.matches(question), mode != .demo, let space = workspace, space.autoRememberOrdinary {
+            do {
+                if let receipt = try space.autoRememberExplicit(question, confidential: confidential) {
+                    conversation = Conversation()
+                    chat.invalidatePersonalContext()
+                    chat.localReply(question, "Запомнено только на Mac · точная фраза владельца.", receipt: receipt)
+                    return
+                }
+            } catch {
+                chat.localReply(question, Client.describe(error) + " Ничего не записано.")
+                return
+            }
+        }
         if let action = ActionRequest.classify(question), action.kind == .clarify {
             chat.localReply(question, ActionResolver.clarification)
             return
         }
         let records = workspace?.operationalRecords(confidential: confidential) ?? []
         let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
-        if chat.attachments.isEmpty, !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil,
+        if chat.attachments.isEmpty, !conversation.hasAppointmentDraft, !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil,
            CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return

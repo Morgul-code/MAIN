@@ -178,4 +178,30 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         #expect(String(decoding: data, as: UTF8.self).contains("Синтетический документ"))
     }
 
+    @Test func explicitFutureFactUsesOptInAndGenuineLocalReceipt() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-explicit-fact-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        main.chat.reset(to: provider)
+        let phrase = "Ну вот пусть как факт будет что после отпуска я буду заниматься языком в 8 вечера"
+        main.chat.draft = phrase
+        main.submit()
+        #expect(space.approval != nil && space.records.isEmpty && transport.requests.isEmpty)
+        main.cancelProposal()
+        try space.setAutoRememberOrdinary(true)
+        main.chat.draft = phrase
+        main.submit()
+        #expect(space.records.count == 1 && space.queue.isEmpty && space.approval == nil && transport.requests.isEmpty)
+        let row = try #require(space.records.first)
+        #expect(row.current?.text == "после отпуска я буду заниматься языком в 8 вечера")
+        #expect(row.current?.sensitivity == .device && row.current?.confidence == .reported)
+        #expect(main.chat.exchanges.last?.receipt?.target == row.id && main.chat.exchanges.last?.receipt?.delivery == .device)
+        main.chat.draft = "/сверить " + Intent.reference(row)
+        main.submit()
+        #expect(main.chat.exchanges.last?.sources.first?.id == row.id && transport.requests.isEmpty)
+    }
+
 }

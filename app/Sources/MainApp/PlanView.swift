@@ -176,7 +176,11 @@ struct BookingForm: View {
             }.disabled(locked)
             Stepper("Длительность · \(block.wrappedValue.minutes) мин", value: block.minutes, in: 5...720, step: 5)
                 .disabled(locked)
-            Stepper("Дорога в одну сторону · \(block.wrappedValue.travel) мин", value: block.travel, in: 0...180, step: 5)
+            Stepper("Дорога туда · \(block.wrappedValue.travel) мин", value: block.travel, in: 0...180, step: 5).disabled(locked)
+            Stepper("Дорога обратно · \(block.wrappedValue.travelBack) мин", value: Binding(
+                get: { block.wrappedValue.travelBack },
+                set: { block.wrappedValue.returnTravel = $0 == block.wrappedValue.travel ? nil : $0 }
+            ), in: 0...180, step: 5).disabled(locked)
             OptionalDate(title: "Время начала", value: block.start).disabled(locked)
             if block.wrappedValue.fixed {
                 Text("Для обязательного блока и отдыха задайте время. После подтверждения перенос заблокирован.")

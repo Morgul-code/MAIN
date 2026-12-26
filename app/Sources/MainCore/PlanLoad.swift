@@ -44,9 +44,9 @@ package struct PlanLoad: Identifiable, Equatable, Sendable {
             for block in blocks {
                 let b = block.booking
                 guard let at = b.start, let end = b.end,
-                      (5...720).contains(b.minutes), (0...180).contains(b.travel) else { continue }
+                      (5...720).contains(b.minutes), (0...180).contains(b.travel), (0...180).contains(b.travelBack) else { continue }
                 let a = at.addingTimeInterval(-Double(b.travel) * 60).timeIntervalSince(start) / 60
-                let z = end.addingTimeInterval(Double(b.travel + rules.buffer) * 60).timeIntervalSince(start) / 60
+                let z = end.addingTimeInterval(Double(b.travelBack + rules.buffer) * 60).timeIntervalSince(start) / 60
                 guard a.isFinite, z.isFinite, a < Double(window), z > 0 else { continue }
                 let interval = Interval(from: Int(max(0, floor(a))), to: Int(min(Double(window), ceil(z))))
                 guard interval.from < interval.to else { continue }

@@ -220,7 +220,7 @@ package struct PersonalContext: Equatable, Sendable {
                      d.text, "Источник · \(d.source) · \(Intent.dateText(d.observed))"]
         if let due = d.due { lines.append("Срок · " + Intent.dateText(due)) }
         if let b = d.booking {
-            lines.append("\(b.type.rawValue) · \(b.minutes) мин · дорога \(b.travel) мин в каждую сторону")
+            lines.append("\(b.type.rawValue) · \(b.minutes) мин · \(b.travelDescription)")
             if let start = b.start, let end = b.end {
                 lines.append("Начало · " + Intent.dateText(start) + " · конец " + Intent.dateText(end))
             } else { lines.append("Время начала не задано.") }
@@ -401,7 +401,11 @@ package struct PersonalContext: Equatable, Sendable {
             if let b = d.booking {
                 if let date = b.start { value["startUTC"] = date.ISO8601Format() }
                 value["durationMinutes"] = String(b.minutes)
-                value["travelEachWayMinutes"] = String(b.travel)
+                if b.travel == b.travelBack { value["travelEachWayMinutes"] = String(b.travel) }
+                else {
+                    value["travelOutMinutes"] = String(b.travel)
+                    value["travelBackMinutes"] = String(b.travelBack)
+                }
                 value["constraint"] = b.type.rawValue
             }
             if let course = d.course { value["calculation"] = course.result.message }

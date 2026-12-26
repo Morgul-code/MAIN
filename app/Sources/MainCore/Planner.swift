@@ -116,7 +116,7 @@ package enum Planner {
         for other in busy.sorted(by: { arrival($0) < arrival($1) }) {
             b.start = Date(timeIntervalSince1970: ceil(start.timeIntervalSince1970 / 300) * 300)
             if let end = other.end, Schedule.overlaps(b, other, gap: rules.buffer) {
-                start = end.addingTimeInterval(Double(other.travel + booking.travel + rules.buffer) * 60)
+                start = end.addingTimeInterval(Double(other.travelBack + booking.travel + rules.buffer) * 60)
             }
         }
         b.start = Date(timeIntervalSince1970: ceil(start.timeIntervalSince1970 / 300) * 300)
@@ -181,7 +181,7 @@ package enum Planner {
                 }
                 busy.append(b)
                 if at < end && until > start {
-                    let travel = b.travel > 0 ? " · дорога \(b.travel) мин в каждую сторону" : ""
+                    let travel = b.travel > 0 || b.travelBack > 0 ? " · " + b.travelDescription : ""
                     agenda.items.append(.init(record: record, booking: b, suggestion: false,
                         reason: b.type.rawValue + travel + (b.reason.isEmpty ? "" : " · " + b.reason)))
                 }

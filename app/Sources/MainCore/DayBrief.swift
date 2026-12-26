@@ -59,7 +59,7 @@ package struct DayBrief: Sendable {
                 if let due = d.due, due < now { late += 1 }
                 if let b = booking, let from = b.start, let to = b.end, from < end, to > now {
                     bookings.append(make(row, d.text, (from <= now ? "Сейчас · до " + Planner.time(to) : "Начало " + Planner.time(from)) +
-                        " · " + b.type.rawValue + " · дорога " + String(b.travel) + " мин в каждую сторону", from, from <= now ? 0 : 1))
+                        " · " + b.type.rawValue + " · " + b.travelDescription, from, from <= now ? 0 : 1))
                 }
                 if let due = d.due, due < end {
                     alerts.append(make(row, d.text, (due < now ? "Срок прошёл" : "Срок сегодня " + Planner.time(due)) +

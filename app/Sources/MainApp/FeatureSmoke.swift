@@ -186,6 +186,35 @@ import MainDomain
         print("PASS ACTION_LIFECYCLE · single synthetic model interpretation, local review, signed commit, follow-up, real receipt")
     }
 
+    static func appointmentLifecycle(_ client: Client, _ ws: Workspace) async throws {
+        client.chat.reset(to: client.gemini)
+        client.conversation = Conversation()
+        let count = ws.records.count, cursor = ws.cursor
+        client.chat.draft = "Завтра я хочу сходить на занятие в 18:00 по физике"
+        try check(client.canSubmit && !client.gemini.capabilities.ready)
+        client.submit()
+        try check(client.chat.exchanges.last?.localOperation == true &&
+                  client.chat.exchanges.last?.answer.contains("Черновик") == true &&
+                  ws.approval == nil && ws.cursor == cursor)
+        client.chat.draft = "До места 12 минут, занятие 90 минут, обратно 20 минут"
+        client.submit()
+        guard let approval = ws.approval, let b = approval.operation.data?.booking else {
+            print("FAIL APPOINTMENT_LIFECYCLE · proposal")
+            throw DomainError.missing
+        }
+        try check(b.fixed && b.minutes == 90 && b.travel == 12 && b.travelBack == 20 &&
+                  ws.records.count == count && ws.cursor == cursor)
+        await client.commit(approval)
+        let id = approval.operation.target
+        try check(ws.records.count == count + 1 && ws.queue.isEmpty &&
+                  ws.record(id)?.current?.booking == b &&
+                  client.chat.exchanges.last?.receipt?.target == id &&
+                  client.chat.exchanges.last?.receipt?.delivery == .saved)
+        client.chat.reset(to: client.local)
+        client.conversation = Conversation()
+        print("PASS APPOINTMENT_LIFECYCLE · conversation, asymmetric travel, no model, actual signed commit")
+    }
+
     static func offline(_ client: Client, _ ws: Workspace) throws {
         try check(!ws.connected)
         let commands = [

@@ -5,7 +5,7 @@ package enum Modules {
     package static func detail(_ d: Draft) -> String {
         var lines: [String] = []
         if let b = d.booking {
-            lines.append("\(b.type.rawValue) · \(b.minutes) мин · дорога \(b.travel) мин в каждую сторону")
+            lines.append("\(b.type.rawValue) · \(b.minutes) мин · \(b.travelDescription)")
             if let at = b.start, let end = b.end { lines.append(Intent.dateText(at) + " – " + Planner.time(end)) }
             else { lines.append("Окно пока не выбрано") }
             if let id = b.after { lines.append("После выполнения задачи #" + id.uuidString.prefix(6).lowercased()) }

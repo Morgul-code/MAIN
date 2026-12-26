@@ -45,6 +45,11 @@ import Testing
         #expect(SavedDialogue.eligible(c, confidential: false).isEmpty)
         #expect(Dialogue.unsupportedReceipt("Письмо отправлено."))
         #expect(Dialogue.unsupportedReceipt("Создал задачу на завтра"))
+        #expect(Dialogue.unsupportedReceipt("Записал в план среды: занятие в 18:00."))
+        #expect(Dialogue.unsupportedReceipt("Записал в память MAIN: возвращение после отпуска."))
+        #expect(Dialogue.unsupportedReceipt("В локальной памяти MAIN пока пусто, записей нет."))
+        #expect(!Dialogue.unsupportedReceipt("Я могу записать это в план после подтверждения."))
+        #expect(Dialogue.statusQuery("А почему ты внутри приложения нигде это не записал?"))
         #expect(!Dialogue.unsupportedReceipt("Я не отправил письмо. Могу составить текст."))
         #expect(!Dialogue.unsupportedReceipt("Как бы ты проверил ведомость?"))
     }

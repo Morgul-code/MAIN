@@ -26,7 +26,7 @@ def main():
         support = support.replace(between(dialogue, 'package enum Mode:', 'package enum Failure:'), '')
         (work/'core/Support.swift').write_text(support)
         (work/'core/Dialogue.swift').write_text('import MainDomain\n'+dialogue)
-        for file in ('PersonalContext.swift', 'History.swift', 'ActionRequest.swift'):
+        for file in ('PersonalContext.swift', 'History.swift', 'ActionRequest.swift', 'ReceiptGuard.swift'):
             shutil.copyfile(CORE/file, work/'core'/file)
         provider = (CORE/'LocalProvider.swift').read_text()
         provider = provider.replace(between(provider, '    func candidate(', '    package func stream'), '')
