@@ -72,6 +72,24 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         #expect(main.agentMissionRequest == nil && transport.requests.isEmpty)
     }
 
+    @Test func explicitServiceReadIsReservedBeforeGemini() async throws {
+        let transport = DailyGeminiTransport()
+        let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-agent-service-routing-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Покажи задачи из Todoist"
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        #expect(main.agentServiceReadRequest?.source == .todoist)
+        #expect(main.agentServiceReadRequest?.explicitOwnerCommand == true)
+        #expect(main.chat.draft.isEmpty && transport.requests.isEmpty && space.records.isEmpty)
+    }
+
     @Test func workspaceNavigationAndThoughtCaptureNeverSendRemote() async throws {
         let transport = DailyGeminiTransport()
         let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))

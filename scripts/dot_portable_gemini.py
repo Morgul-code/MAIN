@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='main-gemini-probe-') as name:
     work=Path(name)
     (work/'core').mkdir(); (work/'tests').mkdir()
-    for name in ('GeminiProbe', 'ActionRequest'):
+    for name in ('GeminiProbe', 'ActionRequest', 'AgentMissionModelContract'):
         shutil.copyfile(ROOT/'app/Sources/MainCore'/(name+'.swift'),work/'core'/(name+'.swift'))
     shutil.copyfile(ROOT/'app/Tests/MainCoreTests/GeminiProbeTests.swift',work/'tests/GeminiProbeTests.swift')
     (work/'core/Transport.swift').write_text('''import Foundation

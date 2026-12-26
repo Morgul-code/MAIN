@@ -22,7 +22,14 @@ struct AgentMissionView: View {
     @State private var planningGeneration = UUID()
     @State private var contextOpen = false
     @State private var includeLocalContext = false
+    @State private var confirmedCloudGoal = false
     @State private var localContext: Workspace.AgentLocalContext?
+    @State private var memoryOpen = false
+    @State private var memoryWords = ""
+    @State private var memoryPreview: Workspace.AgentMemoryPreview?
+    @State private var memorySelection: Set<AgentMemoryTool.Selection> = []
+    @State private var memoryOnce = false
+    @State private var memoryDerived = false
     @State private var didLoad = false
 
     private var allowed: Bool {
@@ -70,6 +77,8 @@ struct AgentMissionView: View {
                 }
             }
         }
+        .onChange(of: goal) { _, _ in confirmedCloudGoal = false; clearMemoryPreview() }
+        .onChange(of: main.mode) { _, _ in confirmedCloudGoal = false; clearMemoryPreview() }
         .onDisappear {
             planning?.cancel(); planning = nil; planningGeneration = UUID()
             if let review { space.cancelAgentBatch(review) }
@@ -102,8 +111,20 @@ struct AgentMissionView: View {
                     Button("Отмена") { planning?.cancel(); planning = nil; planningGeneration = UUID(); status = "Составление плана отменено." }
                 }
             }
-            Text("Прямые команды разделяй точкой с запятой или словом «затем». Qwen по нажатию предлагает до 6 задач и, по явной просьбе, проект. Облачные модели не вызываются.")
+            Text("Прямые команды разделяй точкой с запятой или словом «затем». Qwen предлагает до 6 задач и, по явной просьбе, проект без облака.")
                 .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            if main.mode == .cloud || main.mode == .gemini {
+                DisclosureGroup("План через выбранную облачную модель") {
+                    Text("За пределы Mac будет отправлена только написанная выше обезличенная цель. Ни память, ни чаты, ни файлы, ни локальные сводки не передаются. Используй только допустимый для твоего аккаунта запрос; Gemini Free не предназначен для отправки личных данных.")
+                        .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                    Toggle("Цель обезличена; разрешаю один запрос", isOn: $confirmedCloudGoal)
+                        .disabled(blocked || includeLocalContext || !memorySelection.isEmpty)
+                    Button { generateCloud() } label: { Label("Предложить через " + main.chat.provider.capabilities.model, systemImage: "cloud") }
+                        .buttonStyle(PlanActionStyle()).disabled(blocked || !confirmedCloudGoal || includeLocalContext || !memorySelection.isEmpty || !main.chat.provider.capabilities.ready)
+                    Text("Облачное предложение всегда показывается для проверки; оно не выполняется автоматически.")
+                        .font(.caption2).foregroundStyle(Theme.secondary)
+                }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 10))
+            }
             Toggle("Автовыполнение явных поручений: создавать задачи и проекты", isOn: Binding(
                 get: { space.agentAutoLocalCreation },
                 set: { enabled in
@@ -135,6 +156,7 @@ struct AgentMissionView: View {
                     }
                 }
             }
+            memoryPanel
             HStack {
                 Text("Шаги · \(steps.count)/\(AgentMissionDraft.maximum)").font(.headline)
                 Spacer()
@@ -163,6 +185,99 @@ struct AgentMissionView: View {
         }
     }
 
+    private var memoryPanel: some View {
+        DisclosureGroup("Память · локальный поиск", isExpanded: $memoryOpen) {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Ищи факты, предпочтения и решения, доступные локальной Qwen. Записи в выбранном контексте — возможные совпадения, не установленная истина.")
+                    .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("Разрешать выбранные карточки для локального агента", isOn: Binding(
+                    get: { space.agentMemoryStanding },
+                    set: { enabled in
+                        do {
+                            try space.setAgentMemoryStanding(enabled)
+                            clearMemoryPreview()
+                            localContext = includeLocalContext ? space.agentLocalContext(confidential: main.confidential) : nil
+                        } catch { self.error = describe(error) }
+                    })).disabled(blocked)
+                HStack {
+                    TextField("Слова для поиска памяти", text: $memoryWords).textFieldStyle(.roundedBorder)
+                    Button("Найти") { searchMemory() }.buttonStyle(PlanActionStyle()).disabled(blocked || memoryWords.isEmpty || goal.isEmpty)
+                    Button("По цели · Qwen") { proposeMemoryQuery() }.buttonStyle(PlanActionStyle()).disabled(blocked || goal.count < 3)
+                }.onChange(of: memoryWords) { _, _ in clearMemoryPreview() }
+                if let preview = memoryPreview {
+                    Text("Поиск: " + preview.query.words).font(.caption.weight(.semibold))
+                    Text(preview.results.explanation).font(.caption).foregroundStyle(Theme.secondary)
+                    ForEach(preview.results.cards) { card in
+                        let picked = memorySelection.contains(card.selection)
+                        Button {
+                            if picked { memorySelection.remove(card.selection) }
+                            else if memorySelection.count < AgentMemoryTool.maximumSelected { memorySelection.insert(card.selection) }
+                            memoryOnce = false
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(picked ? Theme.accent : Theme.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: card.title).font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    Text(card.kind.rawValue + " · " + card.category.rawValue + " · " + card.confidence.rawValue)
+                                        .font(.caption2).foregroundStyle(Theme.secondary)
+                                    if let reason = card.status.explanation { Text(reason).font(.caption).foregroundStyle(Theme.warning) }
+                                }
+                                Spacer(minLength: 0)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(7).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                         .disabled(blocked || card.status != .selectable || (!picked && memorySelection.count >= AgentMemoryTool.maximumSelected))
+                    }
+                    if !memorySelection.isEmpty && !space.agentMemoryStanding {
+                        Toggle("Разрешаю использовать выбранные карточки один раз", isOn: $memoryOnce).disabled(blocked)
+                    } else if !memorySelection.isEmpty {
+                        Text("Выбрано \(memorySelection.count) · только локальная Qwen, исполнение плана после проверки.").font(.caption).foregroundStyle(Theme.accent)
+                    }
+                }
+            }.padding(.top, 4)
+        }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 10))
+    }
+
+    private func clearMemoryPreview() {
+        memoryPreview = nil; memorySelection = []; memoryOnce = false
+    }
+
+    @discardableResult private func searchMemory(query: AgentMemoryTool.Query? = nil, selectMatching: Bool = false) -> Bool {
+        do {
+            let query = try query ?? AgentMemoryTool.Query(requestID: request.id, goal: goal, words: memoryWords)
+            let preview = try space.agentMemorySearch(query, confidential: main.confidential)
+            memoryPreview = preview
+            memorySelection = selectMatching ? Set(preview.results.cards.filter { $0.status == .selectable }.prefix(AgentMemoryTool.maximumSelected).map(\.selection)) : []
+            memoryOnce = false; error = nil
+            return true
+        } catch { self.error = describe(error); return false }
+    }
+
+    private func proposeMemoryQuery() {
+        guard !blocked else { return }
+        let source = goal
+        let generation = UUID(); planningGeneration = generation
+        planning = Task { @MainActor in
+            defer { if planningGeneration == generation { planning = nil } }
+            do {
+                try await main.connectLocal()
+                try Task.checkCancellation()
+                let raw = try await main.local.proposeAgentMemoryQuery(source) {
+                    allowed && goal == source && planningGeneration == generation
+                }
+                try Task.checkCancellation()
+                guard allowed, goal == source, planningGeneration == generation else { return }
+                if let query = try AgentMemoryTool.proposedQuery(raw, requestID: request.id, goal: source) {
+                    // Show the exact proposed words before the owner runs the search.
+                    memoryWords = query.words
+                    clearMemoryPreview()
+                    status = "Тема поиска предложена. Нажми «Найти»."
+                } else { status = "Модель не предложила тему для поиска памяти." }
+            } catch is CancellationError { }
+            catch { if planningGeneration == generation { self.error = describe(error) } }
+        }
+    }
+
     private func reviewCard(_ prepared: Workspace.AgentBatchReview) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Готово к подтверждению").font(.title2.bold())
@@ -179,7 +294,7 @@ struct AgentMissionView: View {
                         if let booking = d.booking {
                             Text((booking.start.map { "Начало: " + Intent.dateText($0) + " · " } ?? "") + "\(booking.minutes) мин").font(.callout)
                         }
-                        if d.source.contains("предложение локальной модели") { Text("Предложение локальной модели · проверено владельцем").font(.caption).foregroundStyle(Theme.secondary) }
+                        if d.source.contains("предложение модели") { Text("Предложение модели · проверено владельцем").font(.caption).foregroundStyle(Theme.secondary) }
                     }
                 }
             }
@@ -221,6 +336,7 @@ struct AgentMissionView: View {
     private func describe(_ error: Error) -> String {
         if let issue = error as? AgentMissionIssue { return issue.rawValue }
         if let issue = error as? ThoughtInboxIssue { return issue.rawValue }
+        if let issue = error as? AgentMemoryTool.Issue { return issue.rawValue }
         return Client.describe(error)
     }
 
@@ -233,7 +349,7 @@ struct AgentMissionView: View {
         guard !blocked else { return false }
         do {
             let plan = try AgentMissionDraft.literalPlan(goal)
-            steps = plan.steps; newProjectTitle = plan.projectTitle ?? ""
+            steps = plan.steps; newProjectTitle = plan.projectTitle ?? ""; memoryDerived = false
             if !newProjectTitle.isEmpty { projectID = nil }
             error = nil; status = "Разобраны точные команды. Пока ничего не сохранено."
             return true
@@ -250,22 +366,85 @@ struct AgentMissionView: View {
         planningGeneration = generation
         status = "Локальная Qwen составляет черновик…"; error = nil
         planning = Task { @MainActor in
-            defer { if planningGeneration == generation { planning = nil } }
+            var read: Workspace.AgentMemoryRead?
+            defer {
+                if let read { space.finishAgentMemoryRead(read) }
+                if planningGeneration == generation { planning = nil }
+            }
             do {
                 try await main.connectLocal()
                 try Task.checkCancellation()
-                let raw = try await main.local.proposeAgentMission(source, context: context?.lines ?? []) {
-                    allowed && planningGeneration == generation &&
-                    (context.map { space.isAgentLocalContextCurrent($0, confidential: main.confidential) } ?? true)
+                let explicitMemory = source.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми)\b[^\n]{0,40}\bпамят\w*"#, options: .regularExpression) != nil
+                // A standing local memory grant plus the owner's explicit
+                // memory request enables a bounded model-proposed search.
+                if explicitMemory && space.agentMemoryStanding && memorySelection.isEmpty {
+                    let proposed = try await main.local.proposeAgentMemoryQuery(source) {
+                        allowed && goal == source && planningGeneration == generation && space.agentMemoryStanding
+                    }
+                    if let query = try AgentMemoryTool.proposedQuery(proposed, requestID: request.id, goal: source) {
+                        // Do not change the search field here: its onChange clears selections.
+                        guard searchMemory(query: query, selectMatching: true) else { throw AgentMemoryTool.Issue.unavailable }
+                        memoryOpen = true
+                    } else { throw AgentMemoryTool.Issue.query }
                 }
+                if explicitMemory && memorySelection.isEmpty {
+                    throw AgentMemoryTool.Issue.selection
+                }
+                if !memorySelection.isEmpty {
+                    guard let preview = memoryPreview, space.agentMemoryStanding || memoryOnce else { throw AgentMemoryTool.Issue.consent }
+                    let selected = preview.results.cards.filter { memorySelection.contains($0.selection) }.map(\.selection)
+                    read = try space.prepareAgentMemoryRead(preview, selected: selected,
+                        consent: space.agentMemoryStanding ? .standing : .oneTimeConfirmed,
+                        requestID: request.id, goal: source, confidential: main.confidential)
+                    memoryOnce = false
+                }
+                let memoryLines = read?.lines ?? []
+                let combined = Array((context?.lines ?? []).prefix(6 - memoryLines.count)) + memoryLines
+                let raw = try await main.local.proposeAgentMission(source, context: combined, valid: {
+                    allowed && planningGeneration == generation &&
+                    (context.map { space.isAgentLocalContextCurrent($0, confidential: main.confidential) } ?? true) &&
+                    (read.map { space.isAgentMemoryReadCurrent($0, requestID: request.id, goal: source, confidential: main.confidential) } ?? true)
+                }, authorizeDispatch: {
+                    read.map { space.consumeAgentMemoryDispatch($0, requestID: request.id, goal: source, confidential: main.confidential) } ?? true
+                })
                 try Task.checkCancellation()
                 guard allowed, goal == source, planningGeneration == generation else { return }
                 let proposal = try AgentMissionDraft.generatedPlan(raw)
-                steps = proposal.steps; newProjectTitle = proposal.projectTitle ?? ""
+                steps = proposal.steps; newProjectTitle = proposal.projectTitle ?? ""; memoryDerived = read != nil || explicitMemory
                 if !newProjectTitle.isEmpty { projectID = nil }
                 planning = nil
-                status = "Предложения готовы. Измени или исключи ненужные шаги перед сохранением."
-                if autoRequested && space.agentAutoLocalCreation { prepare(autoRequested: true) }
+                status = memoryDerived ? "Учтены выбранные записи памяти. Проверь предложенный план: найденная память не даёт агенту право выполнять действия автоматически." :
+                    "Предложения готовы. Измени или исключи ненужные шаги перед сохранением."
+                if autoRequested && space.agentAutoLocalCreation && !memoryDerived { prepare(autoRequested: true) }
+            } catch is CancellationError { }
+            catch { if planningGeneration == generation { self.error = describe(error); status = nil } }
+        }
+    }
+    private func generateCloud() {
+        guard !blocked, confirmedCloudGoal, !includeLocalContext, memorySelection.isEmpty,
+              let source = AgentMissionModelContract.remoteInput(goal),
+              main.mode == .gemini || main.mode == .cloud else {
+            error = "Для облачной модели нужна обезличенная цель и явное разрешение."; return
+        }
+        let mode = main.mode, providerID = ObjectIdentifier(main.chat.provider)
+        let generation = UUID()
+        planningGeneration = generation
+        confirmedCloudGoal = false
+        status = "Составляю предложение через выбранную модель…"; error = nil
+        planning = Task { @MainActor in
+            defer { if planningGeneration == generation { planning = nil } }
+            do {
+                let raw: String
+                guard main.mode == mode, ObjectIdentifier(main.chat.provider) == providerID else { throw Failure.cancelled }
+                if mode == .gemini { raw = try await main.gemini.proposeAgentMission(source, confirmedNonPersonal: true) }
+                else { raw = try await main.plan.proposeAgentMission(source, confirmedNonPersonal: true) }
+                try Task.checkCancellation()
+                guard allowed, goal == source, planningGeneration == generation,
+                      main.mode == mode, ObjectIdentifier(main.chat.provider) == providerID else { return }
+                let suggestion = try AgentMissionDraft.generatedPlan(raw)
+                steps = suggestion.steps; newProjectTitle = suggestion.projectTitle ?? ""; memoryDerived = false
+                if !newProjectTitle.isEmpty { projectID = nil }
+                status = "Облачные предложения готовы. Проверь каждое действие; автоматического выполнения нет."
             } catch is CancellationError { }
             catch { if planningGeneration == generation { self.error = describe(error); status = nil } }
         }
@@ -284,7 +463,7 @@ struct AgentMissionView: View {
             // New timings/notes/events/externals still require the review card.
             let safe = steps.allSatisfy { $0.destination == .task && $0.start.isEmpty && (!$0.fromModel || ($0.deadline.isEmpty && $0.duration.isEmpty)) }
                 && (title.isEmpty || AgentMissionDraft.explicitlyRequestsProject(goal))
-            if autoRequested && request.executeRequested && space.agentAutoLocalCreation && safe {
+            if autoRequested && request.executeRequested && space.agentAutoLocalCreation && safe && !memoryDerived {
                 confirm(prepared, automatically: true)
             } else if autoRequested {
                 status = "Этот план требует твоей проверки перед сохранением."
@@ -342,7 +521,7 @@ private struct MissionStepCard: View {
                 TextField("Дата и начало, например завтра в 15:00", text: $step.start).textFieldStyle(.roundedBorder)
                 TextField("Длительность, минуты", text: $step.duration).textFieldStyle(.roundedBorder)
             }
-            if step.fromModel { Text("Предложено локальной Qwen").font(.caption).foregroundStyle(Theme.secondary) }
+            if step.fromModel { Text("Предложено моделью").font(.caption).foregroundStyle(Theme.secondary) }
         }
     }
 }

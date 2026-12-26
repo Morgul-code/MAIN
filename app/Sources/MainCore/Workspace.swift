@@ -68,6 +68,10 @@ private struct Replica: Codable {
     // must not mark the ordinary connected profile's records as reviewed.
     var morningBriefingFull: MorningBriefing.Checkpoint?
     var morningBriefingDevice: MorningBriefing.Checkpoint?
+    // Separate opt-in: ordinary agent task/goal context is NOT permission
+    // to read personal fact cards. Older profiles default to disabled.
+    var agentMemoryStanding: Bool?
+    var agentServiceGrants: [AgentServiceStoredGrant]?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -93,6 +97,12 @@ private struct Replica: Codable {
     package let search = MemorySearch()
     // Never persist a source navigation capability across workspace instances.
     private let sourceScope = UUID()
+    // Volatile read permits; no query, card text or model context is stored
+    // in the encrypted replica, server, journal, archives or backups.
+    private var activeAgentMemoryRead: UUID?
+    private var agentMemoryDispatched = false
+    private var deniedAgentServices = Set<AgentServiceSource>()
+    private var usedAgentMemoryPreviews: [UUID: Date] = [:]
     package var navigationIdentity: UUID { sourceScope }
     package private(set) var automationIssue: DomainError?
     package var usedSemanticSearch: Bool { search.usedVectors }
@@ -133,6 +143,145 @@ private struct Replica: Codable {
         return PersonalContext.exactReply(name, records: records, usable: usableRecords, mode: mode,
                                           audience: audience, now: now)
             .binding(scope: sourceScope, generation: generation, session: session)
+    }
+
+    package var agentServiceReadGrants: [AgentServiceStoredGrant] {
+        let grants = replica.agentServiceGrants ?? []
+        guard !networked, AgentServiceStoredGrant.valid(grants) else { return [] }
+        return grants.filter { !deniedAgentServices.contains($0.source) }
+    }
+
+    package func setAgentServiceReadGrant(_ source: AgentServiceSource, grant: AgentServiceStoredGrant?) throws {
+        if grant == nil { deniedAgentServices.insert(source) }
+        guard !busy, approval == nil, !networked,
+              grant == nil || grant?.source == source else { throw AgentServiceReadIssue.disabled }
+        var values = (replica.agentServiceGrants ?? []).filter { $0.source != source }
+        if let grant { values.append(grant) }
+        guard AgentServiceStoredGrant.valid(values) else { throw AgentServiceReadIssue.invalid }
+        var copy = replica; copy.agentServiceGrants = values
+        try persist(copy)
+        deniedAgentServices.remove(source)
+        generation += 1
+    }
+
+    package var agentMemoryStanding: Bool { replica.agentMemoryStanding ?? false }
+
+    package func setAgentMemoryStanding(_ enabled: Bool) throws {
+        guard !busy, approval == nil, !networked else { throw AgentMemoryTool.Issue.unavailable }
+        guard agentMemoryStanding != enabled else { return }
+        var copy = replica; copy.agentMemoryStanding = enabled
+        try persist(copy)
+        activeAgentMemoryRead = nil
+        agentMemoryDispatched = false
+        generation += 1
+    }
+
+    package struct AgentMemoryPreview: Sendable {
+        package let id: UUID
+        package let query: AgentMemoryTool.Query
+        package let results: AgentMemoryTool.Results
+        package let expires: Date
+        fileprivate let scope: UUID
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+        fileprivate let created: Date
+    }
+
+    package struct AgentMemoryRead: Sendable {
+        package let id: UUID
+        package let lines: [String]
+        fileprivate let preview: AgentMemoryPreview
+        fileprivate let selected: [AgentMemoryTool.Selection]
+        fileprivate let consent: AgentMemoryTool.Consent
+        fileprivate let created: Date
+        fileprivate let expires: Date
+    }
+
+    /// Owner-controlled search. A model-proposed Query is only a typed
+    /// suggestion; the app must explicitly choose to run it. No provider
+    /// receives its candidates merely because it supplied search terms.
+    package func agentMemorySearch(_ query: AgentMemoryTool.Query, confidential: Bool,
+                                   now: Date = Date()) throws -> AgentMemoryPreview {
+        guard !busy, approval == nil, !networked, !confidential, grants.memory,
+              records.allSatisfy({ $0.owner == keys.owner }),
+              Set(records.map(\.id)).count == records.count else { throw AgentMemoryTool.Issue.unavailable }
+        let rows = operationalRecords(confidential: false, now: now)
+        let available = connected || rows.contains { $0.current?.isTask == false }
+        let results = AgentMemoryTool.search(query, records: rows, available: available, now: now)
+        return .init(id: UUID(), query: query, results: results,
+                     expires: now.addingTimeInterval(AgentMemoryTool.previewLifetime),
+                     scope: sourceScope, generation: generation, grants: grants, created: now)
+    }
+
+    package func isAgentMemoryPreviewCurrent(_ preview: AgentMemoryPreview,
+                                             requestID: UUID, goal: String,
+                                             confidential: Bool, now: Date = Date()) -> Bool {
+        guard !busy, approval == nil, !networked, !confidential, grants.memory,
+              preview.scope == sourceScope, preview.generation == generation, preview.grants == grants,
+              preview.query.requestID == requestID, preview.query.goal == goal,
+              preview.created <= now, now < preview.expires,
+              records.allSatisfy({ $0.owner == keys.owner }),
+              Set(records.map(\.id)).count == records.count else { return false }
+        let rows = operationalRecords(confidential: false, now: now)
+        let available = connected || rows.contains { $0.current?.isTask == false }
+        return preview.results == AgentMemoryTool.search(preview.query, records: rows, available: available, now: now)
+    }
+
+    /// Issue/consume one read permit immediately before the pinned local
+    /// Qwen request. Call only from an owner click or a checked standing
+    /// permission. The same candidate preview cannot issue a second permit.
+    package func prepareAgentMemoryRead(_ preview: AgentMemoryPreview,
+                                        selected: [AgentMemoryTool.Selection],
+                                        consent: AgentMemoryTool.Consent,
+                                        requestID: UUID, goal: String, confidential: Bool,
+                                        now: Date = Date()) throws -> AgentMemoryRead {
+        guard isAgentMemoryPreviewCurrent(preview, requestID: requestID, goal: goal,
+                                         confidential: confidential, now: now) else { throw AgentMemoryTool.Issue.stale }
+        guard consent == .oneTimeConfirmed || agentMemoryStanding else { throw AgentMemoryTool.Issue.consent }
+        usedAgentMemoryPreviews = usedAgentMemoryPreviews.filter { $0.value > now }
+        guard usedAgentMemoryPreviews[preview.id] == nil else { throw AgentMemoryTool.Issue.alreadyUsed }
+        guard usedAgentMemoryPreviews.count < 64 else { throw AgentMemoryTool.Issue.limit }
+        let lines = try AgentMemoryTool.lines(for: selected, in: preview.results)
+        let id = UUID()
+        usedAgentMemoryPreviews[preview.id] = preview.expires
+        activeAgentMemoryRead = id
+        agentMemoryDispatched = false
+        return .init(id: id, lines: lines, preview: preview, selected: selected, consent: consent,
+                     created: now, expires: min(preview.expires, now.addingTimeInterval(AgentMemoryTool.readLifetime)))
+    }
+
+    /// Use inside LocalProvider's validity closure (after pinned model
+    /// verification and immediately before dispatch), and after completion.
+    /// This is deliberately not a Codable/tool-call object.
+    package func isAgentMemoryReadCurrent(_ read: AgentMemoryRead, requestID: UUID,
+                                          goal: String, confidential: Bool,
+                                          now: Date = Date()) -> Bool {
+        guard activeAgentMemoryRead == read.id, read.created <= now, now < read.expires,
+              read.consent == .oneTimeConfirmed || agentMemoryStanding,
+              isAgentMemoryPreviewCurrent(read.preview, requestID: requestID, goal: goal,
+                                          confidential: confidential, now: now) else { return false }
+        return (try? AgentMemoryTool.lines(for: read.selected, in: read.preview.results)) == read.lines
+    }
+
+    /// One actual network dispatch per permit. Call AFTER the local model
+    /// catalog verification, immediately before sending the prepared request.
+    /// The separate validity check remains repeatable for postflight.
+    package func consumeAgentMemoryDispatch(_ read: AgentMemoryRead, requestID: UUID,
+                                            goal: String, confidential: Bool,
+                                            now: Date = Date()) -> Bool {
+        guard !agentMemoryDispatched,
+              isAgentMemoryReadCurrent(read, requestID: requestID, goal: goal,
+                                       confidential: confidential, now: now) else { return false }
+        agentMemoryDispatched = true
+        return true
+    }
+
+    /// Call in defer after the local model call, also on cancellation/close.
+    package func finishAgentMemoryRead(_ read: AgentMemoryRead) {
+        if activeAgentMemoryRead == read.id {
+            activeAgentMemoryRead = nil
+            agentMemoryDispatched = false
+        }
     }
 
     package func candidateMemory(_ query: String, mode: Mode, now: Date = Date()) -> PersonalContext.ExactReply {

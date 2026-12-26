@@ -301,6 +301,23 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         return result
     }
 
+    /// Deliberate nonpersonal planning request through the already
+    /// authorized ChatGPT registration. A plan is never an execution receipt.
+    package func proposeAgentMission(_ goal: String, confirmedNonPersonal: Bool) async throws -> String {
+        guard confirmedNonPersonal, let source = AgentMissionModelContract.remoteInput(goal) else { throw Failure.denied }
+        let session = sessionID, model = selectedModel
+        var output = ""
+        var oversized = false
+        try await generate([.init(role: .user, content: source)], instructions: AgentMissionModelContract.instructions) { text in
+            if output.utf8.count + text.utf8.count > 8192 { oversized = true }
+            else if !oversized { output += text }
+        }
+        try Task.checkCancellation()
+        guard session == sessionID, model == selectedModel, confirmed else { throw Failure.cancelled }
+        guard !oversized else { throw Failure.input }
+        return output
+    }
+
     private func generate(_ messages: [Turn], instructions: String, emit: @escaping Emit) async throws {
         guard !busy else { throw Failure.busy }
         if let problem = capabilities.problem { throw problem }

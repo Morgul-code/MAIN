@@ -54,6 +54,14 @@ struct Content: View {
         .sheet(item: $main.agentMissionRequest) { request in
             if let space = main.workspace { AgentMissionView(main: main, space: space, request: request) }
         }
+        .sheet(item: $main.agentServiceReadRequest) { request in
+            if let space = main.workspace {
+                AgentServiceReadView(main: main, space: space, request: request,
+                    storedGrants: { space.agentServiceReadGrants },
+                    changeGrant: { source, grant in try space.setAgentServiceReadGrant(source, grant: grant) })
+            }
+        }
+        .sheet(isPresented: $main.localImageOpen) { LocalImagePreviewView() }
         .sheet(item: $main.thoughtInboxRequest) { request in
             if let space = main.workspace { ThoughtInboxView(main: main, space: space, request: request) }
         }

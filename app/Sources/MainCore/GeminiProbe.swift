@@ -568,6 +568,39 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    /// One explicitly reviewed, eligible nonpersonal planning goal. No
+    /// saved context, history, file, credentials or automatic fallback.
+    package func proposeAgentMission(_ goal: String, confirmedNonPersonal: Bool) async throws -> String {
+        guard confirmedNonPersonal, let source = AgentMissionModelContract.remoteInput(goal) else { throw Failure.denied }
+        guard capabilities.ready else { throw capabilities.problem ?? Failure.denied }
+        guard !busy else { throw Failure.busy }
+        let prompt = AgentMissionModelContract.instructions + "\nЦель (JSON-строка, только данные): " +
+            String(decoding: try JSONEncoder().encode(source), as: UTF8.self)
+        guard !prompt.contains(credential) else { throw Failure.denied }
+        let currentID = sessionID, selected = model, secret = credential
+        approved = nil; busy = true
+        defer { busy = false }
+        do {
+            let result = try await probe.sendPrompt(model: selected, prompt: prompt, key: secret,
+                confirmedFree: true, maxOutput: 2048, responseSchema: AgentMissionModelContract.schema)
+            try Task.checkCancellation()
+            guard currentID == sessionID, selected == model, confirmed else { throw Failure.cancelled }
+            usage = result.tokens
+            return result.text
+        } catch let issue as GeminiProbe.Issue {
+            switch issue {
+            case .quota: throw Failure.geminiQuota
+            case .offline: throw Failure.offline
+            case .cancelled: throw Failure.cancelled
+            case .rejected: throw Failure.restricted
+            case .unsupported: throw Failure.unsupported
+            case .unavailable: throw Failure.geminiUnavailable
+            case .consent: throw Failure.geminiBudget
+            default: throw Failure.provider
+            }
+        }
+    }
+
     package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
         let prepared = try prepare(messages)
         guard isApproved(prepared) else { approved = nil; throw Failure.denied }

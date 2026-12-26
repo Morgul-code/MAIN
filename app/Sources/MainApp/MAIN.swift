@@ -86,6 +86,8 @@ import MainDomain
     var calendarDirectOpen = false
     var thoughtInboxRequest: ThoughtCaptureRequest?
     var agentMissionRequest: AgentMissionRequest?
+    var agentServiceReadRequest: AgentServiceReadRequest?
+    var localImageOpen = false
     var historyOpen = false
     var selectedDialogue: UUID?
     var archiveMessage: String?

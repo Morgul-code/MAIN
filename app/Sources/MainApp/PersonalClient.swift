@@ -157,7 +157,7 @@ struct LocalTaskNavigation {
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return nil }
         var check = conversation
-        guard AppCapabilitiesQuery.match(question) == nil, !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !Intent.commandHelpMatches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !CalendarChatRequest.matches(question), ChatHistoryCommand.match(question) == nil, !SimpleTaskCommand.matches(question), VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
+        guard AgentServiceReadRequest.parse(question) == nil, AppCapabilitiesQuery.match(question) == nil, !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !Intent.commandHelpMatches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !CalendarChatRequest.matches(question), ChatHistoryCommand.match(question) == nil, !SimpleTaskCommand.matches(question), VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
               ModuleReviewQuery.match(question) == nil, !WeekReview.isRequest(question),
               !Dialogue.statusQuery(question), PersonalContext.exactQuery(question) == nil,
               !PersonalContext.explicitRecall(question), PersonalContext.candidateQuery(question) == nil,
@@ -171,7 +171,7 @@ struct LocalTaskNavigation {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
         if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
-        if AppCapabilitiesQuery.match(chat.draft) != nil || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if AgentServiceReadRequest.parse(chat.draft) != nil || AppCapabilitiesQuery.match(chat.draft) != nil || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -198,7 +198,7 @@ struct LocalTaskNavigation {
             if query == .application {
                 lines.append(memoryAccess ? "Доступна локальная память по разрешённым категориям, проекты, план и сводки." : "Чтение и запись памяти сейчас ограничены.")
                 if !confidential && !inLab && mode != .demo {
-                    lines.append("Почта, календарь и Todoist доступны через отдельные подключения и поддерживаемые команды; подключение проверяется в самих сервисах.")
+                    lines.append("Могу прочитать подключённые Gmail, Todoist и выбранные календари после выдачи постоянного разрешения: /gmail, /todoist, /calendar. Запись во внешние сервисы пока выполняется через отдельные поддерживаемые команды.")
                 }
             }
         }
@@ -229,6 +229,15 @@ struct LocalTaskNavigation {
             voice.stop(); voice.clearPreview(); chat.draft = ""
             localTaskNavigation = nil; conversation = Conversation()
             agentMissionRequest = request
+            return
+        }
+        if chat.attachments.isEmpty, let request = AgentServiceReadRequest.parse(question) {
+            guard let workspace, !workspace.networked, !confidential, !inLab, mode != .demo else {
+                actionMessage = "Чтение сервисов недоступно в текущем режиме. Ничего не отправлено."; return
+            }
+            voice.stop(); voice.clearPreview(); chat.draft = ""
+            localTaskNavigation = nil; conversation = Conversation()
+            agentServiceReadRequest = request
             return
         }
         if chat.attachments.isEmpty, let route = MainRouteCommand.match(question) {
@@ -704,7 +713,7 @@ struct LocalTaskNavigation {
         guard !locked, fileIssue == nil, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         var check = conversation
-        guard AppCapabilitiesQuery.match(question) == nil, !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !SimpleTaskCommand.matches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !Intent.commandHelpMatches(question), ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
+        guard AgentServiceReadRequest.parse(question) == nil, AppCapabilitiesQuery.match(question) == nil, !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !SimpleTaskCommand.matches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !Intent.commandHelpMatches(question), ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
             actionMessage = "Это локальная команда MAIN; она не отправляется Gemini."; return
         }
         do { geminiApproval = try chat.prepareGemini() }

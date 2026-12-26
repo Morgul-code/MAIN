@@ -22,6 +22,16 @@ package enum AgentMissionModelContract {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Cloud planning receives exactly a deliberate, explicitly reviewed
+    /// nonpersonal goal, never local context, archive, files or tool results.
+    /// This is a conservative filter, not a proof of anonymization.
+    package static func remoteInput(_ goal: String) -> String? {
+        guard input(goal: goal, context: []) != nil,
+              goal.range(of: #"(?i)(?:https?://|file:|/Users/|~/|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b(?:паспорт|снилс|адрес проживания|номер телефона|банковская карта|инн)\b)"#, options: .regularExpression) == nil
+        else { return nil }
+        return goal
+    }
+
     package static var schema: [String: any Sendable] {
         let properties: [String: any Sendable] = [
             "tool": ["type": "string", "enum": ["create_task", "create_project"]] as [String: any Sendable],

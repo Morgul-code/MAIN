@@ -36,6 +36,12 @@ struct CommandPaletteView: View {
                 result.append(.init(title: "Поручения", detail: "Разобрать и выполнить несколько локальных шагов", icon: "checklist.checked") {
                     main.voice.stop(); main.agentMissionRequest = AgentMissionRequest()
                 })
+                result.append(.init(title: "Сервисы агента", detail: "Разрешённое чтение Gmail, Todoist и календаря", icon: "link.badge.plus") {
+                    main.voice.stop(); main.agentServiceReadRequest = AgentServiceReadRequest(source: .gmail)
+                })
+                result.append(.init(title: "Создать изображение", detail: "Локальный предпросмотр FLUX.2", icon: "photo.badge.plus") {
+                    main.voice.stop(); main.localImageOpen = true
+                })
             }
             result.append(.init(title: "Инбокс мыслей", detail: "Записать идею, дело или событие", icon: "tray.and.arrow.down") {
                 main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest()

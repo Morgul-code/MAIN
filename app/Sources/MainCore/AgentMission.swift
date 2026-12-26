@@ -67,7 +67,7 @@ package struct AgentMissionStep: Identifiable, Equatable, Sendable {
             result.booking = Booking(minutes)
         }
         if let due = result.due, due <= now { throw AgentMissionIssue.invalid }
-        result.source = fromModel ? "Поручение · предложение локальной модели, одобрено владельцем" : "Поручение · слова владельца"
+        result.source = fromModel ? "Поручение · предложение модели, одобрено владельцем" : "Поручение · слова владельца"
         // Never attach a cloud audience, an unreviewed relationship or model context.
         result.localContext = false; result.audience = nil; result.sensitivity = .device
         try result.validate()

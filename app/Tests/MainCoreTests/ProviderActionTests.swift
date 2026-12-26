@@ -35,6 +35,27 @@ import Testing
         #expect((planJSON["input"] as? [[String: String]]) == [["role": "user", "content": request.source]])
     }
 
+    @Test func chatGPTAgentPlanningIsExplicitAndSingleTurnOnly() async throws {
+        let http = StubHTTP(), plan = PlanProvider(vault: MemoryVault.signedIn(), http: http)
+        try plan.restore()
+        let goal = "Подготовить вымышленный проект"
+        await #expect(throws: Failure.denied) { _ = try await plan.proposeAgentMission(goal, confirmedNonPersonal: false) }
+        await #expect(throws: Failure.budget) { _ = try await plan.proposeAgentMission(goal, confirmedNonPersonal: true) }
+        #expect(http.sent.isEmpty)
+        plan.allowIncludedUsage(true)
+        try http.catalog()
+        try await plan.loadModels()
+        let output = #"[{"tool":"create_task","title":"Описать интерфейс"}]"#
+        let delta = try JSONSerialization.data(withJSONObject: ["type": "response.output_text.delta", "delta": output])
+        http.linesToSend = ["data: " + String(decoding: delta, as: UTF8.self), #"data: {"type":"response.completed"}"#]
+        let reply = try await plan.proposeAgentMission(goal, confirmedNonPersonal: true)
+        #expect(reply == output)
+        let body = try #require(http.sent.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["store"] as? Bool == false)
+        #expect((json["input"] as? [[String: String]]) == [["role": "user", "content": goal]])
+    }
+
     @Test func explicitLocalDisplaySourcesRevokedAcrossModes() async throws {
         let lab = Lab()
         defer { lab.clean() }

@@ -103,4 +103,18 @@ import Testing
         #expect(http.sent.count == 1 && http.sent.first?.httpBody == nil)
     }
 
+    @Test func oneUseDispatchGateIsConsumedBeforeLocalInference() async throws {
+        let http = LocalModelHTTP(), local = LocalProvider(endpoint: LocalProvider.origin, http: http)
+        let model = LocalProvider.Model.compact
+        try http.catalog([(model.rawValue, model.digest)])
+        var dispatches = 0
+        await #expect(throws: Failure.denied) {
+            _ = try await local.proposeAgentMission("Синтетическая цель", context: ["Задача: синтетический факт"], valid: { true }, authorizeDispatch: {
+                dispatches += 1
+                return false
+            })
+        }
+        #expect(dispatches == 1 && http.sent.count == 1 && http.sent.first?.httpBody == nil)
+    }
+
 }

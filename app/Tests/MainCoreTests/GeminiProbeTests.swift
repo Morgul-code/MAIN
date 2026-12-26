@@ -268,6 +268,30 @@ import MainDomain
         #expect(http.requests.count == 1)
     }
 
+    @Test func agentPlanningOnlySendsReviewedNonpersonalGoalWithoutHistoryOrAttachments() async throws {
+        let http = GeminiMock(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        try provider.configure(key: key)
+        provider.allowFree(true)
+        let goal = "Составь учебный план вымышленного сервиса"
+        await #expect(throws: Failure.denied) { _ = try await provider.proposeAgentMission(goal, confirmedNonPersonal: false) }
+        let address = ["fixture", "example.test"].joined(separator: "@")
+        await #expect(throws: Failure.denied) {
+            _ = try await provider.proposeAgentMission("Проверить " + address, confirmedNonPersonal: true)
+        }
+        #expect(http.requests.isEmpty)
+        let output = #"[{"tool":"create_task","title":"Описать интерфейс"}]"#
+        try http.enqueue(["modelVersion": GeminiProbe.Model.lite.rawValue, "candidates": [[
+            "finishReason": "STOP", "content": ["role": "model", "parts": [["text": output]]]]]])
+        let raw = try await provider.proposeAgentMission(goal, confirmedNonPersonal: true)
+        #expect(raw == output && http.requests.count == 1)
+        let bytes = try #require(http.requests.first?.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let content = try #require(body["contents"] as? [[String: Any]])
+        let parts = try #require(content.first?["parts"] as? [[String: String]])
+        #expect(content.count == 1 && parts.count == 1 && parts.first?["text"]?.contains(goal) == true)
+        #expect(parts.first?["text"]?.contains(key) == false && parts.first?["text"]?.contains(address) == false)
+    }
+
     @Test func modelChoiceConsentAndHistoryAreBoundToProvider() async throws {
         let http = GeminiMock()
         let provider = GeminiChatProvider(probe: GeminiProbe(http: http))

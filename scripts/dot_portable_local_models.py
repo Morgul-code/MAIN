@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="main-local-selection-") as name:
         between(dialogue,"package enum Mode:", "package struct Exchange:") +
         between(dialogue,"package struct Capabilities:", "@MainActor package final class MockProvider:") +
         "\npackage struct Attachment: Equatable, Sendable {}\n")
-    for n in ("LocalProvider","ActionRequest","AgentMissionModelContract"):
+    for n in ("LocalProvider","ActionRequest","AgentMissionModelContract","AgentMemoryTool"):
         s=(CORE/(n+".swift")).read_text()
         (work/"core"/(n+".swift")).write_text("import FoundationNetworking\n"+s)
     # The candidate schema is independent of model routing; test structured

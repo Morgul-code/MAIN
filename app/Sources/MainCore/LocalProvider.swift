@@ -121,14 +121,22 @@ import Observation
     }
 
     package func proposeAgentMission(_ goal: String, context: [String] = [],
-                                     valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
+                                     valid: @escaping @MainActor () -> Bool = { true },
+                                     authorizeDispatch: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         guard valid(), let input = AgentMissionModelContract.input(goal: goal, context: context) else { throw Failure.denied }
         return try await structuredCandidate(input, instructions: AgentMissionModelContract.instructions,
-                                             schema: AgentMissionModelContract.schema, maxTokens: 640, valid: valid)
+                                             schema: AgentMissionModelContract.schema, maxTokens: 640, valid: valid, authorizeDispatch: authorizeDispatch)
+    }
+
+    package func proposeAgentMemoryQuery(_ goal: String, valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
+        guard valid(), let source = AgentMemoryTool.proposalInput(goal: goal) else { throw Failure.denied }
+        return try await structuredCandidate(source, instructions: AgentMemoryTool.proposalInstructions,
+                                             schema: AgentMemoryTool.proposalSchema, maxTokens: 160, valid: valid)
     }
 
     private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable],
-                                     maxTokens: Int = 320, valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
+                                     maxTokens: Int = 320, valid: @escaping @MainActor () -> Bool = { true },
+                                     authorizeDispatch: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         let selected = try await verifiedModel()
         guard valid() else { throw Failure.denied }
         var req = URLRequest(url: URL(string: endpoint + "/api/chat")!)
@@ -139,6 +147,8 @@ import Observation
             "messages": [["role": "system", "content": instructions], ["role": "user", "content": source]],
             "options": ["temperature": 0, "num_ctx": 4096, "num_predict": maxTokens]
         ], options: .sortedKeys)
+        try Task.checkCancellation()
+        guard valid(), authorizeDispatch() else { throw Failure.denied }
         let response = try await http.fetch(req)
         try Task.checkCancellation()
         guard selected == model else { throw CancellationError() }
