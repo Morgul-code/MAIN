@@ -11,6 +11,48 @@ struct LibraryView: View {
 
     @State private var leaveEditor = false
     @State private var summary = false
+    @State private var scope: TaskScope = .open
+    @State private var filtersOpen = false
+    @State private var metadataOpen = false
+    @State private var historyOpen = false
+    @FocusState private var searchFocused: Bool
+
+    private enum TaskScope: String, CaseIterable {
+        case open = "Открытые", today = "Сегодня", completed = "Готовые", all = "Все"
+    }
+
+    private enum TaskGroup: String, CaseIterable {
+        case overdue = "Просрочено", today = "Сегодня", next = "Предстоящие"
+        case unscheduled = "Без срока", completed = "Выполнено"
+        var icon: String {
+            switch self {
+            case .overdue: "exclamationmark.circle"
+            case .today: "sun.max"
+            case .next: "calendar"
+            case .unscheduled: "tray"
+            case .completed: "checkmark.circle"
+            }
+        }
+        var tint: Color {
+            switch self {
+            case .overdue: Theme.warning
+            case .today: Theme.signal
+            default: Theme.secondary
+            }
+        }
+    }
+
+    private var isTaskList: Bool { panel.section == .tasks }
+    private var showSideDetail: Bool { panel.current != nil }
+    private var sectionSubtitle: String {
+        switch panel.section {
+        case .tasks: "Ваши дела"
+        case .study: "Предметы и оценки"
+        case .sport: "Тренировки"
+        case .jobs: "Вакансии"
+        default: "Личные записи"
+        }
+    }
 
     private func back() {
         if panel.editing { leaveEditor = true }
@@ -43,15 +85,18 @@ struct LibraryView: View {
                     case .memories, .tasks, .study, .jobs, .sport:
                         if panel.editing {
                             EntryForm(main: main, panel: panel, space: space)
-                        } else if geo.size.width < 745 {
-                            if panel.current != nil || summary { detail }
-                            else { list.frame(maxWidth: .infinity) }
-                        } else {
+                        } else if summary {
+                            detail
+                        } else if showSideDetail && geo.size.width >= 940 {
                             HStack(spacing: 0) {
-                                list.frame(width: 298)
-                                Divider()
+                                list.frame(width: min(390, geo.size.width * 0.39))
+                                Rectangle().fill(Theme.stroke).frame(width: 1)
                                 detail
                             }
+                        } else if showSideDetail {
+                            detail
+                        } else {
+                            list
                         }
                     case .plan: PlanView(main: main, panel: panel, space: space)
                     case .journal: journal
@@ -77,7 +122,12 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $memoryImportOpen) { MemoryImportView(space: space) }
-        .onChange(of: panel.section) { summary = false }
+        .onChange(of: panel.section) {
+            summary = false; scope = .open; filtersOpen = false
+        }
+        .onChange(of: panel.current?.id) {
+            metadataOpen = false; historyOpen = false
+        }
         .alert("Закрыть редактор?", isPresented: $leaveEditor) {
             Button("Продолжить редактирование", role: .cancel) {}
             Button("Удалить черновик", role: .destructive) { panel.select(panel.current) }
@@ -99,87 +149,359 @@ struct LibraryView: View {
         }
     }
 
+    private var hasAdvancedFilters: Bool {
+        panel.category != nil || panel.filterPrivate != nil || panel.filterKind != nil ||
+        !panel.stack.isEmpty || !panel.level.isEmpty || panel.format != nil || panel.stage != nil
+    }
+
     private var list: some View {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(sectionSubtitle).font(.system(size: 24, weight: .semibold))
+                    Text(isTaskList ? "\(results.filter { $0.current?.done == false }.count) открытых" : "\(results.count) записей")
+                        .font(.subheadline).foregroundStyle(Theme.secondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    panel.start(nil, confidential: main.confidential)
+                } label: {
+                    Label(isTaskList ? "Задача" : "Добавить", systemImage: "plus")
+                        .font(.callout.weight(.semibold))
+                }.buttonStyle(.borderedProminent).tint(Theme.control)
+                    .keyboardShortcut("n", modifiers: [.command])
+                    .help("Создать запись · ⌘N")
+            }
+            .padding(.bottom, 18)
+            HStack(spacing: 9) {
+                HStack(spacing: 8) {
+                    Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
+                        .buttonStyle(.plain).foregroundStyle(Theme.secondary)
+                        .keyboardShortcut("f", modifiers: [.command])
+                        .help("Поиск · ⌘F").accessibilityLabel("Перейти к поиску")
+                    TextField(isTaskList ? "Найти задачу" : "Найти запись", text: $panel.search)
+                        .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .accessibilityLabel("Поиск")
+                    if !panel.search.isEmpty {
+                        Button { panel.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(Theme.secondary).accessibilityLabel("Очистить поиск")
+                    }
+                }.padding(9)
+                    .background(Theme.rail, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.stroke) }
+                Button { filtersOpen.toggle() } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Фильтры", systemImage: hasAdvancedFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.callout)
+                        Image(systemName: hasAdvancedFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.title3)
+                    }.foregroundStyle(hasAdvancedFilters ? Theme.accent : Theme.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
+                }.buttonStyle(.plain).help("Фильтры и настройки")
+                    .accessibilityLabel("Фильтры и настройки")
+                    .popover(isPresented: $filtersOpen, arrowEdge: .bottom) { filterPopover }
+                Button { panel.select(nil); summary = true; panel.message = nil } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Сводка", systemImage: "chart.bar.xaxis").font(.callout)
+                        Image(systemName: "chart.bar.xaxis").font(.title3)
+                    }.frame(minWidth: 32, minHeight: 32)
+                }.buttonStyle(.plain).foregroundStyle(Theme.secondary)
+                    .help(isTaskList ? "Разбор приоритетов" : "Сводка")
+                    .accessibilityLabel(isTaskList ? "Разбор приоритетов" : "Сводка")
+            }
+            if isTaskList {
+                HStack(spacing: 4) {
+                    ForEach(TaskScope.allCases, id: \.self) { option in
+                        Button { scope = option } label: {
+                            Text(option.rawValue)
+                                .font(.callout.weight(scope == option ? .semibold : .regular))
+                                .foregroundStyle(scope == option ? Theme.accent : Theme.secondary)
+                                .padding(.horizontal, 9).padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                                .background(scope == option ? Theme.accent.opacity(0.13) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                        }.buttonStyle(.plain)
+                            .accessibilityAddTraits(scope == option ? .isSelected : [])
+                    }
+                }.padding(.top, 12)
+            }
+            if hasAdvancedFilters {
                 HStack {
-                    TextField("Поиск по тексту и источнику", text: $panel.search)
-                        .textFieldStyle(.roundedBorder)
-                    Button { panel.start(nil, confidential: main.confidential) } label: { Image(systemName: "plus") }
-                        .help("Добавить запись").accessibilityLabel("Добавить")
+                    Label("Применены дополнительные фильтры", systemImage: "line.3.horizontal.decrease.circle")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                    Spacer(minLength: 0)
+                    Button("Сбросить", action: clearFilters).buttonStyle(.link)
+                }.padding(.top, 8)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 3) {
+                    if isTaskList { groupedTasks }
+                    else {
+                        ForEach(results) { item in
+                            if let d = item.current { recordRow(item, d) }
+                        }
+                        if results.isEmpty { emptyList }
+                    }
+                }
+                .padding(.top, 18).padding(.bottom, 24)
+            }
+        }.frame(maxWidth: 850).padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func clearFilters() {
+        panel.category = nil; panel.filterPrivate = nil; panel.filterKind = nil
+        panel.stack = ""; panel.level = ""; panel.format = nil; panel.stage = nil
+    }
+
+    private var filterPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Фильтры").font(.headline)
+                Spacer()
+                Button("Сбросить", action: clearFilters).buttonStyle(.link)
+            }
+            if panel.section == .jobs {
+                CareerFilters(panel: panel)
+            } else if panel.section.kind?.structured != true {
+                Picker("Категория", selection: $panel.category) {
+                    Text("Все").tag(MemoryCategory?.none)
+                    ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }
                 if panel.section == .memories {
-                    Toggle("Автопамять · только Mac", isOn: Binding(
-                        get: { space.autoRememberOrdinary }, set: { enabled in
-                            do { try space.setAutoRememberOrdinary(enabled) }
-                            catch { panel.message = Client.describe(error) }
-                        }
-                    )).disabled(main.confidential || space.networked)
-                    .help("Сохраняет только явные факты, цели и предпочтения из новых завершённых диалогов. Без отправки записей в облако и без подтверждения каждой записи.")
-                    Button("Импорт из ChatGPT…") { memoryImportOpen = true }
-                        .buttonStyle(.bordered).disabled(main.confidential || space.networked)
-                    Button("Показать автозаписи") { panel.search = "Автопамять" }.buttonStyle(.link)
-                }
-                if panel.section == .jobs {
-                    CareerFilters(panel: panel)
-                } else if panel.section.kind?.structured != true {
-                HStack {
-                    Picker("Категория", selection: $panel.category) {
-                        Text("Все категории").tag(MemoryCategory?.none)
-                        ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-                    }.labelsHidden()
-                    if panel.section == .memories {
-                        Picker("Тип", selection: $panel.filterKind) {
-                            Text("Все типы").tag(Kind?.none)
-                            ForEach(Kind.allCases.filter { $0 != .task }, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-                        }.labelsHidden()
+                    Picker("Тип", selection: $panel.filterKind) {
+                        Text("Все").tag(Kind?.none)
+                        ForEach(Kind.allCases.filter { $0 != .task }, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                     }
                 }
-                }
-                Picker("Приватность", selection: $panel.filterPrivate) {
-                    Text("Любая чувствительность").tag(Sensitivity?.none)
-                    ForEach(Sensitivity.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-                }.labelsHidden()
-                if panel.section == .tasks {
-                    Toggle("Простые задачи без подтверждения", isOn: Binding(
-                        get: { space.autoCreateSimpleTasks }, set: { enabled in
-                            do { try space.setAutoCreateSimpleTasks(enabled) }
-                            catch { panel.message = Client.describe(error) }
-                        }
-                    )).disabled(main.confidential || space.networked)
-                    .help("Создание одной явно названной задачи без даты или времени сохраняется только на Mac. Планы, изменения и удаления по-прежнему проверяются.")
-                    Button("Разбор задач") { panel.select(nil); summary = true; panel.message = nil }
-                        .buttonStyle(.bordered)
-                }
-                if [.jobs,.sport,.study,.memories].contains(panel.section) {
-                    Button("Сводка") { panel.select(nil); summary = true; panel.message = nil }
-                        .buttonStyle(.bordered)
-                }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(results) { record in
-                            if let d = record.current {
-                                Button { panel.select(record); panel.message = nil } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        HStack {
-                                            Text(d.isTask ? (d.done ? "Выполнена" : "Открыта") : d.kind.rawValue)
-                                            Spacer()
-                                            if space.isQueued(record.id) { Image(systemName: "clock") }
-                                            if d.sensitivity != .ordinary { Image(systemName: "lock") }
-                                            Text(Intent.reference(record))
-                                        }.font(.caption).foregroundStyle(Theme.accent)
-                                        Text(verbatim: d.text).multilineTextAlignment(.leading).lineLimit(2)
-                                        Text(subtitle(d))
-                                            .foregroundStyle(Theme.secondary).font(.caption)
-                                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(panel.current?.id == record.id ? Theme.accent.opacity(0.13) : Theme.panel,
-                                                    in: RoundedRectangle(cornerRadius: 12))
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                        if results.isEmpty { Text(panel.search.isEmpty ? "Нет записей. Нажмите +, чтобы добавить первую." : "Ничего не найдено. Проверьте фильтры.").foregroundStyle(Theme.secondary).padding(.top, 12) }
+            }
+            Picker("Доступ", selection: $panel.filterPrivate) {
+                Text("Любая чувствительность").tag(Sensitivity?.none)
+                ForEach(Sensitivity.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+            }
+            if isTaskList {
+                Divider()
+                Text("Автоматизация").font(.headline)
+                Toggle("Создавать простые задачи сразу", isOn: Binding(
+                    get: { space.autoCreateSimpleTasks }, set: { enabled in
+                        do { try space.setAutoCreateSimpleTasks(enabled) }
+                        catch { panel.message = Client.describe(error) }
+                    }
+                )).disabled(main.confidential || space.networked)
+                Text("Одна явно названная задача без срока сохраняется на Mac. Изменения и удаления проверяются.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            }
+            if panel.section == .memories {
+                Divider()
+                Text("Память").font(.headline)
+                Toggle("Автопамять · только Mac", isOn: Binding(
+                    get: { space.autoRememberOrdinary }, set: { enabled in
+                        do { try space.setAutoRememberOrdinary(enabled) }
+                        catch { panel.message = Client.describe(error) }
+                    }
+                )).disabled(main.confidential || space.networked)
+                Text("Только явные факты, цели и предпочтения из новых завершённых диалогов.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+                Button("Импорт из ChatGPT…") { filtersOpen = false; memoryImportOpen = true }
+                    .disabled(main.confidential || space.networked)
+                Button("Показать автозаписи") { panel.search = "Автопамять"; filtersOpen = false }.buttonStyle(.link)
+            }
+            HStack { Spacer(); Button("Готово") { filtersOpen = false }.keyboardShortcut(.defaultAction) }
+        }.padding(18).frame(width: 320)
+    }
+
+    private func taskGroup(_ d: Draft, now: Date) -> TaskGroup {
+        if d.done { return .completed }
+        if let due = d.due, due < now { return .overdue }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Intent.zone
+        if let due = d.due, calendar.isDate(now, inSameDayAs: due) { return .today }
+        if let start = d.booking?.start, calendar.isDate(now, inSameDayAs: start) { return .today }
+        if d.due != nil || ((d.booking?.start).map { $0 > now } ?? false) { return .next }
+        return .unscheduled
+    }
+
+    private func allowed(_ group: TaskGroup) -> Bool {
+        switch scope {
+        case .open: group != .completed
+        case .today: group == .today || group == .overdue
+        case .completed: group == .completed
+        case .all: true
+        }
+    }
+
+    @ViewBuilder private var groupedTasks: some View {
+        let now = Date()
+        let rows = results.filter { item in
+            item.current.map { allowed(taskGroup($0, now: now)) } ?? false
+        }
+        let riskByID = Dictionary(uniqueKeysWithValues: space.taskTriage(confidential: main.confidential).items
+            .map { ($0.id, $0) })
+        if rows.isEmpty { emptyList }
+        ForEach(TaskGroup.allCases, id: \.self) { group in
+            let items = rows.filter { item in item.current.map { taskGroup($0, now: now) == group } ?? false }
+                .sorted(by: taskOrder)
+            if !items.isEmpty {
+                HStack(spacing: 7) {
+                    Image(systemName: group.icon).foregroundStyle(group.tint)
+                    Text(group.rawValue).font(.headline)
+                    Text(String(items.count)).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+                    Spacer()
+                }.padding(.top, 15).padding(.bottom, 7)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(items) { record in
+                    if let d = record.current {
+                        taskRow(record, d, group: group, blocked: riskByID[record.id]?.blocked == true)
                     }
                 }
-            }.padding(16)
+            }
+        }
+    }
+
+    private func taskOrder(_ a: Record, _ b: Record) -> Bool {
+        guard let first = a.current, let second = b.current else { return false }
+        let left = first.due ?? first.booking?.start ?? Date.distantFuture
+        let right = second.due ?? second.booking?.start ?? Date.distantFuture
+        if left != right { return left < right }
+        func rank(_ p: Priority) -> Int { switch p { case .high: 0; case .normal: 1; case .low: 2 } }
+        if first.priority != second.priority { return rank(first.priority) < rank(second.priority) }
+        if first.observed != second.observed { return first.observed > second.observed }
+        return a.id.uuidString < b.id.uuidString
+    }
+
+    private var emptyList: some View {
+        VStack(alignment: .center, spacing: 12) {
+            Image(systemName: isTaskList ? "checkmark.circle" : "tray").font(.system(size: 30))
+                .foregroundStyle(Theme.secondary)
+            Text(panel.search.isEmpty && !hasAdvancedFilters ? "Здесь пока пусто" : "Ничего не найдено")
+                .font(.title3.weight(.semibold))
+            Text(panel.search.isEmpty && !hasAdvancedFilters ? "Новые записи появятся здесь." : "Попробуйте другой запрос или сбросьте фильтры.")
+                .font(.callout).foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+            if panel.search.isEmpty && !hasAdvancedFilters {
+                if isTaskList && scope != .open && scope != .all {
+                    Button("Все открытые задачи") { scope = .open }
+                        .buttonStyle(.bordered).tint(Theme.accent)
+                } else {
+                    Button(isTaskList ? "Создать задачу" : "Добавить запись") {
+                        panel.start(nil, confidential: main.confidential)
+                    }.buttonStyle(.borderedProminent).tint(Theme.control)
+                }
+            } else {
+                Button("Сбросить поиск и фильтры") { panel.search = ""; clearFilters() }.buttonStyle(.link)
+            }
+        }.padding(28).frame(maxWidth: .infinity)
+    }
+
+    private func selectRecord(_ record: Record) {
+        panel.select(record); panel.message = nil; summary = false
+    }
+
+    private func changeTaskCompletion(_ record: Record) {
+        guard let live = space.records.first(where: { $0.id == record.id && $0.revision == record.revision }),
+              var data = live.current, data.isTask, !space.isQueued(live.id),
+              !main.confidential || data.sensitivity == .device else {
+            panel.message = "Задача изменилась или недоступна."; return
+        }
+        guard data.done || !taskBlocked(live) else {
+            panel.message = "Проверьте зависимость или связанный источник."; return
+        }
+        panel.select(live)
+        data.audience = nil
+        data.done.toggle()
+        panel.draft = data
+        panel.propose(in: space)
+        panel.draft = live.current ?? data
+    }
+
+    private func taskRow(_ record: Record, _ d: Draft, group: TaskGroup, blocked: Bool) -> some View {
+        let selected = panel.current?.id == record.id
+        return HStack(alignment: .top, spacing: 12) {
+            Button { changeTaskCompletion(record) } label: {
+                Image(systemName: d.done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 21, weight: .light))
+                    .foregroundStyle(d.done ? Theme.accent : group == .overdue ? Theme.warning : Theme.secondary)
+                    .frame(width: 30, height: 30)
+            }.buttonStyle(.plain)
+                .accessibilityLabel(d.done ? "Вернуть в работу" : "Завершить")
+                .help(d.done ? "Вернуть в работу…" : "Завершить…")
+                .disabled(space.isQueued(record.id) || blocked || (main.confidential && d.sensitivity != .device))
+            Button { selectRecord(record) } label: {
+                HStack(alignment: .top, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: d.text).font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(d.done ? Theme.secondary : Color.primary)
+                            .strikethrough(d.done).multilineTextAlignment(.leading)
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) { taskMetadata(d, group: group, blocked: blocked, queued: space.isQueued(record.id)) }
+                            VStack(alignment: .leading, spacing: 5) { taskMetadata(d, group: group, blocked: blocked, queued: space.isQueued(record.id)) }
+                        }.font(.caption)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                        .padding(.top, 4)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.padding(.horizontal, 9).padding(.vertical, 10)
+            .background(selected ? Theme.accent.opacity(0.12) : Theme.rail.opacity(0.65),
+                        in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private func taskMetadata(_ d: Draft, group: TaskGroup, blocked: Bool, queued: Bool) -> some View {
+        if let due = d.due {
+            Label(compactDate(due), systemImage: "calendar")
+                .foregroundStyle(group == .overdue ? Theme.warning : group == .today ? Theme.signal : Theme.secondary)
+        } else if let start = d.booking?.start {
+            Label(compactDate(start), systemImage: "clock").foregroundStyle(Theme.secondary)
+        }
+        if d.category != .general { Text(d.category.rawValue).foregroundStyle(Theme.secondary) }
+        if d.priority == .high { Label("Важно", systemImage: "flag.fill").foregroundStyle(Theme.signal) }
+        if d.priority == .low { Label("Низкий", systemImage: "flag").foregroundStyle(Theme.secondary) }
+        if queued { Label("Ожидает", systemImage: "clock").foregroundStyle(Theme.warning) }
+        if blocked { Label("Зависимость", systemImage: "lock").foregroundStyle(Theme.warning) }
+    }
+
+    private func compactDate(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Intent.zone
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.timeZone = Intent.zone
+        formatter.dateFormat = "HH:mm"
+        if calendar.isDateInToday(date) { return "Сегодня, " + formatter.string(from: date) }
+        if calendar.isDateInTomorrow(date) { return "Завтра, " + formatter.string(from: date) }
+        let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+        formatter.dateFormat = sameYear ? "d MMM, HH:mm" : "dd.MM.yyyy, HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private func recordRow(_ record: Record, _ d: Draft) -> some View {
+        let icon: String = switch panel.section {
+        case .study: "graduationcap"
+        case .jobs: "briefcase"
+        case .sport: "figure.mixed.cardio"
+        default: "bookmark"
+        }
+        let selected = panel.current?.id == record.id
+        return Button { selectRecord(record) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon).foregroundStyle(Theme.accent).font(.system(size: 15, weight: .medium))
+                    .frame(width: 32, height: 32).background(Theme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: d.text).font(.system(size: 15, weight: .medium))
+                        .multilineTextAlignment(.leading).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle(d)).font(.callout).foregroundStyle(Theme.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if space.isQueued(record.id) { Image(systemName: "clock").foregroundStyle(Theme.warning) }
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                    .padding(.top, 4)
+            }.padding(11).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .background(selected ? Theme.accent.opacity(0.12) : Theme.rail.opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var detail: some View {
@@ -227,67 +549,120 @@ struct LibraryView: View {
 
     private func details(_ item: Record, _ d: Draft) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(d.kind.rawValue + " · " + d.category.rawValue).foregroundStyle(Theme.accent)
-                    Spacer()
-                    Text("Версия \(item.revision)").foregroundStyle(Theme.secondary)
+            VStack(alignment: .leading, spacing: 20) {
+                Text(d.isTask ? (d.done ? "Выполнено" : "Открытая задача") : d.kind.rawValue)
+                    .font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
+                Text(verbatim: d.text).font(.system(size: 25, weight: .semibold))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                if space.isQueued(item.id) {
+                    Label("Операция ожидает подтверждения", systemImage: "clock")
+                        .foregroundStyle(Theme.warning).font(.callout)
                 }
-                Text(verbatim: d.text).font(.title3.bold()).textSelection(.enabled)
-                if d.kind.structured || d.booking != nil || d.kind == .goal {
-                    Text(verbatim: Modules.detail(d)).textSelection(.enabled).lineSpacing(4)
-                    if (d.kind.structured && d.rules == nil) || d.kind == .goal {
-                        ModuleActions(main: main, panel: panel, space: space, item: item, data: d)
+                if d.isTask {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { detailTaskTags(d) }
+                        VStack(alignment: .leading, spacing: 8) { detailTaskTags(d) }
+                    }
+                    if let start = d.booking?.start {
+                        Label("Начало: " + Intent.dateText(start), systemImage: "clock")
+                            .font(.callout).foregroundStyle(Theme.secondary)
                     }
                 }
-                Label(d.source, systemImage: "link")
-                Text("Дата сведений · " + Intent.dateText(d.observed))
-                if !d.topic.isEmpty { Text("Тема · " + d.topic) }
-                if !d.isTask { Text(d.confidence.rawValue) }
-                if !d.verification.isEmpty { Text("Проверка · " + d.verification) }
-                if let review = d.review { Text("Пересмотреть · " + Intent.dateText(review)) }
-                if d.isTask { Text("Приоритет · " + d.priority.rawValue) }
-                if let due = d.due { Text("Срок · " + Intent.dateText(due)) }
-                Text(d.sensitivity.rawValue + (d.audience == nil ? " · облако выключено" : " · доступ одной регистрации ChatGPT"))
-                    .foregroundStyle(Theme.secondary)
-                HStack {
-                    Button("Изменить") { panel.start(item, confidential: main.confidential) }
+                if d.kind.structured || (!d.isTask && d.booking != nil) || d.kind == .goal {
+                    DashboardCard {
+                        Text(verbatim: Modules.detail(d)).textSelection(.enabled).lineSpacing(4)
+                    }
+                }
+                if (d.kind.structured && d.rules == nil) || d.kind == .goal {
+                    ModuleActions(main: main, panel: panel, space: space, item: item, data: d)
+                }
+                HStack(spacing: 10) {
                     if d.isTask {
-                        Button(d.done ? "Вернуть в работу" : "Завершить") {
-                            panel.draft = d
-                            panel.draft.audience = nil
-                            panel.draft.done.toggle()
-                            panel.propose(in: space)
-                            panel.draft = d
-                        }
+                        Button { changeTaskCompletion(item) } label: {
+                            Label(d.done ? "Вернуть в работу" : "Завершить", systemImage: d.done ? "arrow.uturn.backward" : "checkmark")
+                        }.buttonStyle(.borderedProminent).tint(Theme.control)
+                            .disabled(taskBlocked(item) && !d.done)
                     }
-                    Spacer()
-                    Button("Удалить…", role: .destructive) { panel.propose(in: space, deleting: true) }
+                    Button { panel.start(item, confidential: main.confidential) } label: {
+                        Label("Изменить", systemImage: "pencil")
+                    }.buttonStyle(.bordered)
+                    Spacer(minLength: 0)
+                    Menu {
+                        Button("Удалить…", role: .destructive) { panel.propose(in: space, deleting: true) }
+                    } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                    .menuStyle(.borderlessButton).frame(width: 34)
+                    .help("Другие действия").accessibilityLabel("Другие действия")
                 }.disabled(space.isQueued(item.id) || (main.confidential && d.sensitivity != .device))
                 if main.confidential && d.sensitivity != .device {
                     Text("В конфиденциальном режиме доступны правки записей «Только на Mac».")
                         .foregroundStyle(Theme.secondary).font(.caption)
                 }
-                Divider()
-                Text("История изменений").font(.headline)
-                ForEach(item.history.reversed(), id: \.number) { v in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("v\(v.number) · \(Intent.dateText(v.saved)) · \(v.origin.rawValue)").font(.caption)
-                            .foregroundStyle(Theme.secondary)
-                        Text(verbatim: v.data.text)
-                        if v.data.kind.structured || v.data.booking != nil {
-                            Text(verbatim: Modules.detail(v.data)).font(.caption).foregroundStyle(Theme.secondary)
-                        }
-                        Text(v.data.kind.rawValue + " · " + v.data.category.rawValue + " · " + v.data.sensitivity.rawValue)
-                            .font(.caption)
-                        Text(v.data.source + " · " + v.data.confidence.rawValue).font(.caption)
-                        if let due = v.data.due { Text(Intent.dateText(due)).font(.caption) }
-                        if v.data.isTask { Text(v.data.done ? "Выполнена" : "Открыта").font(.caption) }
-                        if !v.data.verification.isEmpty { Text(v.data.verification) }
-                    }.padding(.vertical, 4)
+                if d.isTask && taskBlocked(item) && !d.done {
+                    Label("Проверьте зависимость или связанный источник.", systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(Theme.warning)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                Divider().overlay(Theme.stroke)
+                DisclosureGroup(isExpanded: $metadataOpen) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        metadata("Категория", d.category.rawValue)
+                        metadata("Источник", d.source)
+                        metadata("Дата сведений", Intent.dateText(d.observed))
+                        if !d.topic.isEmpty { metadata("Тема", d.topic) }
+                        if !d.isTask { metadata("Достоверность", d.confidence.rawValue) }
+                        if !d.verification.isEmpty { metadata("Проверка", d.verification) }
+                        if let review = d.review { metadata("Пересмотреть", Intent.dateText(review)) }
+                        if let due = d.due { metadata("Срок", Intent.dateText(due)) }
+                        metadata("Чувствительность", d.sensitivity.rawValue)
+                        metadata("Облачный доступ", d.audience == nil ? "Выключен" : "Одна регистрация ChatGPT")
+                        if d.isTask, d.booking != nil { metadata("Планирование", Modules.detail(d)) }
+                        metadata("Версия", String(item.revision))
+                        metadata("Номер", Intent.reference(item))
+                    }.padding(.top, 10)
+                } label: {
+                    Label("Подробнее о записи", systemImage: "info.circle").font(.headline)
+                }
+                DisclosureGroup(isExpanded: $historyOpen) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(item.history.reversed(), id: \.number) { v in
+                            DashboardCard {
+                                Text("v\(v.number) · \(Intent.dateText(v.saved)) · \(v.origin.rawValue)")
+                                    .font(.caption).foregroundStyle(Theme.secondary)
+                                Text(verbatim: v.data.text).textSelection(.enabled)
+                                if v.data.kind.structured || v.data.booking != nil {
+                                    Text(verbatim: Modules.detail(v.data)).font(.caption).foregroundStyle(Theme.secondary)
+                                }
+                                Text(v.data.kind.rawValue + " · " + v.data.category.rawValue + " · " + v.data.sensitivity.rawValue)
+                                    .font(.caption)
+                                Text(v.data.source + " · " + v.data.confidence.rawValue).font(.caption)
+                                if let due = v.data.due { Text(Intent.dateText(due)).font(.caption) }
+                                if v.data.isTask { Text(v.data.done ? "Выполнена" : "Открыта").font(.caption) }
+                                if !v.data.verification.isEmpty { Text(v.data.verification).textSelection(.enabled) }
+                            }
+                        }
+                    }.padding(.top, 10)
+                } label: {
+                    Label("История изменений (\(item.history.count))", systemImage: "clock.arrow.circlepath").font(.headline)
+                }
+            }.frame(maxWidth: 700, alignment: .leading).padding(24)
+                .frame(maxWidth: .infinity, alignment: .top)
         }
+    }
+
+    private func taskBlocked(_ item: Record) -> Bool {
+        space.taskTriage(confidential: main.confidential).items.first(where: { $0.id == item.id })?.blocked == true
+    }
+
+    @ViewBuilder private func detailTaskTags(_ d: Draft) -> some View {
+        DashboardTag(title: d.priority.rawValue, icon: "flag", tint: d.priority == .high ? Theme.signal : Theme.secondary)
+        DashboardTag(title: d.due.map(compactDate) ?? "Без срока", icon: "calendar",
+                     tint: d.due.map { $0 < Date() && !d.done } == true ? Theme.warning : Theme.accent)
+    }
+
+    private func metadata(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(Theme.secondary)
+            Text(verbatim: value).font(.callout).textSelection(.enabled)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var journal: some View {

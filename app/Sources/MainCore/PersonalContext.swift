@@ -107,6 +107,34 @@ package struct PersonalContext: Equatable, Sendable {
         return mixed.isDisjoint(with: subject.normalized.split(separator: " ")) ? subject : nil
     }
 
+
+    /// A separate local memory-display route for direct owner requests to
+    /// inspect saved memory. It does not imply inference access or consent to
+    /// send stored records to the currently selected model.
+    package static func memoryAccessQuery(_ input: String) -> LocalQuery? {
+        guard input.count <= 200, !input.contains(where: { $0.isNewline || "\"«»“”`".contains($0) }) else { return nil }
+        var q = input.normalized.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!? "))
+        q = q.replacingOccurrences(of: #"[, ]+"#, with: " ", options: .regularExpression)
+        q = q.replacingOccurrences(of: #"^(?:(?:так|ну|мэйн|майн|давай|пожалуйста|попробуй|можешь|можно|а ну|а) +)+"#,
+                                   with: "", options: .regularExpression)
+        q = q.replacingOccurrences(of: #" +(?:пожалуйста|что там видно|что там есть|что там записано)$"#,
+                                   with: "", options: .regularExpression)
+        let destination = #"(?:к (?:моей |своей |локальной )?памяти|в (?:мою |свою |локальную )?память)"#
+        let consult = #"(?:обратись|обратиться|загляни|заглянуть|посмотри|посмотреть)"#
+        let inspect = #"(?:покажи|показать|посмотри|посмотреть|проверь|проверить|открой|открыть|выведи)"#
+        let patterns = ["^" + consult + " " + destination + "$",
+                        "^" + destination + " " + consult + "$",
+                        "^(?:" + inspect + " )?(?:мою |моя |свою |локальную )?память$",
+                        "^(?:мою |свою |локальную )?память " + inspect + "$",
+                        #"^(?:/память|что ты помнишь|что ты помнишь обо мне|что ты знаешь обо мне|что у тебя в памяти|что записано в (?:моей )?памяти|что есть в (?:моей )?памяти)$"#]
+        if patterns.contains(where: { Intent.capture($0, q) != nil }) { return .recent }
+        if let topic = Intent.capture("^" + consult + " " + destination + #" (?:о|об|обо) (.+)$"#, q)?.first {
+            let question = "Что ты помнишь о " + topic + "?"
+            if recallTopic(question) != nil { return .recall(question) }
+        }
+        return nil
+    }
+
     package static let unconfirmedRecall =
         "Не могу подтвердить ответ по доступной памяти. Это не означает, что записи нет. Уточните предмет, используйте /поиск слова или откройте нужную карточку через /сверить."
 
@@ -161,13 +189,31 @@ package struct PersonalContext: Equatable, Sendable {
         return .init(answer: result.clarification ?? "Откройте карточки для сверки.", sources: result.sources)
     }
 
-    package enum LocalQuery: Sendable { case exact(String), browse(String), recall(String) }
+    package enum LocalQuery: Equatable, Sendable { case exact(String), browse(String), recall(String), recent }
 
     /// The explicit local display channel is not inference context and never
     /// leaves the Mac. It reuses evidence policy and exact saved-card text
     /// instead of asking the selected provider to infer a personal fact.
     static func localDisplay(_ query: LocalQuery, records: [Record], usable: [Record], now: Date) -> ExactReply {
         switch query {
+        case .recent:
+            let rows = authorizedRows(usable, mode: .local, audience: nil, now: now)
+                .filter { !$0.1.isTask && $0.1.rules == nil && $0.1.observed <= now }
+                .sorted { a, b in
+                    if a.1.observed != b.1.observed { return a.1.observed > b.1.observed }
+                    return a.0.id.uuidString < b.0.id.uuidString
+                }
+            guard !rows.isEmpty else {
+                return .init(answer: "Сейчас нет доступных актуальных карточек памяти. Это не означает, что весь архив пуст. Можно уточнить тему или открыть раздел «Память».", sources: [])
+            }
+            let visible = Array(rows.prefix(6))
+            let excerpts = visible.map { row, draft in
+                let text = String(draft.text.prefix(300)) + (draft.text.count > 300 ? "…" : "")
+                return "• " + text + " · " + Intent.reference(row) + " · " + draft.confidence.rawValue
+            }.joined(separator: "\n")
+            let sources = visible.map { row, draft in makeSource(row, draft, mode: .local, audience: nil) }
+            return .init(answer: "Доступных актуальных карточек памяти: \(rows.count). Недавние записи:\n" + excerpts +
+                "\nЭто сохранённые сведения, а не знание модели. Уточните, что именно нужно вспомнить.", sources: sources)
         case .exact(let name):
             return exactReply(name, records: records, usable: usable, mode: .local, audience: nil, now: now)
         case .browse(let words):

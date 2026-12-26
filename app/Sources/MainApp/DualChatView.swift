@@ -7,40 +7,153 @@ import MainCore
 struct DualChatView: View {
     let pair: DualChatPair
     let namespace: ProfileNamespace
+    let embedded: Bool
+    let onClose: (() -> Void)?
+    @State private var pairVoice: PairVoiceController
+
+    init(pair: DualChatPair, namespace: ProfileNamespace, referenceVoice: VoiceSession,
+         embedded: Bool = false, onClose: (() -> Void)? = nil) {
+        self.pair = pair; self.namespace = namespace; self.embedded = embedded; self.onClose = onClose
+        _pairVoice = State(initialValue: PairVoiceController(referenceVoice: referenceVoice))
+    }
     @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var manualKeyOpen = false
+    @State private var resetOpen = false
+    @State private var notice: String?
+    @State private var compactLane = "A"
+
+    private var usesGemini: Bool { pair.left.selected.isCloud || pair.right.selected.isCloud || pair.hasGeminiKey }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "rectangle.split.2x1").font(.title2).foregroundStyle(Theme.accent)
-                    .padding(9).background(Theme.control.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Рабочая пара").font(.title2.bold())
-                    Text("Две независимые панели · обменивайтесь ответами через черновики")
-                        .font(.caption).foregroundStyle(Theme.secondary)
+                    .padding(8).background(Theme.control.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Рабочая пара").font(.headline)
+                    Text("Независимые чаты · обмен через черновики")
+                        .font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
                 }
-                Spacer()
-                Button { pair.stopAll(); dismiss() } label: { Label("Скрыть", systemImage: "chevron.down") }
+                Spacer(minLength: 4)
+                Button { close() } label: { Label("К обычному чату", systemImage: "arrow.uturn.backward") }
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
-                    .help("Остановить запросы и вернуться в MAIN; переписка останется до выхода из приложения")
-            }.padding(16)
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: "info.circle").foregroundStyle(Theme.signal)
-                Text("Без доступа к основной памяти и задачам. Переписка остаётся в оперативной памяти до закрытия приложения; скопируйте важное перед выходом.")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .font(.caption).foregroundStyle(Theme.secondary)
+                    .help("Остановить запросы и вернуться в MAIN; переписка сохранится до выхода из приложения")
+            }.padding(.horizontal, 12).padding(.vertical, 9)
+            if usesGemini { cloudConnection }
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle").foregroundStyle(Theme.secondary)
+                Text("Без основной памяти и операций · история остаётся до выхода из MAIN")
+                    .font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 18).padding(.bottom, 12)
+            }.padding(.horizontal, 12).padding(.vertical, 6)
             Divider()
-            HStack(spacing: 0) {
-                DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, namespace: namespace)
-                Divider()
-                DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, namespace: namespace)
+            GeometryReader { geo in
+                if geo.size.width >= 540 {
+                    HStack(spacing: 0) {
+                        DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, voice: pairVoice)
+                        Divider()
+                        DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, voice: pairVoice)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        Picker("Панель", selection: $compactLane) {
+                            Text("A · " + pair.left.selected.rawValue).tag("A")
+                            Text("B · " + pair.right.selected.rawValue).tag("B")
+                        }.pickerStyle(.segmented).padding(6)
+                        if compactLane == "A" {
+                            DualChatLaneView(pair: pair, lane: pair.left, target: pair.right, voice: pairVoice)
+                        } else {
+                            DualChatLaneView(pair: pair, lane: pair.right, target: pair.left, voice: pairVoice)
+                        }
+                    }
+                }
             }.frame(maxHeight: .infinity)
         }
         .background(Theme.background)
-        .frame(minWidth: 660, idealWidth: 1040, minHeight: 540, idealHeight: 690)
-        .onDisappear { pair.stopAll() }
+        .frame(minWidth: embedded ? 0 : 660, idealWidth: embedded ? nil : 1040,
+               minHeight: embedded ? 0 : 540, idealHeight: embedded ? nil : 690)
+        .modifier(PairVoiceLifecycle(controller: pairVoice))
+        .onDisappear { pairVoice.stop(); pair.stopAll(); key = "" }
+        .confirmationDialog("Сбросить подключение Gemini и его чаты?", isPresented: $resetOpen, titleVisibility: .visible) {
+            Button("Сбросить облачные чаты в паре", role: .destructive) {
+                if pairVoice.activeLane?.selected.isCloud == true { pairVoice.stop() }; pair.resetGemini()
+                notice = "Облачные чаты и локальная копия ключа в рабочей паре очищены."
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Удалятся облачные диалоги и черновики обеих панелей. Локальные чаты и ключ в Связке ключей не изменятся.")
+        }
+    }
+
+    private func close() {
+        pairVoice.stop(); pair.stopAll(); key = ""
+        if let onClose { onClose() } else { dismiss() }
+    }
+
+    private var cloudConnection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                Circle().fill(pair.geminiConfirmed ? Color.green : Theme.warning).frame(width: 7, height: 7)
+                Text(pair.geminiConfirmed ? "Gemini · Free tier" : "Gemini").font(.caption.weight(.semibold))
+                if !pair.hasGeminiKey {
+                    Button("Из Связки ключей") {
+                        do {
+                            guard let stored = try GeminiKeychain(namespace: namespace).load() else {
+                                notice = "Сохранённого ключа нет. Подключите Gemini в настройках или введите ключ для этой пары."
+                                return
+                            }
+                            try pair.configureGemini(stored); notice = nil
+                        } catch { notice = GeminiProbe.Issue.keychain.message }
+                    }.disabled(pair.busy)
+                    Button { manualKeyOpen = true } label: { Image(systemName: "key") }
+                        .help("Ввести ключ только для рабочей пары").disabled(pair.busy)
+                        .popover(isPresented: $manualKeyOpen) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Ключ Gemini · только для этой пары").font(.headline)
+                                SecureField("API-ключ", text: $key).textFieldStyle(.roundedBorder)
+                                Button("Применить") {
+                                    do { try pair.configureGemini(key); key = ""; manualKeyOpen = false; notice = nil }
+                                    catch { notice = Failure.safe(error).message }
+                                }.buttonStyle(.borderedProminent).disabled(!GeminiProbe.isValidKey(key) || pair.busy)
+                            }.padding(14).frame(width: 300).onDisappear { key = "" }
+                        }
+                } else if !pair.geminiConfirmed {
+                    Button("Подтверждаю Free tier") { pair.allowGeminiFree(true); notice = nil }
+                        .buttonStyle(.borderedProminent).disabled(pair.busy)
+                }
+                Spacer(minLength: 0)
+                if pair.hasGeminiKey {
+                    Menu {
+                        if pair.geminiConfirmed {
+                            Button("Отозвать согласие") {
+                                if pairVoice.activeLane?.selected.isCloud == true { pairVoice.stop() }
+                                pair.allowGeminiFree(false)
+                            }
+                        }
+                        Button("Сменить ключ (сбросить облачные чаты)…", role: .destructive) {
+                            resetOpen = true
+                        }.disabled(pair.busy)
+                        Link("Проверить тариф", destination: URL(string: "https://aistudio.google.com/api-keys")!)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .help("Подключение Gemini для обеих панелей")
+                } else {
+                    Link("Тариф и ключ", destination: URL(string: "https://aistudio.google.com/api-keys")!).font(.caption2)
+                }
+            }.controlSize(.small)
+            if !pair.geminiConfirmed {
+                Text("Одно согласие на обе панели этого аккаунта: без биллинга, только неперсональные данные. Google может использовать текст. MAIN не проверяет тариф.")
+                    .font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Общий ключ, независимая история. Send отправляет текущий чат в Google; не вводите личные данные.")
+                    .font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            if let notice {
+                Text(verbatim: notice).font(.caption2).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.horizontal, 12).padding(.vertical, 6).background(Theme.panel.opacity(0.5))
     }
 }
 
@@ -48,8 +161,7 @@ private struct DualChatLaneView: View {
     let pair: DualChatPair
     @Bindable var lane: DualChatLane
     let target: DualChatLane
-    let namespace: ProfileNamespace
-    @State private var typedKey = ""
+    let voice: PairVoiceController
     @State private var message: String?
     @State private var refreshing: Task<Void, Never>?
     @State private var resetPrompt = false
@@ -58,21 +170,21 @@ private struct DualChatLaneView: View {
     private var colour: Color { lane.label == "A" ? Theme.accent : Theme.signal }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             header
             connection
             Divider()
             history
             composer
         }
-        .padding(14)
+        .padding(9)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(lane.label == "A" ? Theme.rail.opacity(0.36) : Theme.panel.opacity(0.22))
-        .onChange(of: lane.selected) { typedKey = ""; message = nil }
-        .onDisappear { refreshing?.cancel(); refreshing = nil; typedKey = "" }
+        .onChange(of: lane.selected) { message = nil }
+        .onDisappear { voice.stop(lane: lane); refreshing?.cancel(); refreshing = nil }
         .alert("Очистить этот чат?", isPresented: $resetPrompt) {
             Button("Отмена", role: .cancel) {}
-            Button("Очистить", role: .destructive) { lane.resetSelected(); message = nil }
+            Button("Очистить", role: .destructive) { voice.stop(lane: lane); lane.resetSelected(); message = nil }
         } message: {
             Text("Удалятся только реплики и черновик выбранной модели в панели \(lane.label). Другие панели и модели не изменятся.")
         }
@@ -85,8 +197,13 @@ private struct DualChatLaneView: View {
                     .font(.caption.weight(.heavy)).foregroundStyle(Theme.background)
                     .frame(width: 26, height: 26).background(colour, in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityLabel("Панель \(lane.label)")
-                Text("Разработчик \(lane.label)").font(.headline)
+                Text("Чат \(lane.label)").font(.headline)
                 Spacer(minLength: 3)
+                Button { copyTranscript() } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.bordered)
+                    .disabled(chat.exchanges.isEmpty && !chat.hasDraft)
+                    .help("Копировать весь диалог этой панели")
+                    .accessibilityLabel("Копировать чат панели \(lane.label)")
                 Menu {
                     Button { copyTranscript() } label: { Label("Копировать этот чат", systemImage: "doc.on.doc") }
                         .disabled(chat.exchanges.isEmpty && !chat.hasDraft)
@@ -97,7 +214,7 @@ private struct DualChatLaneView: View {
                     .accessibilityLabel("Действия панели \(lane.label)")
             }
             Picker("Модель панели \(lane.label)", selection: Binding(
-                get: { lane.selected }, set: { _ = lane.choose($0) }
+                get: { lane.selected }, set: { voice.stop(lane: lane); _ = lane.choose($0) }
             )) {
                 ForEach(DualChatModel.allCases) { model in Text(model.rawValue).tag(model) }
             }.labelsHidden().pickerStyle(.menu).disabled(lane.busy)
@@ -140,35 +257,6 @@ private struct DualChatLaneView: View {
                 .controlSize(.small)
                 .disabled(lane.busy || pair.left.checking || pair.right.checking)
             }
-        } else if let gemini = lane.gemini {
-            VStack(alignment: .leading, spacing: 6) {
-                if !gemini.hasKey {
-                    SecureField("API-ключ на этот сеанс", text: $typedKey)
-                        .textFieldStyle(.roundedBorder)
-                    HStack(spacing: 6) {
-                        Button("Применить") { setKey(typedKey) }
-                            .disabled(!GeminiProbe.isValidKey(typedKey) || lane.busy)
-                        Button("Из Связки ключей") {
-                            do {
-                                guard let key = try GeminiKeychain(namespace: namespace).load() else {
-                                    message = "В этом профиле нет сохранённого ключа Gemini."
-                                    return
-                                }
-                                setKey(key)
-                            } catch { message = GeminiProbe.Issue.keychain.message }
-                        }.disabled(lane.busy)
-                    }.controlSize(.small)
-                } else {
-                    Toggle("Подтверждаю Free tier без биллинга", isOn: Binding(
-                        get: { gemini.confirmed }, set: lane.allowFree
-                    )).font(.caption).disabled(lane.busy)
-                }
-                Text("Google может использовать данные. Только неперсональные материалы; приложение не проверяет биллинг. Ключ и согласие отдельны для каждой модели панели.")
-                    .font(.caption2).foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Link("Проверить тариф и ключ", destination: URL(string: "https://aistudio.google.com/api-keys")!)
-                    .font(.caption2)
-            }.padding(8).background(Theme.background.opacity(0.66), in: RoundedRectangle(cornerRadius: 9))
         }
     }
 
@@ -218,14 +306,20 @@ private struct DualChatLaneView: View {
                     .font(.caption2.bold()).foregroundStyle(colour)
                 Spacer()
                 if !item.answer.isEmpty {
+                    if item.state == .complete && !item.withheld {
+                        Button { voice.read(item, in: lane) } label: { Image(systemName: "speaker.wave.2").font(.caption) }
+                            .buttonStyle(.plain).help("Озвучить ответ")
+                            .disabled(!voice.canUse(lane))
+                            .accessibilityLabel("Озвучить ответ панели \(lane.label)")
+                    }
                     Button { copy(item.answer) } label: { Image(systemName: "doc.on.doc").font(.caption) }
                         .buttonStyle(.plain).help("Копировать ответ")
                         .accessibilityLabel("Копировать ответ панели \(lane.label)")
                 }
             }
             if !item.answer.isEmpty {
-                // Model-controlled text is inert, not clickable Markdown/HTML.
-                Text(verbatim: item.answer)
+                // Same bounded bold formatting as the main chat; links and HTML remain inert.
+                Text(Content.answerText(item.answer))
                     .textSelection(.enabled).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -271,10 +365,6 @@ private struct DualChatLaneView: View {
                         .buttonStyle(.plain).accessibilityLabel("Закрыть сообщение")
                 }
             }
-            if lane.selected.isCloud {
-                Label("После отправки: Google · проверьте черновик", systemImage: "exclamationmark.shield")
-                    .font(.caption2).foregroundStyle(Theme.warning)
-            }
             TextEditor(text: $session.draft)
                 .font(.callout)
                 .scrollContentBackground(.hidden)
@@ -283,29 +373,25 @@ private struct DualChatLaneView: View {
                 .background(Theme.background, in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.stroke))
                 .accessibilityLabel("Черновик панели \(lane.label)")
+            PairVoiceControls(controller: voice, lane: lane)
             HStack {
                 Text("\(chat.draft.count) / 4 000")
                     .font(.caption2).foregroundStyle(chat.draft.count > 4000 ? Theme.warning : Theme.secondary)
                 Spacer()
                 if chat.streaming {
-                    Button { lane.stop() } label: { Label("Стоп", systemImage: "stop.circle") }
+                    Button { voice.stop(lane: lane); lane.stop() } label: { Label("Стоп", systemImage: "stop.circle") }
                         .buttonStyle(.bordered)
                 } else {
                     Button {
-                        do { message = nil; try lane.send() }
+                        do { message = nil; try voice.sendDraft(in: lane) }
                         catch { message = Failure.safe(error).message }
                     } label: { Label("Отправить", systemImage: "arrow.up") }
                         .buttonStyle(.borderedProminent).tint(Theme.control)
-                        .disabled(!chat.canSend || lane.busy)
+                        .disabled(!chat.canSend || lane.busy || voice.capturing(in: lane))
                         .accessibilityLabel("Отправить в панель \(lane.label)")
                 }
             }.controlSize(.small)
         }
-    }
-
-    private func setKey(_ key: String) {
-        do { try lane.configureGemini(key); typedKey = ""; message = nil }
-        catch { message = GeminiProbe.Issue.invalidKey.message }
     }
 
     private func copy(_ text: String) {

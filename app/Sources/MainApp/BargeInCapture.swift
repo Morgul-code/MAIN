@@ -79,18 +79,25 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard !stopped.withLock({ $0 }) else { return }
         do {
-            let buffer = try RussianDictation.pcm(sample, format: format)
+            // The input's hardware format can differ from audioSettings,
+            // especially for Bluetooth microphones. Energy measurement does
+            // not need conversion to the dictation model's exact format.
+            guard let description = sample.formatDescription else { throw VoiceError.input }
+            let actual = AVAudioFormat(cmAudioFormatDescription: description)
+            let buffer = try RussianDictation.pcm(sample, format: actual)
             let n = Int(buffer.frameLength)
-            guard n > 0, let data = buffer.int16ChannelData,
-                  buffer.format.sampleRate == format.sampleRate else { throw VoiceError.input }
-            let samples = data[0]
+            guard n > 0, actual.sampleRate > 0, actual.channelCount > 0 else { throw VoiceError.input }
             var energy = 0.0
             let step = buffer.stride
             for i in 0..<n {
-                let x = Double(samples[i * step]) / 32768
+                let x: Double
+                if let samples = buffer.int16ChannelData { x = Double(samples[0][i * step]) / 32768 }
+                else if let samples = buffer.floatChannelData { x = Double(samples[0][i * step]) }
+                else if let samples = buffer.int32ChannelData { x = Double(samples[0][i * step]) / 2147483648 }
+                else { throw VoiceError.input }
                 energy += x * x
             }
-            if detector.process(rms: sqrt(energy / Double(n)), seconds: Double(n) / format.sampleRate) {
+            if detector.process(rms: sqrt(energy / Double(n)), seconds: Double(n) / actual.sampleRate) {
                 finish(failed: false)
             }
         } catch { finish(failed: true) }
@@ -105,8 +112,10 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
         guard first else { return }
         queue.async { [self] in
             let callback = failed ? failure : trigger
-            shutDown()
+            // Stop audible playback without waiting for the blocking hardware
+            // shutdown. VoiceSession drains this queue before any new capture.
             Task { @MainActor in callback?() }
+            shutDown()
         }
     }
 

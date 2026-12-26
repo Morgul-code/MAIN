@@ -23,18 +23,52 @@ package struct CalendarReadWindow: Equatable, Sendable {
 }
 
 /// These fields are the entire read-only projection of an EventKit event.
-/// Deliberately excludes identifiers, notes, URLs, locations and attendees.
+/// The only identifier is an optional digest for one-time copying. No raw event
+/// identifiers, notes, URLs, locations or attendees.
 package struct CalendarReadRow: Identifiable, Equatable, Sendable {
     package let id = UUID()
     package let title: String
     package let start: Date
     package let end: Date
     package let allDay: Bool
+    package let calendarLabel: String?
+    package let fingerprint: String?
 
-    package init(title: String?, start: Date, end: Date, allDay: Bool) {
+    package init(title: String?, start: Date, end: Date, allDay: Bool,
+                 calendarLabel: String? = nil, fingerprint: String? = nil) {
         let cleaned = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.title = cleaned.isEmpty ? "Без названия" : String(cleaned.prefix(300))
         self.start = start; self.end = end; self.allDay = allDay
+        self.calendarLabel = calendarLabel; self.fingerprint = fingerprint
+    }
+
+    /// MAIN scheduling can represent only blocks of 5–720 minutes.
+    /// Reject ambiguous/all-day/non-minute boundaries rather than silently round.
+    package func copyMinutes(now: Date) -> Int? {
+        guard !allDay, let key = fingerprint, key.count == 64,
+              key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              now.timeIntervalSinceReferenceDate.isFinite, start >= now, end > start else { return nil }
+        let seconds = end.timeIntervalSince(start)
+        guard (300...43200).contains(seconds), seconds.truncatingRemainder(dividingBy: 60) == 0 else { return nil }
+        return Int(seconds / 60)
+    }
+}
+
+/// Reviewable manual write draft, without attendees, reminders or repeat rules.
+package struct CalendarCreateDraft: Equatable, Sendable {
+    package let calendarID: String
+    package let title: String
+    package let start: Date
+    package let end: Date
+
+    package init?(calendarID: String, title: String, start: Date, end: Date, now: Date) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !calendarID.isEmpty, calendarID.utf8.count <= 4096,
+              !cleaned.isEmpty, cleaned.count <= 180,
+              !cleaned.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              now.timeIntervalSinceReferenceDate.isFinite, start >= now,
+              (300...43200).contains(end.timeIntervalSince(start)) else { return nil }
+        self.calendarID = calendarID; self.title = cleaned; self.start = start; self.end = end
     }
 }
 

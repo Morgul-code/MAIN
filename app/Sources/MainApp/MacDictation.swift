@@ -55,6 +55,10 @@ import os
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
         analyzer = nil
     }
+
+    func drain() async {
+        await capture?.drain()
+    }
 }
 
 // Use the installed on-device dictation model. No server recognizer or automatic download.
@@ -203,6 +207,15 @@ private final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleB
             if case .dropped = audio.continuation.yield(AnalyzerInput(buffer: pcm)) { stop(error: .input) }
             if end { stop() }
         } catch { stop(error: .input) }
+    }
+
+    func drain() async {
+        // stop() marks capture cancelled immediately, but the platform's
+        // stopRunning call blocks on its dedicated serial queue. A new
+        // capture must wait until that queue has released the device.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async { continuation.resume() }
+        }
     }
 
     func stop(error: VoiceError? = nil) {

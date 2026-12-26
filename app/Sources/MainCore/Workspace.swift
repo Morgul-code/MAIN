@@ -55,6 +55,8 @@ private struct Replica: Codable {
     var autoArchiveChat: Bool?
     var autoCreateSimpleTasks: Bool?
     var autoRememberOrdinary: Bool?
+    // nil = disconnected; [] = connected but no calendar selected. Encrypted per profile.
+    var calendarSelection: [String]?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -79,6 +81,7 @@ private struct Replica: Codable {
     package let search = MemorySearch()
     // Never persist a source navigation capability across workspace instances.
     private let sourceScope = UUID()
+    package var navigationIdentity: UUID { sourceScope }
     package var usedSemanticSearch: Bool { search.usedVectors }
     package private(set) var generation = 0 {
         didSet { search.invalidate(usableRecords) }
@@ -347,7 +350,7 @@ private struct Replica: Codable {
     /// No account mutation or synchronization, and recurring tasks stay read-only.
     package func copyTodoistTasks(_ selected: [TodoistTask], now: Date = Date()) throws -> MemoryImportResult {
         guard !networked, !busy, approval == nil, grants.tasks else { throw DomainError.forbidden }
-        guard !selected.isEmpty, selected.count <= 200, Set(selected.map(\.id)).count == selected.count else { throw DomainError.invalid }
+        guard !selected.isEmpty, selected.count <= 1000, Set(selected.map(\.id)).count == selected.count else { throw DomainError.invalid }
         var ids = Set(records.compactMap { $0.current?.source })
         var names = Set(records.compactMap { $0.current?.isTask == true ? $0.current?.text.normalized : nil })
         var projected = replica.personal
@@ -369,6 +372,61 @@ private struct Replica: Codable {
             generation += 1
         }
         return .init(saved: saved, duplicates: duplicates)
+    }
+
+    package var calendarSelection: [String]? { replica.calendarSelection }
+
+    package func setCalendarSelection(_ ids: [String]?) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        if let ids {
+            guard ids.count <= 256, Set(ids).count == ids.count,
+                  ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 4096 }) else { throw DomainError.invalid }
+        }
+        var copy = replica
+        copy.calendarSelection = ids?.sorted()
+        try persist(copy)
+    }
+
+    /// Explicit local one-time copies of selected calendar events. No online
+    /// mutation, background sync or memory activation. Scheduling policy is
+    /// checked for every item on a staged local snapshot, persisted once.
+    package func copyCalendarEvents(_ selected: [CalendarReadRow], now: Date = Date()) throws -> CalendarCopyReport {
+        guard !networked, !busy, approval == nil, grants.tasks,
+              replica.calendarSelection?.isEmpty == false else { throw DomainError.forbidden }
+        guard !selected.isEmpty, selected.count <= 200,
+              Set(selected.map(\.id)).count == selected.count else { throw DomainError.invalid }
+        var sources = Set(records.compactMap { $0.current?.source })
+        var seen = Set<String>()
+        var projected = replica.personal
+        projected.records += replica.canonical.records.filter { $0.current?.rules != nil }
+        var result = CalendarCopyReport()
+        for row in selected {
+            guard let draft = try? row.localDraft(now: now) else { result.unsupported += 1; continue }
+            guard seen.insert(draft.source).inserted, !sources.contains(draft.source) else {
+                result.duplicates += 1; continue
+            }
+            let op = Mutation(.createTask, data: draft, origin: .editor)
+            do {
+                // Calendar copies must also respect any already visible online
+                // bookings; never silently overlap a canonical task.
+                let allBookings = projected.records + replica.canonical.records.filter { $0.current?.rules == nil }
+                try Schedule.validate(op, records: allBookings, now: now)
+                let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
+                try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants, key: keys.service, now: now)
+                sources.insert(draft.source)
+                result.saved += 1
+            } catch DomainError.duplicate { result.duplicates += 1 }
+              catch DomainError.collision { result.conflicts += 1 }
+              catch DomainError.outside { result.conflicts += 1 }
+        }
+        if result.saved > 0 {
+            projected.records.removeAll { $0.current?.rules != nil }
+            var copy = replica
+            copy.personal = projected
+            try persist(copy)
+            generation += 1
+        }
+        return result
     }
 
     package func useCloudOnLaunch(_ enabled: Bool) throws {
@@ -806,8 +864,9 @@ private struct Replica: Codable {
         if let existing, !history(for: chat, confidential: confidential, now: now).contains(where: { $0.id == existing.id }) {
             throw DomainError.forbidden
         }
-        let entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID,
+        var entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID,
                                       title: existing?.title)
+        if chat.restoredTemporary, let existing { entry = entry.preservingArchivedLocalOnly(from: existing) }
         if let existing, entry.sameText(as: existing) {
             if duplicateIsError { throw DomainError.duplicate }
             return

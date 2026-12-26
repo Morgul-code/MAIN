@@ -112,7 +112,7 @@ enum Persona {
     Ты Мэйн (MAIN), требовательный, доброжелательный наставник. Говори на «ты», по-русски, кратко и прямо.
     Опирайся на слова собеседника. Ссылайся на них, когда он уточняет сведения.
     Ты работаешь внутри приложения MAIN. Приложение хранит локальные задачи, план, память, учёбу, карьеру и тренировки.
-    Реальная внешняя почта, календарь и ведомости не подключены. Не описывай их как проверенные.
+    MAIN обрабатывает команды приложения отдельно от ответа модели. У модели нет прямого доступа к базе, системным настройкам, Todoist или календарю; оболочка выполняет поддерживаемые действия сама. Не утверждай, что сервис подключён, запрос выполнен или данных нет, если не получено локальное подтверждение. Если команда не распознана, предложи конкретную команду MAIN или раздел приложения вместо ответа от имени базы данных.
     Сначала вывод или полезный шаг. Если не хватает важного факта, начни с одного уточняющего вопроса.
     Если человек просит поддержки, выслушай без навязывания плана. Уважай отдых, просьбу о паузе и выбор.
     Помогай с бытовыми вопросами, подарками, досугом, интересами и обычным разговором. Не отказывайся только потому,
@@ -209,12 +209,124 @@ enum Persona {
     }
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    package private(set) var restoredTemporary = false
+    private var parkedChats: [TemporaryDialogue] = []
+    @ObservationIgnored private var parkedExpiry: Task<Void, Never>?
+
+    private func temporaryScope(profile: UUID) -> TemporaryDialogue.Scope? {
+        let capabilities = provider.capabilities
+        guard capabilities.mode != .demo,
+              capabilities.mode != .cloud || (registration != nil && session != nil),
+              capabilities.mode != .gemini || (session != nil && (provider as? GeminiChatProvider)?.hasKey == true)
+        else { return nil }
+        return .init(profile: profile, provider: ObjectIdentifier(provider), mode: capabilities.mode,
+                     model: capabilities.model, registration: registration, session: session)
+    }
+
+    package func temporaryChats(profile: UUID, now: Date = Date()) -> [TemporaryDialogue] {
+        guard let scope = temporaryScope(profile: profile) else { return [] }
+        return parkedChats.filter { $0.scope == scope && $0.expires > now && $0.id != conversationID }
+    }
+
+    package func clearTemporaryChats() {
+        parkedExpiry?.cancel(); parkedExpiry = nil
+        parkedChats.removeAll()
+    }
+
+    package func discardTemporaryChat(_ id: UUID) {
+        parkedChats.removeAll { $0.id == id }
+        scheduleTemporaryExpiry()
+    }
+
+    private func scheduleTemporaryExpiry() {
+        parkedExpiry?.cancel(); parkedExpiry = nil
+        guard let next = parkedChats.map(\.expires).min() else { return }
+        parkedExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0.01, next.timeIntervalSinceNow))) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.parkedChats.removeAll { $0.expires <= Date() }
+            self.scheduleTemporaryExpiry()
+        }
+    }
+
+    /// Park the current chat for 15 minutes. Protected replies are deliberately
+    /// excluded: a later permission change cannot resurrect a source or receipt.
+    package func parkCurrent(profile: UUID, confidential: Bool, preserving target: UUID? = nil,
+                             now: Date = Date()) -> TemporaryParkResult {
+        guard !streaming, !confidential, let scope = temporaryScope(profile: profile) else {
+            return .init(blocked: hasDraft || !exchanges.isEmpty, omitted: 0, evicted: 0, retained: false)
+        }
+        parkedChats.removeAll { $0.expires <= now || $0.scope != scope || $0.id == conversationID }
+        scheduleTemporaryExpiry()
+        let initialBytes = 512 + draft.utf8.count + TemporaryDialogue.size(attachments)
+        guard initialBytes <= TemporaryDialogue.perChatBytes else {
+            return .init(blocked: true, omitted: 0, evicted: 0, retained: false)
+        }
+        var used = initialBytes
+        var safe: [Exchange] = []
+        // Iterate newest first and preserve exact ordinary messages, including
+        // interrupted replies, without any authenticated actions or source data.
+        for item in exchanges.reversed() where safe.count < TemporaryDialogue.exchangeLimit {
+            guard item.state != .streaming, !item.localOperation, !item.archivedLocalOnly,
+                  item.contextCount == 0, item.sources.isEmpty, item.searchCoverage == nil,
+                  item.receipt == nil, !item.withheld, item.registration == scope.registration,
+                  item.session == scope.session, !Self.unsupportedReceipt(item.answer),
+                  !Attachment.suspect(item.prompt), !Attachment.suspect(item.answer) else { continue }
+            let bytes = TemporaryDialogue.size(item)
+            guard bytes <= TemporaryDialogue.perChatBytes - used else { continue }
+            used += bytes; safe.append(item)
+        }
+        safe.reverse()
+        let omitted = exchanges.count - safe.count
+        guard hasDraft || !safe.isEmpty else {
+            return .init(blocked: false, omitted: omitted, evicted: 0, retained: false)
+        }
+        let title = restoredTitle ?? safe.first.map { String($0.prompt.prefix(80)) } ?? "Черновик · без отправленных сообщений"
+        let entry = TemporaryDialogue(id: conversationID, expires: now.addingTimeInterval(TemporaryDialogue.lifetime),
+            displayTitle: title, scope: scope, draft: draft, attachments: attachments, exchanges: safe, bytes: used + title.utf8.count)
+        var evicted = 0
+        while parkedChats.count + 1 > TemporaryDialogue.countLimit ||
+              parkedChats.reduce(entry.bytes, { $0 + $1.bytes }) > TemporaryDialogue.byteLimit {
+            guard let index = parkedChats.lastIndex(where: { $0.id != target }) else {
+                return .init(blocked: true, omitted: omitted, evicted: evicted, retained: false)
+            }
+            parkedChats.remove(at: index); evicted += 1
+        }
+        parkedChats.insert(entry, at: 0)
+        scheduleTemporaryExpiry()
+        return .init(blocked: false, omitted: omitted, evicted: evicted, retained: true)
+    }
+
+    package func startNextChat() { resetConversation() }
+
+    @discardableResult package func resumeTemporary(_ id: UUID, profile: UUID, confidential: Bool,
+                                                   now: Date = Date()) -> Bool {
+        guard !streaming, !confidential, let scope = temporaryScope(profile: profile) else { return false }
+        parkedChats.removeAll { $0.expires <= now || $0.scope != scope }
+        guard let index = parkedChats.firstIndex(where: { $0.id == id }) else {
+            scheduleTemporaryExpiry(); return false
+        }
+        let entry = parkedChats.remove(at: index)
+        resetConversation()
+        conversationID = entry.id; restoredTitle = entry.displayTitle
+        restoredTemporary = true
+        exchanges = entry.exchanges; draft = entry.draft; attachments = entry.attachments
+        scheduleTemporaryExpiry()
+        return true
+    }
+
     package func reset(to next: (any AIProvider)? = nil) {
+        clearTemporaryChats()
+        resetConversation(to: next)
+    }
+
+    private func resetConversation(to next: (any AIProvider)? = nil) {
         stop()
         (provider as? GeminiChatProvider)?.cancelApproval()
         exchanges.removeAll()
         conversationID = UUID()
         restoredTitle = nil
+        restoredTemporary = false
         attachments = []
         draft = ""
         if let next { provider = next }
@@ -232,7 +344,7 @@ enum Persona {
                   $0.question.utf8.count + $0.answer.utf8.count < 64_000 &&
                   ($0.localOnly == true || !Self.unsupportedReceipt($0.answer))
               }) else { throw Failure.denied }
-        reset()
+        resetConversation()
         conversationID = entry.id
         restoredTitle = entry.displayTitle
         let owner = registration, currentSession = session
@@ -281,6 +393,7 @@ enum Persona {
     package var transcript: String {
         exchanges.map { item in
             var parts = ["Я:\n" + item.prompt]
+            if !item.attachments.isEmpty { parts.append("[Вложения: \(item.attachments.count) · файлы в текст не включены]") }
             let author = item.localOperation ? "MAIN (на Mac)" : "Модель" + (item.modelLabel.map { " (" + $0 + ")" } ?? "")
             var answer = item.answer
             if case .failed(let failure) = item.state { answer += (answer.isEmpty ? "" : "\n") + "[\(failure.message)]" }
@@ -365,7 +478,7 @@ enum Persona {
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
         let priorCount = exchanges.count
         exchanges.removeAll { ($0.registration != nil || $0.session != nil) && ($0.registration != owner || $0.session != currentSession) }
-        if exchanges.count != priorCount { conversationID = UUID(); restoredTitle = nil }
+        if exchanges.count != priorCount { conversationID = UUID(); restoredTitle = nil; restoredTemporary = false }
         let current = Exchange(prompt: trimmed, attachments: attachments, contextCount: personal.ids.count, sources: personal.sources, searchCoverage: personal.searchCoverage, modelLabel: provider.capabilities.model, registration: owner, session: currentSession)
         var context = ordinaryContext()
         if !personal.payload.isEmpty {

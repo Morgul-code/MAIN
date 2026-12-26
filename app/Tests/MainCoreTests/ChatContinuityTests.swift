@@ -66,4 +66,19 @@ import Testing
         #expect(SavedDialogue.eligible(chat, confidential: false).isEmpty)
         #expect(chat.ordinaryContext().isEmpty)
     }
+
+    @Test func exportLabelsOwnerModelAndLocalReplyInOrder() async throws {
+        let http = ContinuityHTTP(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        try provider.configure(key: "synthetic-credential")
+        provider.allowFree(true)
+        let chat = Dialogue(provider)
+        http.text = "Ответ на первое сообщение."
+        try await send("Первая реплика", chat)
+        chat.localReply("Вторая реплика", "Локальная сводка.")
+        chat.draft = "Неотправленный черновик"
+        let exported = chat.transcript
+        #expect(exported.hasPrefix("Я:\nПервая реплика\n\nМодель ("))
+        #expect(exported.contains("Ответ на первое сообщение.\n\n──────────\n\nЯ:\nВторая реплика\n\nMAIN (на Mac):\nЛокальная сводка."))
+        #expect(!exported.contains("Неотправленный черновик"))
+    }
 }

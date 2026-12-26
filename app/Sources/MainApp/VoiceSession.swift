@@ -7,10 +7,14 @@ import Observation
     func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String
     func finish()
     func cancel()
+    /// Wait for the capture device to be released, not for speech recognition
+    /// result delivery. Late results remain generation-guarded separately.
+    func drain() async
 }
 
 extension DictationInput {
     var detectsPauses: Bool { get { false } set {} }
+    func drain() async {}
 }
 
 @MainActor protocol SpeechOutput: AnyObject {
@@ -70,8 +74,10 @@ enum VoiceError: String, Error {
     var voiceInterruptionEnabled: Bool { didSet {
         defaults.set(voiceInterruptionEnabled, forKey: "voice.interruption")
         if !voiceInterruptionEnabled { stopInterruption() }
+        else if phase == .speaking && !rendering { startInterruption(id: generation) }
     } }
     private(set) var monitoringInterruption = false
+    private(set) var preparingInterruption = false
 
     private(set) var conversational = false
     @ObservationIgnored var onSend: (@MainActor () -> Void)?
@@ -80,6 +86,7 @@ enum VoiceError: String, Error {
     @ObservationIgnored private var meter: (any InterruptionInput)?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var meterDrain: Task<Void, Never>?
+    @ObservationIgnored private var inputDrain: Task<Void, Never>?
     private let makeMeter: @MainActor () -> any InterruptionInput
     @ObservationIgnored private var sendAfterFinish = false
     private let defaults: UserDefaults
@@ -129,10 +136,11 @@ enum VoiceError: String, Error {
         source.detectsPauses = conversationMode || reviewBeforeSend
         input = source
         schedule(timeout: timeout)
-        let drain = meterDrain
+        let drain = meterDrain, previousInput = inputDrain
         recognition = Task { [weak self, device] in
             do {
                 await drain?.value
+                await previousInput?.value
                 try Task.checkCancellation()
                 guard self?.generation == id else { return }
                 let text = try await source.recognize(device: device) { [weak self] in
@@ -195,9 +203,27 @@ enum VoiceError: String, Error {
         timer = nil
         recognition?.cancel()
         recognition = nil
-        input?.cancel()
+        if let source = input {
+            source.cancel()
+            let previous = inputDrain
+            inputDrain = Task { await previous?.value; await source.drain() }
+        }
         input = nil
         phase = .idle
+    }
+
+    /// Serialize separate logical voice sessions over the one physical mic.
+    /// Snapshot the peer's drain tasks rather than awaiting future tasks:
+    /// handing the device back cannot produce a circular dependency.
+    func waitForRelease(of peer: VoiceSession) {
+        guard peer !== self else { return }
+        let earlier = inputDrain, peerInput = peer.inputDrain, peerMeter = peer.meterDrain
+        guard peerInput != nil || peerMeter != nil else { return }
+        inputDrain = Task {
+            await earlier?.value
+            await peerInput?.value
+            await peerMeter?.value
+        }
     }
 
     func stopSpeaking() {
@@ -211,6 +237,15 @@ enum VoiceError: String, Error {
             piper.stop()
             output.stop()
         }
+    }
+
+    /// A physical button is an immediate fallback even if the automatic
+    /// detector was not enabled, warming up, or unable to detect quiet speech.
+    /// Never wait for recognition or device shutdown before stopping audio.
+    func interruptSpeaking() {
+        guard phase == .speaking else { return }
+        stop()
+        if microphoneEnabled { onBargeIn?() }
     }
 
     func clearPreview() {
@@ -294,28 +329,32 @@ enum VoiceError: String, Error {
               phase == .speaking, meter == nil, onBargeIn != nil else { return }
         let source = makeMeter()
         meter = source
-        monitoringInterruption = true
-        let previous = meterDrain
+        preparingInterruption = true
+        let previous = meterDrain, previousInput = inputDrain
         meterTask = Task { [weak self, device] in
             do {
                 await previous?.value
+                await previousInput?.value
                 try Task.checkCancellation()
                 guard let self, generation == id, phase == .speaking,
                       conversational, voiceInterruptionEnabled, meter === source else { return }
                 try await source.start(device: device, triggered: { [weak self] in
                     guard let self, generation == id, phase == .speaking,
                           conversational, voiceInterruptionEnabled, meter === source else { return }
-                    stop()
-                    onBargeIn?()
+                    interruptSpeaking()
                 }, failed: { [weak self] in
                     guard let self, generation == id, meter === source else { return }
                     stop()
-                    notice = "Перебивание недоступно. Разговор остановлен."
+                    notice = "Микрофон перебивания отключился. Разговор остановлен."
                 })
+                // The device is really running only after start returns.
+                guard generation == id, meter === source, phase == .speaking else { return }
+                preparingInterruption = false
+                monitoringInterruption = true
             } catch {
                 guard let self, generation == id, meter === source else { return }
                 stop()
-                notice = "Перебивание недоступно. Разговор остановлен."
+                notice = "Перебивание недоступно: " + (error as? VoiceError ?? .input).rawValue
             }
         }
     }
@@ -324,6 +363,7 @@ enum VoiceError: String, Error {
         meterTask?.cancel()
         meterTask = nil
         monitoringInterruption = false
+        preparingInterruption = false
         if let source = meter {
             meter = nil
             source.cancel()

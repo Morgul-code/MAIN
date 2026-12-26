@@ -35,6 +35,13 @@ import MainDomain
                     .keyboardShortcut(",", modifiers: .command)
                     .disabled(main.locked || CommandLine.arguments.contains(where: ["--audit31","--audit32"].contains))
             }
+            CommandMenu("MAIN") {
+                Button("Палитра команд…") { main.openCommandPalette() }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(main.locked || main.panel.editing)
+                Button("Разделить чат") { main.openWorkPair() }
+                    .disabled(main.locked || main.confidential || main.inLab || main.panel.editing)
+            }
         }
     }
 }
@@ -58,7 +65,7 @@ import MainDomain
         importing?.cancel()
         importing = nil
     }
-    var locked: Bool { importing != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -69,6 +76,10 @@ import MainDomain
     var extraction: Task<Void, Never>?
     var searching = false
     var libraryOpen = false
+    var commandHelpOpen = false
+    var commandPaletteOpen = false
+    var workPairOpen = false
+    var calendarChatDraft: CalendarChatRequest?
     var historyOpen = false
     var selectedDialogue: UUID?
     var archiveMessage: String?
@@ -87,27 +98,74 @@ import MainDomain
         workspace?.history(for: chat, confidential: confidential) ?? []
     }
 
-    func switchChat(to id: UUID? = nil) {
-        guard !locked, !panel.editing else { return }
-        do {
-            if let id {
-                guard let workspace else { return }
-                try workspace.resumeDialogue(id, chat: chat, confidential: confidential)
-            } else {
-                chat.reset()
+    var temporaryArchive: [TemporaryDialogue] {
+        guard !confidential, let workspace else { return [] }
+        return chat.temporaryChats(profile: workspace.navigationIdentity)
+    }
+
+    func switchChat(to id: UUID? = nil, allowDiscard: Bool = false) {
+        guard !locked, !panel.editing, !integrations.busy else { return }
+        if id == chat.conversationID {
+            workPairOpen = false; libraryOpen = false; historyOpen = false
+            return
+        }
+        // Private/demo/no-profile conversations must not persist across modes.
+        // Retain a visible safeguard only for those exceptional cases.
+        if confidential || mode == .demo || workspace == nil {
+            guard id == nil else { return }
+            guard allowDiscard || (!chat.hasDraft && chat.exchanges.isEmpty) else { newChat = true; return }
+            chat.reset()
+            finishChatSwitch(notice: nil)
+            return
+        }
+        guard let workspace else { return }
+        let profile = workspace.navigationIdentity
+        let now = Date()
+        let temporary = id.map { target in chat.temporaryChats(profile: profile, now: now).contains { $0.id == target } } ?? false
+        if let id, !temporary {
+            guard chat.provider.capabilities.ready, archive.contains(where: { $0.id == id }) else {
+                actionMessage = "Этот чат недоступен или срок временного хранения истёк."
+                return
             }
-            voice.stop()
-            voice.clearPreview()
-            conversation = Conversation()
-            libraryOpen = false
-            historyOpen = false
-            selectedDialogue = nil
-            archiveMessage = nil
-            actionMessage = nil
+        }
+        do {
+            let parked = chat.parkCurrent(profile: profile, confidential: false, preserving: id, now: now)
+            if parked.blocked { actionMessage = parked.notice; return }
+            if let id {
+                if temporary {
+                    guard chat.resumeTemporary(id, profile: profile, confidential: false, now: now) else {
+                        actionMessage = "Временный чат уже недоступен."
+                        return
+                    }
+                } else { try workspace.resumeDialogue(id, chat: chat, confidential: false, now: now) }
+            } else { chat.startNextChat() }
+            finishChatSwitch(notice: parked.notice)
         } catch {
             if historyOpen { archiveMessage = Self.describe(error) }
             else { actionMessage = Self.describe(error) }
         }
+    }
+
+    private func finishChatSwitch(notice: String?) {
+        voice.stop()
+        voice.clearPreview()
+        conversation = Conversation()
+        workPairOpen = false; libraryOpen = false; historyOpen = false
+        selectedDialogue = nil; archiveMessage = nil; newChat = false
+        actionMessage = notice
+    }
+
+    func openWorkPair() {
+        guard !locked, !panel.editing, !confidential, !inLab, !integrations.busy else { return }
+        voice.stop()
+        libraryOpen = false
+        workPairOpen = true
+    }
+
+    func openCommandPalette() {
+        guard !locked, !panel.editing, !integrations.busy, calendarChatDraft == nil else { return }
+        voice.stop()
+        commandPaletteOpen = true
     }
 
     var leave = false
@@ -192,7 +250,7 @@ import MainDomain
     }
 
     var canDictate: Bool {
-        guard voice.microphoneEnabled, !voiceSettings, !settings, !libraryOpen, !historyOpen, !confirming,
+        guard voice.microphoneEnabled, !voiceSettings, !settings, !libraryOpen, !historyOpen, !confirming, !commandHelpOpen, !commandPaletteOpen, !workPairOpen,
               !newChat, pendingAction == nil, geminiApproval == nil, workspace?.approval == nil else { return false }
         if voice.capturing { return voice.phase == .recording }
         return !locked || chat.streaming || extraction != nil
@@ -361,6 +419,7 @@ import MainDomain
         guard model != local.model else { return }
         do {
             try workspace?.setLocalModel(model)
+            chat.clearTemporaryChats()
             local.choose(model)
             workspace?.search.clear()
             if mode == .local { perform { try await self.connectLocal() } }
@@ -376,6 +435,7 @@ import MainDomain
 
     func setGeminiModel(_ model: GeminiProbe.Model) {
         guard !locked, !inLab, !confidential else { return }
+        if model != gemini.model { chat.clearTemporaryChats() }
         gemini.choose(model)
         do {
             if let workspace {

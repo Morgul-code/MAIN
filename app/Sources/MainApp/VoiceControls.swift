@@ -24,7 +24,7 @@ struct VoiceControls: View {
                     voice.notice = "Сначала отправьте или уберите черновик и вложения."
                 } else if !main.chat.provider.capabilities.ready || main.mode == .demo {
                     voice.notice = "Для разговора подключите модель."
-                } else { main.listenAgain() }
+                } else { main.voiceConsent.toggle() }
             } label: {
                 Image(systemName: voice.conversational ? "phone.down.fill" : "waveform")
             }
@@ -33,13 +33,16 @@ struct VoiceControls: View {
             .help(voice.conversational ? "Завершить разговор (Esc)" : "Начать разговор · текст отправляется выбранной модели (⇧⌘V)")
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .accessibilityLabel(voice.conversational ? "Завершить разговор" : "Начать разговор")
-            Button { main.toggleDictation() } label: {
+            Button {
+                if voice.phase == .speaking { voice.interruptSpeaking() }
+                else { main.toggleDictation() }
+            } label: {
                 Image(systemName: icon)
                     .foregroundStyle(voice.phase == .recording ? Color.red : Theme.accent)
             }
             .buttonStyle(RoundButton())
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(!main.canDictate)
+            .disabled(voice.phase != .speaking && !main.canDictate)
             .accessibilityLabel(action)
             .help(action + " (⇧⌘R)")
         }
@@ -60,11 +63,13 @@ struct VoiceControls: View {
     }
 
     private var icon: String {
+        if voice.phase == .speaking { return "stop.circle.fill" }
         if !voice.microphoneEnabled { return "mic.slash" }
         return voice.phase == .recording ? "stop.circle.fill" : "mic.fill"
     }
 
     private var action: String {
+        if voice.phase == .speaking { return voice.microphoneEnabled ? "Остановить ответ и записать реплику" : "Остановить ответ" }
         if !voice.microphoneEnabled { return "Микрофон отключён в настройках голоса" }
         if voice.phase == .recording { return "Завершить запись" }
         if main.chat.streaming || main.extraction != nil || voice.phase == .speaking { return "Перебить и записать" }
@@ -87,9 +92,15 @@ struct VoiceStatus: View {
                 if !voice.conversational { Button("В черновик  ⇧⌘R") { voice.finish() }.buttonStyle(.link) }
             case .speaking:
                 if voice.monitoringInterruption {
-                    Label("Слушаю перебивание", systemImage: "mic.fill").foregroundStyle(Theme.warning)
+                    Label("Перебивание голосом активно", systemImage: "mic.fill").foregroundStyle(Theme.warning)
+                } else if voice.preparingInterruption {
+                    Label("Включаю микрофон перебивания…", systemImage: "mic").foregroundStyle(Theme.secondary)
+                } else if voice.conversational && !voice.voiceInterruptionEnabled {
+                    Text("Перебивание голосом выключено").foregroundStyle(Theme.secondary)
                 }
-                Label(voice.rendering ? "Синтез речи на Mac…" : "MAIN говорит · Esc для остановки", systemImage: "waveform")
+                Label(voice.rendering ? "Синтез речи на Mac…" : "MAIN говорит", systemImage: "waveform")
+                Button("Перебить") { voice.interruptSpeaking() }.buttonStyle(.link)
+                    .help("Немедленно остановить ответ. При доступном микрофоне — записать реплику в черновик.")
                 if let notice = voice.notice { Text(notice).foregroundStyle(Theme.warning) }
             case .idle:
                 if main.importing != nil {

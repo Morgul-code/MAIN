@@ -3,6 +3,99 @@ import Observation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if os(macOS)
+import Network
+#endif
+
+// Deliberately port-only. MAIN cannot act as a generic proxy client, discover
+// servers, accept credential-bearing URLs, or change the system network.
+package enum GeminiLoopbackProxy {
+    package static func port(_ text: String) -> UInt16? {
+        guard (1...5).contains(text.utf8.count), text.utf8.allSatisfy({ (48...57).contains($0) }),
+              let port = UInt16(text), port > 0 else { return nil }
+        return port
+    }
+}
+
+#if os(macOS)
+private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        authenticate(challenge, respond: completionHandler)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        authenticate(challenge, respond: completionHandler)
+    }
+    private func authenticate(_ challenge: URLAuthenticationChallenge,
+                              respond: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        // Never send proxy credentials or keys from Keychain. Preserve Apple's
+        // normal HTTPS server certificate validation; no custom trust or pin bypass.
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host == "generativelanguage.googleapis.com", !space.isProxy() else {
+            respond(.cancelAuthenticationChallenge, nil); return
+        }
+        respond(.performDefaultHandling, nil)
+    }
+}
+
+/// Separate ephemeral session for the explicitly selected loopback port.
+/// Apple Network's documented allowFailover is false: proxy failure cannot
+/// silently change the route to a direct connection. Google HTTPS remains TLS.
+@MainActor final class GeminiProxyHTTP: Transport {
+    private let session: URLSession
+
+    static func configuration(port: UInt16) -> URLSessionConfiguration {
+        precondition(port > 0)
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.httpShouldSetCookies = false
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 45
+        config.timeoutIntervalForResource = 150
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: NWEndpoint.Port(String(port))!)
+        var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint, tlsOptions: nil)
+        proxy.allowFailover = false
+        config.proxyConfigurations = [proxy]
+        return config
+    }
+
+    init(port: UInt16) {
+        session = URLSession(configuration: Self.configuration(port: port), delegate: GeminiProxyDelegate(), delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        try Task.checkCancellation()
+        let headers = Set(request.allHTTPHeaderFields?.keys.map { $0.lowercased() } ?? [])
+        guard headers == ["content-type", "x-goog-api-key"],
+              request.value(forHTTPHeaderField: "Content-Type") == "application/json",
+              let key = request.value(forHTTPHeaderField: "x-goog-api-key"), GeminiProbe.isValidKey(key),
+              let url = request.url, url.scheme == "https", url.host == "generativelanguage.googleapis.com",
+              url.port == nil, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              request.httpMethod == "POST", request.value(forHTTPHeaderField: "Proxy-Authorization") == nil,
+              GeminiProbe.Model.allCases.contains(where: { url.path == "/v1beta/models/" + $0.rawValue + ":generateContent" }) else {
+            throw GeminiProbe.Issue.invalidInput
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, data.count < 8_000_000 else { throw Failure.provider }
+        return Reply(status: http.statusCode, body: data)
+    }
+    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws {
+        throw GeminiProbe.Issue.unsupported
+    }
+}
+#endif
 
 /// Sandbox client for a separately authorized Gemini Developer API key.
 /// Deliberately not AIProvider: no Dialogue, Workspace, memory, or action
@@ -71,9 +164,30 @@ import FoundationNetworking
         let usageMetadata: Usage?
     }
     private let http: any Transport
+    private let makeProxyTransport: @MainActor (UInt16) throws -> any Transport
+    private var loopbackTransport: (any Transport)?
     private var busy = false
     package convenience init() { self.init(http: HTTP()) }
-    init(http: any Transport) { self.http = http }
+    init(http: any Transport, makeProxyTransport: @escaping @MainActor (UInt16) throws -> any Transport = { port in
+        #if os(macOS)
+        GeminiProxyHTTP(port: port)
+        #else
+        throw GeminiProbe.Issue.unsupported
+        #endif
+    }) {
+        self.http = http
+        self.makeProxyTransport = makeProxyTransport
+    }
+
+    fileprivate func setLoopbackProxy(_ port: UInt16?) throws {
+        guard !busy else { throw Issue.busy }
+        if let port {
+            guard port > 0 else { throw Issue.invalidInput }
+            // Construct before assignment, preserving the previous route if
+            // configuration fails rather than falling back to default.
+            loopbackTransport = try makeProxyTransport(port)
+        } else { loopbackTransport = nil }
+    }
 
     package static func isValidKey(_ key: String) -> Bool {
         (8...512).contains(key.utf8.count) && key.utf8.allSatisfy {
@@ -123,7 +237,9 @@ import FoundationNetworking
                 "contents": [["role": "user", "parts": parts]],
                 "generationConfig": config
             ])
-            let response = try await http.fetch(request)
+            // Select exactly one transport. There is intentionally no retry or
+            // non-proxy fallback if an explicitly chosen route fails.
+            let response = try await (loopbackTransport ?? http).fetch(request)
             try Task.checkCancellation()
             switch response.status {
             case 200: break
@@ -332,6 +448,9 @@ import FoundationNetworking
     package private(set) var model: GeminiProbe.Model = .lite
     package private(set) var sessionID = UUID()
     package private(set) var usage: Int?
+    // Memory-only, scoped to this provider instance. No global setting, no
+    // sharing with ChatGPT, Ollama or another Gemini pane.
+    package private(set) var loopbackProxyPort: UInt16?
     @ObservationIgnored private var busy = false
     @ObservationIgnored private var approved: Prepared?
     package struct Prepared: Identifiable, Equatable, Sendable {
@@ -355,6 +474,20 @@ import FoundationNetworking
         credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); usage = nil; approved = nil
     }
     package func allowFree(_ value: Bool) { confirmed = value && hasKey; approved = nil }
+    package func configureLoopbackProxy(port: String?) throws {
+        guard !busy else { throw Failure.busy }
+        let selected: UInt16?
+        if let port {
+            guard let valid = GeminiLoopbackProxy.port(port) else { throw Failure.input }
+            selected = valid
+        } else { selected = nil }
+        guard selected != loopbackProxyPort else { return }
+        try probe.setLoopbackProxy(selected)
+        loopbackProxyPort = selected
+        // A prepared request belongs to exactly one routing decision; changing
+        // it must invalidate that prepared token, without erasing chat history.
+        sessionID = UUID(); approved = nil; usage = nil
+    }
     package func choose(_ model: GeminiProbe.Model) {
         guard !busy else { return }
         self.model = model; usage = nil; approved = nil

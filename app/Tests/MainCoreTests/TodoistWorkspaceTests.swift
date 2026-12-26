@@ -19,6 +19,20 @@ import Testing
         #expect(try lab.workspace(lab.server()).records.count == 1)
     }
 
+    @Test func allVisibleEligibleTasksCanCopyOnceBeyondOldUISelectionLimit() throws {
+        let lab = Lab()
+        defer { lab.clean() }
+        let ws = try lab.workspace(lab.server())
+        let tasks = (0..<205).map { i in
+            TodoistTask(id: "fixture-\(i)", title: "Синтетическая задача \(i)", due: nil, deadline: nil, recurring: false,
+                        overdue: i < 100, priority: 1, dueAt: nil, deadlineAt: nil)
+        }
+        #expect(try ws.copyTodoistTasks(tasks).saved == 205)
+        let again = try ws.copyTodoistTasks(tasks)
+        #expect(again.saved == 0 && again.duplicates == 205)
+        #expect(ws.records.count == 205 && ws.queue.isEmpty && ws.cursor == 0)
+    }
+
     @Test func badRowRollsBackBeforePersisting() throws {
         let lab = Lab()
         defer { lab.clean() }

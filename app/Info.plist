@@ -14,7 +14,7 @@
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSMicrophoneUsageDescription</key><string>MAIN распознаёт речь на Mac. В диктовке вы выбираете черновик или отправку. В разговоре текст отправляется после паузы, а после ответа микрофон включается снова. Esc завершает разговор.</string>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>MAIN показывает события выбранного системного календаря на сегодня и следующие семь дней. macOS требует полный доступ для чтения; MAIN не изменяет события, не сохраняет их в памяти и не отправляет модели.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>MAIN показывает события выбранных системных календарей на сегодня и следующие семь дней. macOS требует полный доступ для чтения. MAIN может сохранить выбранные копии в локальный план или создать новое событие только после отдельного подтверждения; не удаляет и не редактирует существующие события.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

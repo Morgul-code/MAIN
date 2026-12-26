@@ -205,4 +205,119 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         #expect(main.chat.exchanges.last?.sources.first?.id == row.id && transport.requests.isEmpty)
     }
 
+    @Test func ownerReadsActualWorkspaceAndHelpStaysOutOfChat() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-local-query-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        var task = Draft("Синтетическая задача с локальной записью", kind: .task)
+        task.sensitivity = .device
+        _ = try await space.confirm(space.propose(.init(.createTask, data: task)))
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Ну попробуй мои задачи посмотреть что там видно"
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains(task.text) == true)
+        #expect(main.chat.exchanges.last?.localOperation == true && transport.requests.isEmpty)
+        #expect(main.chat.ordinaryContext().isEmpty && space.records.count == 1)
+
+        let before = main.chat.exchanges.count
+        main.chat.draft = "/помощь"
+        #expect(main.canSubmit)
+        main.submit()
+        #expect(main.commandHelpOpen && main.chat.draft.isEmpty)
+        #expect(main.chat.exchanges.count == before && transport.requests.isEmpty)
+        main.commandHelpOpen = false
+        main.chat.draft = "Несохранённый черновик"
+        main.showCommandHelp()
+        #expect(main.commandHelpOpen && main.chat.draft == "Несохранённый черновик")
+        #expect(main.chat.exchanges.count == before && transport.requests.isEmpty)
+        main.commandHelpOpen = false
+
+        var grants = space.grants; grants.tasks = false
+        try space.allow(grants)
+        main.chat.draft = "Покажи просроченные задачи"
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains("недоступны") == true)
+        #expect(main.chat.exchanges.last?.answer.contains(task.text) == false && transport.requests.isEmpty)
+        #expect(main.chat.ordinaryContext().isEmpty)
+        main.chat.draft = "Мои задачи"
+        main.chat.attachments = [try Attachment.decode(Data("fixture".utf8), name: "fixture.md")]
+        #expect(main.fileIssue == .command && !main.canSubmit)
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test func broadMemoryConsultUsesLocalSourcesBeforeProvider() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-local-memory-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        var fact = Draft("Синтетическая запись памяти")
+        fact.sensitivity = .device
+        _ = try await space.confirm(space.propose(.init(.remember, data: fact)))
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Можешь к памяти обратиться?"
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains(fact.text) == true)
+        #expect(main.chat.exchanges.last?.localOperation == true && transport.requests.isEmpty)
+        #expect(main.chat.exchanges.last?.sources.count == 1 && main.chat.ordinaryContext().isEmpty)
+        var grants = space.grants; grants.memory = false
+        try space.allow(grants)
+        main.chat.draft = "Обратись к памяти"
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains("недоступна") == true)
+        #expect(main.chat.exchanges.last?.answer.contains(fact.text) == false && transport.requests.isEmpty)
+    }
+
+    @Test func malformedTodoistCommandStaysRedactedAndLocal() throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Добавь задачу в Todoist: токен synthetic-secret-fixture"
+        #expect(main.canSubmit)
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true && transport.requests.isEmpty)
+        #expect(main.chat.exchanges.last?.prompt == "Команда Todoist (не отправлена)")
+        #expect(!main.chat.transcript.contains("synthetic-secret-fixture") && main.chat.ordinaryContext().isEmpty)
+    }
+
+    @Test func ordinaryNavigationTemporarilyParksDraftWithoutConfirmationOrNetwork() throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-navigation-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Synthetic unsent draft one"
+        let first = main.chat.conversationID
+        main.switchChat()
+        #expect(!main.newChat && main.chat.conversationID != first && !main.chat.hasDraft)
+        #expect(main.temporaryArchive.first?.id == first && main.actionMessage == nil)
+        main.chat.draft = "Synthetic draft two"
+        let second = main.chat.conversationID
+        main.switchChat(to: first)
+        #expect(!main.newChat && main.chat.conversationID == first && main.chat.draft == "Synthetic unsent draft one")
+        #expect(main.temporaryArchive.map(\.id) == [second])
+        #expect(space.history(for: main.chat, confidential: false).isEmpty && transport.requests.isEmpty)
+        // Unlike ordinary navigation, private content is deliberately not
+        // retained in the buffer and requires a one-off discard decision.
+        main.chat.reset(to: main.local)
+        main.confidential = true
+        main.chat.draft = "Synthetic private draft"
+        main.switchChat()
+        #expect(main.newChat && main.chat.hasDraft && main.temporaryArchive.isEmpty)
+        main.switchChat(allowDiscard: true)
+        #expect(!main.newChat && !main.chat.hasDraft && main.temporaryArchive.isEmpty)
+    }
+
 }

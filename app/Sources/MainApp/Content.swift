@@ -9,34 +9,44 @@ struct Content: View {
     @FocusState private var focused: Bool
     @State private var copied = false
     @State private var workPair = DualChatPair()
-    @State private var workPairOpen = false
     private var chat: Dialogue { main.chat }
     private var status: Capabilities { chat.provider.capabilities }
 
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 0) {
-                ChatRail(main: main)
-                    .frame(width: geo.size.width < 850 ? 188 : 232)
-                Divider()
+                if !main.workPairOpen || main.libraryOpen || geo.size.width >= 900 {
+                    ChatRail(main: main)
+                        .frame(width: geo.size.width < 850 ? 188 : 232)
+                    Divider()
+                }
                 if main.libraryOpen, let space = main.workspace {
                     LibraryView(main: main, panel: main.panel, space: space)
+                } else if main.workPairOpen && !main.confidential && !main.inLab {
+                    DualChatView(pair: workPair, namespace: main.profileNamespace, referenceVoice: main.voice, embedded: true, onClose: {
+                        workPair.stopAll(); main.workPairOpen = false; focused = true
+                    })
                 } else {
                     room
                 }
             }
         }
         .background(Theme.background.ignoresSafeArea())
-        .dismissalConfirmationDialog("Закрыть MAIN и удалить черновик?", shouldPresent: chat.hasDraft || main.panel.editing) {
+        .dismissalConfirmationDialog("Закрыть MAIN? Несохранённые черновики и рабочая пара будут очищены.", shouldPresent: chat.hasDraft || main.panel.editing || workPair.occupied) {
             Button("Закрыть без сохранения", role: .destructive) {
                 main.interrupt()
+                workPair.stopAll()
                 chat.reset()
                 main.panel.select(nil)
                 dismissWindow(id: "main")
             }
             Button("Продолжить работу", role: .cancel) {}
         }
-        .sheet(isPresented: $workPairOpen) { DualChatView(pair: workPair, namespace: main.profileNamespace) }
+        .sheet(isPresented: $main.commandHelpOpen) { CommandHelpView() }
+        .sheet(isPresented: $main.commandPaletteOpen) { CommandPaletteView(main: main) }
+        .sheet(item: $main.calendarChatDraft) { request in
+            if let space = main.workspace { CalendarReadView(main: main, space: space, chatRequest: request) }
+        }
         .sheet(isPresented: $main.voiceSettings) { VoiceSettings(voice: main.voice) }
         .sheet(isPresented: $main.historyOpen) {
             if let space = main.workspace { ArchiveView(main: main, space: space) }
@@ -73,10 +83,10 @@ struct Content: View {
         } message: { approval in
             Text("«" + approval.payload.title + "»\n\nПо вашей команде MAIN сохранит одну запись в private/test-task.json. Без сети и оплаты. Подтверждение действует минуту.")
         }
-        .alert("Начать новый диалог?", isPresented: $main.newChat) {
+        .alert("Закрыть несохранённый диалог?", isPresented: $main.newChat) {
             Button("Отмена", role: .cancel) {}
-            Button("Начать заново", role: .destructive) { main.switchChat(); focused = true }
-        } message: { Text("Несохранённые реплики, черновик и вложения будут удалены. Сохранённые чаты останутся на Mac.") }
+            Button("Начать заново", role: .destructive) { main.switchChat(allowDiscard: true); focused = true }
+        } message: { Text("Временный кэш недоступен в приватном или демонстрационном режиме и без открытого профиля. Черновик и реплики будут очищены. Сохранённые обычные чаты останутся на Mac.") }
         .onChange(of: main.libraryOpen) {
             main.voice.stop()
             if !main.libraryOpen { main.panel.switchTo(.memories); focused = true }
@@ -157,16 +167,28 @@ struct Content: View {
                 }.padding(.horizontal, 12).frame(height: 34)
                     .background(Color.white.opacity(0.055), in: Capsule())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(main.locked || main.confidential).help("Выбрать модель")
+            Button { copyText(chat.transcript) } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("Копировать чат", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .fixedSize()
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                }
+            }
+            .buttonStyle(PlanActionStyle())
+            .controlSize(.regular)
+            .disabled(main.locked || chat.exchanges.isEmpty)
+            .help("Копировать весь текущий диалог, включая ваши реплики и ответы моделей")
+            .accessibilityLabel("Копировать весь текущий чат")
             Menu {
-                Button("Рабочая пара…") { workPairOpen = true }.disabled(main.confidential || main.inLab || main.locked)
-                Button("Копировать весь чат") { copyText(chat.transcript) }.disabled(chat.exchanges.isEmpty)
+                Button("Разделить экран") { main.openWorkPair() }.disabled(main.confidential || main.inLab || main.locked)
+                Button("Копировать весь чат") { copyText(chat.transcript) }.disabled(main.locked || chat.exchanges.isEmpty)
             } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Рабочая пара и копирование")
                 .help("Рабочая пара и копирование")
-            Button { chat.draft = "/помощь"; send() } label: { Image(systemName: "questionmark") }
+            Button { main.showCommandHelp() } label: { Image(systemName: "questionmark") }
                 .buttonStyle(RoundButton()).help("Примеры диалогов и команд MAIN")
-                .disabled(main.locked || chat.hasDraft).accessibilityLabel("Команды")
+                .disabled(main.locked).accessibilityLabel("Команды")
             Button { main.togglePrivate() } label: {
                 Image(systemName: main.confidential ? "lock.shield.fill" : "lock.shield")
             }.buttonStyle(RoundButton(highlighted: main.confidential))
@@ -355,6 +377,11 @@ struct Content: View {
                          (main.mode == .local ? " на этом Mac." : " в облако. Не диктуйте личные данные.") +
                          " После ответа микрофон включится снова. ⇧⌘R перебивает ответ. Esc или уход из окна завершает разговор.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Toggle("Перебивать голосом во время ответа (эксперимент)",
+                           isOn: Binding(get: { main.voice.voiceInterruptionEnabled },
+                                         set: { main.voice.voiceInterruptionEnabled = $0 }))
+                    Text("Микрофон слушает только при активном разговоре. Используйте наушники: звук из динамиков может вызвать ложное перебивание. Новая реплика сохраняется в черновик для проверки.")
+                        .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Button("Отмена") { main.voiceConsent = false }.keyboardShortcut(.cancelAction)
                         Button("Начать разговор") {

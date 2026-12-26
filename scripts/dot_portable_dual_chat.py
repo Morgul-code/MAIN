@@ -17,8 +17,8 @@ with tempfile.TemporaryDirectory(prefix="main-dual-chat-") as name:
     (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
     for name in ('Commands', 'Conversation', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
-                 'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History',
-                 'DualChatPair', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand'):
+                 'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History', 'TemporaryDialogue',
+                 'DualChatPair', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
         shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
     (work/'core/Dialogue.swift').write_text('import MainDomain\n' + (CORE/'Dialogue.swift').read_text())
     (work/'core/LocalProvider.swift').write_text('import FoundationNetworking\n' + (CORE/'LocalProvider.swift').read_text())

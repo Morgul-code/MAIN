@@ -15,6 +15,10 @@ struct TodoistView: View {
     @State private var notice: String?
     @State private var task: Task<Void, Never>?
     @State private var confirming = false
+    @State private var savedKeyAvailable = false
+    @State private var writeAllowed = false
+    @State private var pendingWrite = false
+    @State private var confirmingResolution = false
     private var vault: TodoistKeychain { TodoistKeychain(namespace: main.profileNamespace) }
 
     var body: some View {
@@ -22,14 +26,14 @@ struct TodoistView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Todoist · просроченные и сегодня").font(.title2.bold())
-                    Text("Реальное чтение. MAIN не изменяет задачи в Todoist.")
+                    Text("Чтение, локальные копии и создание новых задач по команде.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
                     .buttonStyle(.plain).accessibilityLabel("Закрыть").keyboardShortcut(.cancelAction)
             }
-            Text("Личный API-токен даёт полный доступ к аккаунту. MAIN использует только чтение на api.todoist.com; токен и задачи не отправляются моделям.")
+            Text("Личный API-токен даёт полный доступ к аккаунту. MAIN обращается только к api.todoist.com. Токен и полученные задачи не отправляются внешним моделям.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 SecureField("API-токен · только на Mac", text: $key).disabled(useSavedKey || loading)
@@ -41,16 +45,19 @@ struct TodoistView: View {
             }.font(.callout)
             HStack {
                 Button("Обновить список") { load() }.buttonStyle(.borderedProminent)
-                    .disabled(loading || (!useSavedKey && key.isEmpty) || main.inLab || main.confidential)
+                    .disabled(loading || main.locked || (!useSavedKey && key.isEmpty) || main.inLab || main.confidential)
                 Button("Удалить сохранённый ключ") {
-                    do { try vault.erase(); useSavedKey = false; key = ""; notice = "Локальный ключ удалён." }
+                    guard main.workspace === space, !main.inLab, !main.confidential else { return }
+                    do { try vault.erase(); useSavedKey = false; key = ""; refreshWriteStatus(); notice = "Локальный ключ удалён." }
                     catch { notice = "Не удалось удалить ключ." }
-                }.disabled(loading)
+                }.disabled(loading || main.locked)
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
                 if let snapshot { Text(snapshot.fetched, style: .time).font(.caption) }
             }
+            writeControls
             if let snapshot {
+                let eligible = snapshot.tasks.filter(\.safeToCopy)
                 let overdue = snapshot.tasks.filter(\.overdue).count
                 Text("Просрочено: \(overdue) · Сегодня: \(snapshot.tasks.count - overdue)")
                     .font(.headline)
@@ -82,11 +89,16 @@ struct TodoistView: View {
                     }
                 }
                 HStack {
-                    Text("Копии независимы от Todoist. Повторы не добавляются.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Копии только на Mac. Повторы не добавляются.")
+                        Text("Недоступны для копирования: \(snapshot.tasks.count - eligible.count)")
+                    }.font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Копировать в MAIN (\(selected.count))") { confirming = true }
-                        .buttonStyle(.borderedProminent).disabled(selected.isEmpty || selected.count > 200 || loading || space.busy || space.networked)
+                    Button("Выбранные (\(selected.count))") { confirming = true }
+                        .buttonStyle(.bordered).disabled(selected.isEmpty || copyingBlocked)
+                    Button("Добавить все в MAIN (\(eligible.count))") { copy(eligible) }
+                        .buttonStyle(.borderedProminent).disabled(eligible.isEmpty || copyingBlocked)
+                        .accessibilityLabel("Добавить все доступные задачи только на Mac")
                 }
             } else {
                 Spacer()
@@ -96,21 +108,82 @@ struct TodoistView: View {
             if let notice { Text(verbatim: notice).font(.callout).foregroundStyle(.secondary) }
         }
         .padding(24).frame(minWidth: 680, idealWidth: 760, minHeight: 540)
+        .onAppear { refreshWriteStatus(); useSavedKey = savedKeyAvailable }
         .onDisappear { task?.cancel(); task = nil; key = ""; snapshot = nil; selected.removeAll() }
         .confirmationDialog("Создать локальные копии \(selected.count) задач?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Копировать только на Mac") {
-                do {
-                    let report = try space.copyTodoistTasks(snapshot?.tasks.filter { selected.contains($0.id) } ?? [])
-                    notice = "Скопировано: \(report.saved). Повторы: \(report.duplicates). Todoist не изменён."
-                    selected.removeAll()
-                } catch { notice = Client.describe(error) }
+                copy(snapshot?.tasks.filter { selected.contains($0.id) } ?? [])
             }
             Button("Отмена", role: .cancel) {}
         }
     }
 
+    private var copyingBlocked: Bool {
+        main.locked || main.inLab || main.confidential || main.workspace !== space || loading || space.networked
+    }
+
+    private func copy(_ rows: [TodoistTask]) {
+        guard !copyingBlocked, !rows.isEmpty else { return }
+        do {
+            let report = try space.copyTodoistTasks(rows)
+            notice = "Скопировано: \(report.saved). Повторы: \(report.duplicates). Todoist не изменён."
+            selected.removeAll()
+        } catch { notice = Client.describe(error) }
+    }
+
+    private var writeControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Разрешить создание задач в Todoist из чата", isOn: Binding(get: { writeAllowed }, set: { allowed in
+                guard !main.locked, !loading, !main.inLab, !main.confidential, main.workspace === space else { return }
+                do {
+                    try vault.setTaskCreationAllowed(allowed)
+                    refreshWriteStatus()
+                    notice = allowed ? "Создание задач разрешено только по явной команде." : "Создание задач отключено."
+                } catch { notice = "Сначала сохраните действительный ключ Todoist."; refreshWriteStatus() }
+            })).disabled(!savedKeyAvailable || loading || main.locked || main.confidential || main.inLab)
+            Text("Используется сохранённый ключ. Явная команда «Добавь задачу в Todoist: подготовить доклад» отправит только название во «Входящие». Без дат, изменений, удаления, фоновых действий или повторов. Модель не участвует.")
+                .font(.caption).foregroundStyle(.secondary)
+            if pendingWrite {
+                HStack {
+                    Text("Предыдущий запрос требует ручной проверки.").foregroundStyle(Theme.warning)
+                    Spacer()
+                    Button("Я проверил Todoist…") { confirmingResolution = true }
+                        .disabled(main.locked || loading || main.inLab || main.confidential)
+                        .confirmationDialog("Вы уже проверили «Входящие» в Todoist?", isPresented: $confirmingResolution, titleVisibility: .visible) {
+                            Button("Проверил · снять блокировку") {
+                                guard !main.locked, !loading, !main.inLab, !main.confidential, main.workspace === space else { return }
+                                do {
+                                    try vault.resolvePendingTaskCreation()
+                                    refreshWriteStatus()
+                                    notice = "Блокировка снята. Ни один запрос не повторён."
+                                } catch { notice = "Не удалось снять блокировку." }
+                            }
+                            Button("Отмена", role: .cancel) {}
+                        } message: {
+                            Text("Если предыдущая задача создана, не отправляйте ту же команду снова. MAIN не будет повторять запрос автоматически.")
+                        }
+
+                }.font(.caption)
+            }
+        }
+        .padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func refreshWriteStatus() {
+        do {
+            savedKeyAvailable = try vault.load() != nil
+            writeAllowed = try vault.taskCreationAllowed()
+            pendingWrite = try vault.hasPendingTaskCreation()
+        } catch {
+            savedKeyAvailable = false
+            writeAllowed = false
+            pendingWrite = false
+            notice = "Не удалось проверить сохранённый ключ Todoist."
+        }
+    }
+
     private func load() {
-        guard !loading, !main.inLab, !main.confidential else { return }
+        guard !loading, !main.locked, !main.inLab, !main.confidential, main.workspace === space else { return }
         let token: String
         do {
             if useSavedKey {
@@ -129,9 +202,10 @@ struct TodoistView: View {
             do {
                 let found = try await TodoistReader().todayAndOverdue(token: token)
                 try Task.checkCancellation()
+                guard main.workspace === space, !main.inLab, !main.confidential else { return }
                 snapshot = found
                 if shouldSave {
-                    do { try vault.save(token); useSavedKey = true; key = "" }
+                    do { try vault.save(token); useSavedKey = true; key = ""; refreshWriteStatus() }
                     catch { notice = "Список получен, но ключ не сохранён." }
                 }
             } catch is CancellationError {} catch {

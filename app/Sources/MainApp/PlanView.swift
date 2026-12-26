@@ -6,70 +6,131 @@ struct PlanView: View {
     @Bindable var main: Client
     @Bindable var panel: LibraryModel
     let space: Workspace
+    @State private var dateOpen = false
+    @State private var showEvening = false
     var body: some View {
-        let agenda = Planner.plan(space.records, date: panel.date, days: panel.days)
+        let visible = space.operationalRecords(confidential: main.confidential)
+        let agenda = Planner.plan(visible, date: panel.date, days: panel.days)
         let focusSources = Set(space.usableRecords.map(\.id))
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                DatePicker("План", selection: $panel.date, displayedComponents: .date).labelsHidden()
-                    .environment(\.timeZone, Intent.zone)
-                Button("Сегодня") { panel.date = .now }
-                Picker("Период", selection: $panel.days) {
-                    Text("День").tag(1)
-                    Text("7 дней").tag(7)
-                }.labelsHidden().pickerStyle(.segmented).tint(Theme.control).frame(width: 142)
-                Spacer()
-            }
-            HStack {
-                Button("Границы дня…") {
-                    let stored = space.records.first { $0.current?.rules != nil }
-                    panel.switchTo(.memories)
-                    panel.start(stored, confidential: false)
-                    if stored == nil { panel.draft = Draft.entry(.rules, title: "Доступность на каждый день") }
-                }.disabled(main.confidential)
-                Button("Добавить блок…") {
-                    var d = Draft("", kind: .task)
-                    d.booking = Booking(45)
-                    if main.confidential { d.sensitivity = .device }
-                    panel.startTask(d)
-                }.buttonStyle(.borderedProminent).tint(Theme.control)
-            }
-            }.padding(.horizontal, 18).padding(.vertical, 12)
-            HStack {
-                Text("\(Planner.clock(agenda.rules.from))–\(Planner.clock(agenda.rules.until)) МСК · перерыв \(agenda.rules.buffer) мин · до \(agenda.rules.maximum) гибких блоков")
-                Spacer()
-                Text(agenda.custom ? "Фокус · \(agenda.rules.focus.rawValue)" : "Предварительные границы")
-            }.font(.callout).foregroundStyle(Theme.secondary).padding(.horizontal, 22).padding(.bottom, 14)
-            Divider()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    FocusView(main: main)
-                    DisclosureGroup("Нагрузка и свободное время") { PlanLoadView(agenda: agenda) }
-                        .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                    GoalReviewView(main: main, panel: panel, space: space)
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    toolbar(agenda)
+                    HStack {
+                        Text("Расписание").font(.title2.bold())
+                        Spacer()
+                        DashboardTag(title: "\(agenda.items.count) блоков", icon: "calendar")
+                    }
                     if panel.days == 7 {
                         weeklyReview(space.weekReview(confidential: main.confidential))
-                        Divider().padding(.vertical, 6)
                     }
                     if agenda.items.isEmpty {
-                        Text("Пока нет блоков на этот период.").font(.title3.bold())
-                        Text("Добавьте обязательное событие или укажите длительность задачи. MAIN предложит окна с учётом перерывов.")
-                            .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                        DashboardEmpty(title: "Свободное расписание", subtitle: "Добавьте событие или задайте длительность задачи, чтобы MAIN предложил подходящее время.", icon: "calendar.badge.plus")
                     }
                     ForEach(agenda.items) { item in
                         row(item, focusSources: focusSources)
                     }
-                    ForEach(Array(agenda.notices.enumerated()), id: \.offset) { _, notice in
-                        Text(verbatim: notice).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
-                    }
+                    planningIssues(agenda, records: visible)
+                    FocusView(main: main)
+                    DisclosureGroup("Нагрузка и свободное время") { PlanLoadView(agenda: agenda) }
+                        .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                    GoalReviewView(main: main, panel: panel, space: space)
                     if Schedule.day(panel.date) == Schedule.day(.now) {
-                        Divider().padding(.vertical, 6)
-                        Text("Вечерняя сводка").font(.headline)
-                        Text(verbatim: Planner.evening(space.records)).foregroundStyle(Theme.secondary).lineSpacing(5)
-                            .fixedSize(horizontal: false, vertical: true)
+                        DisclosureGroup("Вечерняя сводка", isExpanded: $showEvening) {
+                            Text(verbatim: Planner.evening(visible)).foregroundStyle(Theme.secondary).lineSpacing(5)
+                                .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+                        }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+                }.frame(maxWidth: 1050, alignment: .leading).padding(22).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func toolbar(_ agenda: Agenda) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(panel.days == 1 ? "Ваш день" : "Ваша неделя").font(.largeTitle.bold())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { dateControls; Spacer(minLength: 8); planControls }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 8) { dateControls; planControls }
+            }
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "clock").foregroundStyle(Theme.accent)
+                Text("\(Planner.clock(agenda.rules.from))–\(Planner.clock(agenda.rules.until)) МСК · перерыв \(agenda.rules.buffer) мин · до \(agenda.rules.maximum) гибких блоков")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if !agenda.custom { Text("По умолчанию").font(.caption) }
+            }.font(.callout).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    private var dateControls: some View {
+        HStack(spacing: 6) {
+            Button { panel.date = Schedule.day(panel.date, plus: -panel.days) } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(PlanActionStyle()).accessibilityLabel("Предыдущий период")
+            Button { dateOpen.toggle() } label: { Label(Planner.dateLabel(panel.date), systemImage: "calendar") }
+                .buttonStyle(PlanActionStyle())
+                .popover(isPresented: $dateOpen) {
+                    DatePicker("Дата плана", selection: $panel.date, displayedComponents: .date)
+                        .datePickerStyle(.graphical).environment(\.timeZone, Intent.zone).padding(15)
+                        .onChange(of: panel.date) { dateOpen = false }
+                }
+            Button { panel.date = Schedule.day(panel.date, plus: panel.days) } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(PlanActionStyle()).accessibilityLabel("Следующий период")
+            Button("Сегодня") { panel.date = .now }.buttonStyle(PlanActionStyle())
+        }
+    }
+
+    private var planControls: some View {
+        HStack(spacing: 6) {
+            Button("День") { panel.days = 1 }.buttonStyle(PlanActionStyle(selected: panel.days == 1))
+            Button("Неделя") { panel.days = 7 }.buttonStyle(PlanActionStyle(selected: panel.days == 7))
+            Button {
+                let stored = space.operationalRecords(confidential: false).first { $0.current?.rules != nil }
+                panel.switchTo(.memories); panel.start(stored, confidential: false)
+                if stored == nil { panel.draft = Draft.entry(.rules, title: "Доступность на каждый день") }
+            } label: { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(PlanActionStyle()).disabled(main.confidential).help("Границы рабочего дня").accessibilityLabel("Границы рабочего дня")
+            Button {
+                var d = Draft("", kind: .task); d.booking = Booking(45)
+                if main.confidential { d.sensitivity = .device }; panel.startTask(d)
+            } label: { Label("Добавить блок", systemImage: "plus") }
+                .buttonStyle(PlanActionStyle(primary: true))
+        }
+    }
+
+    @ViewBuilder private func planningIssues(_ agenda: Agenda, records: [Record]) -> some View {
+        if !agenda.notices.isEmpty {
+            let missing = records.filter { agenda.missingDurations[$0.id] == $0.revision && $0.current?.isTask == true }
+            let durationCount = agenda.notices.filter { $0.hasSuffix("Сколько минут займёт задача?") }.count
+            DashboardCard(tint: Theme.warning) {
+                HStack {
+                    Label("Нужно уточнить", systemImage: "exclamationmark.circle").font(.headline)
+                    Spacer(); DashboardTag(title: "\(agenda.notices.count)", tint: Theme.warning)
+                }
+                if durationCount > 0 {
+                    Text("У \(durationCount) задач не указана длительность. Задайте время, чтобы распределить их по расписанию.")
+                        .foregroundStyle(Theme.secondary).font(.callout)
+                    ForEach(missing.prefix(3)) { record in
+                        HStack {
+                            Text(verbatim: record.current?.text ?? "Задача").lineLimit(2)
+                            Spacer(minLength: 6)
+                            Button("Указать время") {
+                                panel.switchTo(.tasks); panel.start(record, confidential: main.confidential)
+                                if panel.draft.booking == nil { panel.draft.booking = Booking(30) }
+                            }.buttonStyle(PlanActionStyle())
+                        }.padding(.vertical, 4)
+                    }
+                    if durationCount > 3 {
+                        Button("Открыть задачи") { panel.switchTo(.tasks) }.buttonStyle(PlanActionStyle())
+                    }
+                }
+                DisclosureGroup("Все замечания к расписанию") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(agenda.notices.enumerated()), id: \.offset) { _, notice in
+                            Text(verbatim: notice).font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.padding(.top, 8)
+                }
             }
         }
     }
@@ -149,21 +210,21 @@ struct PlanView: View {
                    item.booking.minutes <= 180,
                    focusSources.contains(item.id),
                    !main.confidential || d.sensitivity == .device {
-                    Button("Фокус") {
+                    Button("Таймер задачи") {
                         guard space.usableRecords.contains(where: { $0.id == item.id && $0.revision == item.record.revision }),
                               !main.confidential || d.sensitivity == .device else { return }
                         main.focus.start(minutes: item.booking.minutes, taskID: item.id, revision: item.record.revision)
-                    }
+                    }.buttonStyle(PlanActionStyle())
                 }
                 Button("Открыть") {
                     panel.switchTo(.tasks)
                     panel.select(item.record)
-                }
+                }.buttonStyle(PlanActionStyle())
                 if item.suggestion {
                     Button("В план…") {
                         do { try space.propose(item.mutation(origin: .editor)); panel.message = nil }
                         catch { panel.message = Client.describe(error) }
-                    }.disabled(space.isQueued(item.id) || (main.confidential && d.sensitivity != .device))
+                    }.buttonStyle(PlanActionStyle(primary: true)).disabled(space.isQueued(item.id) || (main.confidential && d.sensitivity != .device))
                 }
             }
             }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))

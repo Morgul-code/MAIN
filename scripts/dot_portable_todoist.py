@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Todoist API contract and time conversion; no real service or token."""
+"""Todoist read/write API contracts and time conversion; no real service or token."""
 from pathlib import Path
 import tempfile, shutil, subprocess, sys
 from portable_retrieval import prepare, CORE, TESTS, between
@@ -19,5 +19,8 @@ with tempfile.TemporaryDirectory(prefix="main-todoist-") as name:
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws { throw Failure.denied }
 }
 """)
-    shutil.copyfile(TESTS/"TodoistReaderTests.swift",work/"tests"/"TodoistReaderTests.swift")
-    subprocess.run(["swift","test","--jobs","3","--filter","TodoistReaderTests",*sys.argv[1:]],cwd=work,check=True)
+    for filename in ("TodoistCommand.swift","TodoistWriter.swift"):
+        shutil.copyfile(CORE/filename,work/"core"/filename)
+    for filename in ("TodoistReaderTests.swift","TodoistWriterTests.swift"):
+        shutil.copyfile(TESTS/filename,work/"tests"/filename)
+    subprocess.run(["swift","test","--jobs","3","--filter","Todoist(Reader|Writer)Tests",*sys.argv[1:]],cwd=work,check=True)

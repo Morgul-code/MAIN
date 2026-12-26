@@ -136,13 +136,13 @@ import Testing
         #expect(pair.right.dialogue.exchanges.isEmpty)
     }
 
-    @Test func explicitGeminiConsentAndSessionIsolation() async throws {
-        var transports: [DualChatModel: PairGeminiHTTP] = [:]
+    @Test func sharedGeminiConsentAndIndependentContexts() async throws {
+        var transports: [DualChatModel: [PairGeminiHTTP]] = [:]
         let pair = DualChatPair(factory: { selected in
             if selected.isCloud {
                 let model: GeminiProbe.Model = selected == .geminiLite ? .lite : .flash
                 let transport = PairGeminiHTTP(model: model)
-                transports[selected] = transport
+                transports[selected, default: []].append(transport)
                 let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
                 provider.choose(model)
                 return provider
@@ -150,23 +150,23 @@ import Testing
             return PairRecordingProvider(selected.rawValue)
         })
         #expect(pair.left.choose(.geminiFlash))
-        let flash = try #require(transports[.geminiFlash])
-        let lite = try #require(transports[.geminiLite])
+        let flash = try #require(transports[.geminiFlash]?.first)
+        let lite = try #require(transports[.geminiLite]?.first)
         let fake = "fixture-" + UUID().uuidString
-        try pair.left.configureGemini(fake)
+        try pair.configureGemini(fake)
+        #expect(pair.hasGeminiKey && !pair.geminiConfirmed)
+        #expect(pair.left.gemini?.hasKey == true && pair.right.gemini?.hasKey == true)
         pair.left.dialogue.draft = "Синтетический вопрос A"
+        pair.right.dialogue.draft = "Синтетический вопрос B"
         #expect(throws: Failure.geminiBudget) { try pair.left.send() }
+        #expect(throws: Failure.geminiBudget) { try pair.right.send() }
         #expect(flash.requests.isEmpty && lite.requests.isEmpty)
-        pair.left.allowFree(true)
+        pair.allowGeminiFree(true)
+        #expect(pair.left.gemini?.confirmed == true && pair.right.gemini?.confirmed == true)
         let taskA = try #require(try pair.left.send())
         await taskA.value
         #expect(flash.requests.count == 1 && lite.requests.isEmpty)
         #expect(flash.requests[0].url?.path.contains(GeminiProbe.Model.flash.rawValue) == true)
-        pair.right.dialogue.draft = "Синтетический вопрос B"
-        #expect(throws: Failure.geminiKey) { try pair.right.send() }
-        try pair.right.configureGemini(fake)
-        #expect(throws: Failure.geminiBudget) { try pair.right.send() }
-        pair.right.allowFree(true)
         let taskB = try #require(try pair.right.send())
         await taskB.value
         #expect(flash.requests.count == 1 && lite.requests.count == 1)
@@ -175,8 +175,68 @@ import Testing
         #expect(!requestBody.contains(fake))
         #expect(!requestBody.contains("Синтетический вопрос A"))
         #expect(pair.left.gemini?.sessionID != pair.right.gemini?.sessionID)
-        pair.right.allowFree(false)
-        #expect(pair.left.gemini?.confirmed == true && pair.right.gemini?.confirmed == false)
+        #expect(pair.right.choose(.geminiFlash))
+        let sameModel = try #require(transports[.geminiFlash]?.last)
+        #expect(sameModel !== flash)
+        #expect(pair.right.gemini?.hasKey == true && pair.right.gemini?.confirmed == true)
+        #expect(pair.right.gemini?.sessionID != pair.left.gemini?.sessionID)
+        pair.right.dialogue.draft = "Третий независимый вопрос"
+        let taskC = try #require(try pair.right.send())
+        await taskC.value
+        #expect(sameModel.requests.count == 1 && flash.requests.count == 1)
+        let thirdBody = String(decoding: try #require(sameModel.requests[0].httpBody), as: UTF8.self)
+        #expect(!thirdBody.contains("Синтетический вопрос A") && !thirdBody.contains("Синтетический вопрос B"))
+        pair.right.dialogue.draft = "Черновик для отзыва"
+        let provider = try #require(pair.right.gemini)
+        let prepared = try pair.right.dialogue.prepareGemini()
+        try pair.right.dialogue.approveGemini(prepared)
+        #expect(provider.isApproved(prepared))
+        pair.allowGeminiFree(false)
+        #expect(pair.left.gemini?.confirmed == false && pair.right.gemini?.confirmed == false)
+        #expect(!provider.isApproved(prepared))
+        #expect(pair.right.dialogue.draft == "Черновик для отзыва")
+        pair.allowGeminiFree(true)
+        #expect(!provider.isApproved(prepared))
+        #expect(pair.right.choose(.geminiLite))
+        #expect(pair.right.dialogue.exchanges.first?.prompt == "Синтетический вопрос B")
+        #expect(pair.right.gemini?.confirmed == true)
+    }
+
+    @Test func accountReplacementRequiresExplicitResetAndPreservesLocalDraft() throws {
+        let pair = DualChatPair()
+        pair.left.dialogue.draft = "Локальный черновик"
+        let first = "fixture-" + UUID().uuidString
+        let second = "fixture-" + UUID().uuidString
+        try pair.configureGemini(first)
+        pair.allowGeminiFree(true)
+        let previousProvider = try #require(pair.right.gemini)
+        let previousID = previousProvider.sessionID
+        pair.right.dialogue.draft = "Облачный черновик"
+        #expect(throws: Failure.denied) { try pair.configureGemini(second) }
+        #expect(pair.right.dialogue.draft == "Облачный черновик")
+        #expect(previousProvider.sessionID == previousID)
+        pair.resetGemini()
+        #expect(pair.left.dialogue.draft == "Локальный черновик")
+        #expect(pair.right.dialogue.draft.isEmpty)
+        #expect(pair.right.gemini?.hasKey == false)
+        #expect(!pair.hasGeminiKey && !pair.geminiConfirmed)
+        #expect(previousProvider.hasKey == false && previousProvider.confirmed == false)
+        try pair.configureGemini(second)
+        #expect(pair.right.gemini?.sessionID != previousID)
+        #expect(pair.right.gemini?.confirmed == false)
+    }
+
+    @Test func revokingCloudConsentLeavesAnIndependentLocalRequestOngoing() async throws {
+        let pair = fixtures()
+        let provider = try recorder(pair.left)
+        provider.suspended = true
+        pair.left.dialogue.draft = "Синтетический запрос"
+        let running = try #require(try pair.left.send())
+        #expect(pair.left.dialogue.streaming)
+        pair.allowGeminiFree(false)
+        #expect(pair.left.dialogue.streaming)
+        pair.left.stop()
+        await running.value
     }
 
     @Test func inFlightLaneCannotSwitchAndStopDoesNotCancelOtherLane() async throws {

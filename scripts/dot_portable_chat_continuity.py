@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix="main-chat-continuity-") as name:
     for path in (work/"tests").glob("*.swift"): path.unlink()
     support = work/"core"/"Support.swift"
     support.unlink()
-    for n in ("Commands","Conversation","Planner","Modules","ActivityLanguage","ReadOnlyChecks","ActionRequest","ActionResolver","DayBrief","AppointmentDraft","ReceiptGuard","SimpleTaskCommand","VoiceRateCommand", "ChatHistoryCommand","Dialogue","PersonalContext","History","GeminiProbe"):
+    for n in ("Commands","Conversation","Planner","Modules","ActivityLanguage","ReadOnlyChecks","ActionRequest","ActionResolver","DayBrief","AppointmentDraft","ReceiptGuard","SimpleTaskCommand","VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest","Dialogue","TemporaryDialogue","PersonalContext","History","GeminiProbe"):
         source = (CORE/(n+".swift")).read_text()
         if n == "Dialogue": source = "import MainDomain\n"+source
         if n == "GeminiProbe": source = "import FoundationNetworking\n"+source
@@ -39,4 +39,5 @@ package struct Attachment: Equatable, Sendable, Codable {
 }
 ''')
     shutil.copyfile(TESTS/"ChatContinuityTests.swift",work/"tests"/"ChatContinuityTests.swift")
-    subprocess.run(["swift","test","--jobs","3","--filter","ChatContinuityTests",*sys.argv[1:]],cwd=work,check=True)
+    shutil.copyfile(TESTS/"TemporaryDialogueTests.swift",work/"tests"/"TemporaryDialogueTests.swift")
+    subprocess.run(["swift","test","--jobs","3","--filter","ChatContinuityTests|TemporaryDialogueTests",*sys.argv[1:]],cwd=work,check=True)

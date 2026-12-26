@@ -2,8 +2,9 @@ import Foundation
 import Observation
 
 /// Independent, transient workspaces. Each lane/model combination owns a
-/// separate provider (including cloud consent) and Dialogue. It never consults
-/// Workspace, SavedDialogue, memory, or the primary Client's provider.
+/// separate provider and Dialogue. A work pair owns the shared credential
+/// and explicit consent. It never consults Workspace, SavedDialogue, memory,
+/// or the primary Client's provider.
 package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
     case compact = "Qwen3 1.7B"
     case balanced = "Qwen3.5 4B"
@@ -32,9 +33,9 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
     package let label: String
     package private(set) var selected: DualChatModel
     @ObservationIgnored private let factory: @MainActor (DualChatModel) -> any AIProvider
-    // Observation listens to selected and the selected Dialogue itself. A model
-    // switch is non-destructive; old sessions remain only in this lane.
-    @ObservationIgnored private var dialogues: [DualChatModel: Dialogue] = [:]
+    // Observation follows the active Dialogue and changes to the session map.
+    // A model switch is non-destructive; old sessions remain only in this lane.
+    private var dialogues: [DualChatModel: Dialogue] = [:]
     package private(set) var checking = false
 
     init(label: String, selected: DualChatModel, factory: @escaping @MainActor (DualChatModel) -> any AIProvider) {
@@ -81,17 +82,20 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
         throw Failure.localMissing
     }
 
-    /// A new credential may authorize an empty session only. Changing a key
-    /// never silently relabels or replays an existing conversation.
-    package func configureGemini(_ key: String) throws {
-        guard let gemini, !busy, !gemini.hasKey, dialogue.exchanges.isEmpty
-        else { throw Failure.denied }
-        try gemini.configure(key: key)
+    fileprivate var cloudProviders: [GeminiChatProvider] {
+        dialogues.values.compactMap { $0.provider as? GeminiChatProvider }
     }
 
-    package func allowFree(_ value: Bool) {
-        guard !busy else { return }
-        gemini?.allowFree(value)
+    /// Explicit account reset removes only this lane's cloud conversations.
+    fileprivate func resetCloud() {
+        for model in DualChatModel.allCases where model.isCloud {
+            if let chat = dialogues[model] {
+                chat.stop()
+                (chat.provider as? GeminiChatProvider)?.clear()
+                dialogues.removeValue(forKey: model)
+            }
+        }
+        if selected.isCloud { dialogues[selected] = Dialogue(factory(selected)) }
     }
 
     /// Called only on an explicit Send. No Workspace, memory snapshot,
@@ -120,6 +124,9 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
     package func stop() { dialogue.stop() }
 
     fileprivate func stopAll() { dialogues.values.forEach { $0.stop() } }
+    fileprivate func stopCloud() {
+        for (model, chat) in dialogues where model.isCloud { chat.stop() }
+    }
 
     /// Clear the selected conversation only when the owner explicitly asks;
     /// other models in the lane remain untouched.
@@ -129,18 +136,83 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The shared settings never own messages or provider session IDs. New
+/// Gemini providers receive the one work-pair permission but are freshly
+/// constructed with distinct session IDs and request approval state.
+@MainActor private final class DualChatAccess {
+    var key: String?
+    var confirmed = false
+}
+
 @Observable @MainActor package final class DualChatPair {
     package let left: DualChatLane
     package let right: DualChatLane
+    @ObservationIgnored private let access: DualChatAccess
+    package private(set) var hasGeminiKey = false
+    package private(set) var geminiConfirmed = false
 
     package convenience init() { self.init(factory: { $0.makeProvider() }) }
 
     init(factory: @escaping @MainActor (DualChatModel) -> any AIProvider) {
-        left = DualChatLane(label: "A", selected: .compact, factory: factory)
-        right = DualChatLane(label: "B", selected: .geminiLite, factory: factory)
+        let access = DualChatAccess()
+        self.access = access
+        let connectedFactory: @MainActor (DualChatModel) -> any AIProvider = { selected in
+            let provider = factory(selected)
+            if let gemini = provider as? GeminiChatProvider, let key = access.key {
+                // A fresh provider has no in-flight request. If configuration
+                // is ever rejected, capabilities remain disabled (fail closed).
+                if (try? gemini.configure(key: key)) != nil { gemini.allowFree(access.confirmed) }
+            }
+            return provider
+        }
+        left = DualChatLane(label: "A", selected: .compact, factory: connectedFactory)
+        right = DualChatLane(label: "B", selected: .geminiLite, factory: connectedFactory)
     }
 
     package var occupied: Bool { left.occupied || right.occupied }
+    package var busy: Bool { left.busy || right.busy }
+
+    /// Bound once to the owner's explicit key choice for this work pair.
+    /// No implicit key change can make an old cloud conversation replay to
+    /// another account. To change it the user must explicitly reset cloud chats.
+    package func configureGemini(_ key: String) throws {
+        guard !busy, access.key == nil, !hasGeminiKey, GeminiProbe.isValidKey(key) else {
+            throw Failure.denied
+        }
+        let providers = left.cloudProviders + right.cloudProviders
+        do {
+            for provider in providers {
+                try provider.configure(key: key)
+                provider.allowFree(false)
+            }
+        } catch {
+            for provider in providers { provider.clear() }
+            throw error
+        }
+        access.key = key; access.confirmed = false
+        hasGeminiKey = true; geminiConfirmed = false
+    }
+
+    /// A single opt-in covers this account and its Gemini models, not the
+    /// primary chat or other accounts. Revocation cancels in-flight calls and
+    /// consumes every prepared approval, but retains drafts/history.
+    package func allowGeminiFree(_ value: Bool) {
+        if value { guard !busy, access.key != nil else { return } }
+        if !value { left.stopCloud(); right.stopCloud() }
+        access.confirmed = value && hasGeminiKey
+        geminiConfirmed = access.confirmed
+        for provider in left.cloudProviders + right.cloudProviders {
+            provider.allowFree(access.confirmed)
+        }
+    }
+
+    /// Requires explicit confirmation by the UI. Local chats are never erased.
+    package func resetGemini() {
+        guard !busy else { return }
+        access.key = nil; access.confirmed = false
+        hasGeminiKey = false; geminiConfirmed = false
+        left.resetCloud(); right.resetCloud()
+    }
 
     package enum TransferIssue: Error, LocalizedError, Equatable, Sendable {
         case unsupported, busy, tooLong, privateData
@@ -156,7 +228,7 @@ package enum DualChatModel: String, CaseIterable, Identifiable, Sendable {
 
     /// Only a specified ordinary response from the currently displayed lane
     /// may be copied, and only into the other lane's current DRAFT. The
-    /// receiving lane owns its own Send button and cloud consent. Nothing here
+    /// receiving lane owns its own Send button; pair-level consent never sends on its behalf. Nothing here
     /// calls a provider, saves memory, or overwrites/truncates a draft.
     package func transfer(from source: DualChatLane, answerID: UUID) throws {
         guard source === left || source === right,

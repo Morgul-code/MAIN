@@ -125,3 +125,75 @@ package struct TaskTriage: Sendable {
         text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/приоритеты"
     }
 }
+
+/// Direct owner requests for the local task list. Match whole utterances,
+/// not the mere mention of a task, so quoted commands, edits, questions about
+/// another service and unrelated discussions never become local reads.
+package enum LocalTaskQuery: Equatable, Sendable {
+    case open, today, overdue, overdueAndToday
+
+    package static func match(_ input: String) -> Self? {
+        guard input.count <= 200,
+              !input.contains(where: { $0.isNewline || "\"«»“”`".contains($0) }) else { return nil }
+        var q = input.normalized.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!? "))
+        q = q.replacingOccurrences(of: #"[, ]+"#, with: " ", options: .regularExpression)
+        q = q.replacingOccurrences(of: #"^(?:(?:так|ну|мэйн|майн|давай|пожалуйста|попробуй|можешь|можно|а ну|а) +)+"#,
+                                   with: "", options: .regularExpression)
+        q = q.replacingOccurrences(of: #" +(?:пожалуйста|что там видно|что там есть|что видно|что есть|что у меня там|посмотрим что там)$"#,
+                                   with: "", options: .regularExpression)
+        switch q {
+        case "/задачи": return .open
+        case "/задачи сегодня": return .today
+        case "/задачи просрочено": return .overdue
+        default: break
+        }
+        // Bounded grammar for viewing a list, not arbitrary task actions.
+        let verb = #"(?:покажи|посмотри|посмотреть|проверь|проверить|выведи|вывести|открой|открыть|перечисли|назови|дай|скажи|расскажи|показать)"#
+        let prefix = #"(?:(?:мои|моих|у меня|в майн|в мэйн|в main|мне|все|всех|открытые|открытых|актуальные|актуальных|незавершенные|незавершенных|невыполненные|невыполненных|просроченные|просроченных|на сегодня|сегодняшние|сегодняшних|просроченные и сегодняшние|просроченных и сегодняшних) )*"#
+        let scope = #"(?: (?:у меня|мои|в main|в майн|в мэйн|сегодня|на сегодня|просроченные|просрочено|на сегодня и просроченные|просроченные и на сегодня|с просроченными|и просроченные))*"#
+        let list = #"(?:задачи|задач|дела|дел)"#
+        let patterns = [
+            "^(?:" + verb + " )?(?:список )?" + prefix + list + scope + "$",
+            "^" + prefix + list + scope + " " + verb + "$",
+            "^(?:какие|сколько) " + prefix + list + scope + "(?: (?:есть|осталось|остались|записаны))?$",
+            "^(?:что|какие задачи) (?:там )?(?:у меня |мне )?(?:есть |осталось |остались )?(?:по задачам|из задач|в задачах|на сегодня в задачах)$",
+            "^(?:что|какие задачи) (?:видно|есть|записано) (?:в моих задачах|в задачах|в списке задач|по задачам)$"
+        ]
+        guard patterns.contains(where: { Intent.capture($0, q) != nil }) else { return nil }
+        let overdue = q.contains("просроч")
+        let today = q.contains("сегодня")
+        return overdue && today ? .overdueAndToday : overdue ? .overdue : today ? .today : .open
+    }
+
+    package func answer(_ review: TaskTriage, now: Date = Date()) -> String {
+        guard review.available else { return "Задачи MAIN сейчас недоступны: нет разрешённого подтверждённого снимка. Это не означает, что задач нет. Ничего не отправлено модели." }
+        let title: String
+        let dueToday = Schedule.day(now)
+        let nextDay = Schedule.day(now, plus: 1)
+        func today(_ item: TaskTriage.Item) -> Bool {
+            // Include overdue tasks whose deadline was earlier today, as well
+            // as still current bookings; identify overdue entries explicitly.
+            item.today || (item.due.map { $0 >= dueToday && $0 < nextDay } ?? false)
+        }
+        let rows: [TaskTriage.Item]
+        switch self {
+        case .open: title = "Открытые задачи"; rows = review.items
+        case .today: title = "Задачи на сегодня"; rows = review.items.filter(today)
+        case .overdue: title = "Просроченные задачи"; rows = review.rows(.overdue)
+        case .overdueAndToday: title = "Просроченные и задачи на сегодня"; rows = review.items.filter { $0.overdue || today($0) }
+        }
+        var lines = ["\(title) MAIN · \(rows.count)"]
+        if rows.isEmpty { lines.append("В доступных локальных записях таких открытых задач нет.") }
+        for item in rows.prefix(30) {
+            guard let d = item.record.current else { continue }
+            var line = "○ \(Intent.reference(item.record)) · \(d.text)"
+            if let due = item.due { line += " · срок \(Intent.dateText(due))" }
+            if let start = d.booking?.start { line += " · начало \(Intent.dateText(start))" }
+            if item.overdue { line += " · просрочено" }
+            lines.append(line)
+        }
+        if rows.count > 30 { lines.append("Ещё \(rows.count - 30) · откройте раздел «Задачи».") }
+        lines.append("Показаны только доступные записи MAIN. Задачи внешних сервисов здесь есть только после импорта. Ничего не изменено; запрос и список не отправлены модели.")
+        return lines.joined(separator: "\n")
+    }
+}

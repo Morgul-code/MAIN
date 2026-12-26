@@ -18,6 +18,12 @@ import Observation
         await state.sync()
     }
 
+    func showCommandHelp() {
+        guard !locked else { return }
+        voice.stop()
+        commandHelpOpen = true
+    }
+
     func openLibrary(_ section: LibraryModel.Section) {
         guard !locked else { return }
         guard workspace != nil else { actionMessage = memoryIssue ?? DomainError.storage.title; return }
@@ -70,7 +76,7 @@ import Observation
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return nil }
         var check = conversation
-        guard ChatHistoryCommand.match(question) == nil, SimpleTaskCommand.draft(question) == nil, VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
+        guard !Intent.commandHelpMatches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !CalendarChatRequest.matches(question), ChatHistoryCommand.match(question) == nil, SimpleTaskCommand.draft(question) == nil, VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
               ModuleReviewQuery.match(question) == nil, !WeekReview.isRequest(question),
               !Dialogue.statusQuery(question), PersonalContext.exactQuery(question) == nil,
               !PersonalContext.explicitRecall(question), PersonalContext.candidateQuery(question) == nil,
@@ -84,7 +90,7 @@ import Observation
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
         if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
-        if ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.draft(chat.draft) != nil || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.draft(chat.draft) != nil || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -96,7 +102,64 @@ import Observation
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The help command is interface navigation, not a message. The
+        // question-mark button invokes the same sheet without touching draft.
+        if chat.attachments.isEmpty, Intent.commandHelpMatches(question) {
+            chat.draft = ""
+            voice.clearPreview()
+            showCommandHelp()
+            return
+        }
+        // Treat calendar commands as local navigation to a typed review. No
+        // calendar access/write is possible here; malformed commands also stay local.
+        if chat.attachments.isEmpty, CalendarChatRequest.matches(question) {
+            voice.stop()
+            voice.clearPreview()
+            conversation = Conversation()
+            guard !confidential, !inLab, mode != .demo, workspace != nil, calendarChatDraft == nil else {
+                chat.localReply("Команда календаря", "Календарь недоступен в текущем режиме. Ничего не отправлено и не записано.")
+                return
+            }
+            guard let request = CalendarChatRequest.parse(question) else {
+                chat.localReply("Команда календаря", CalendarChatRequest.instruction)
+                return
+            }
+            chat.localReply(question, "Открыт черновик события. Выберите календарь, проверьте дату и время и подтвердите создание. Пока ничего не записано.")
+            calendarChatDraft = request
+            return
+        }
+        if chat.attachments.isEmpty, TodoistCommand.matches(question), TodoistCommand.title(question) == nil {
+            // A malformed command can contain pasted credentials: do not
+            // echo its text into a transcript, TTS, memory or provider.
+            chat.localReply("Команда Todoist (не отправлена)",
+                            "Не удалось выделить одну безопасную задачу без срока. Используйте «Добавь задачу в Todoist: проверить макет». Ничего не отправлено.")
+            return
+        }
         voice.willSubmit(question)
+        if chat.attachments.isEmpty, TodoistCommand.matches(question) {
+            submitTodoist(question, draft: draft)
+            return
+        }
+        if chat.attachments.isEmpty, let query = LocalTaskQuery.match(question) {
+            conversation = Conversation()
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Задачи MAIN сейчас недоступны. Это не означает, что задач нет. Ничего не отправлено модели.")
+                return
+            }
+            let now = Date()
+            chat.localReply(question, query.answer(workspace.taskTriage(confidential: confidential, now: now), now: now))
+            return
+        }
+        if chat.attachments.isEmpty, let query = PersonalContext.memoryAccessQuery(question) {
+            conversation = Conversation()
+            guard mode != .demo, let workspace, workspace.grants.memory else {
+                chat.localReply(question, "Локальная память сейчас недоступна. Это не означает, что записей нет. Ничего не отправлено модели.")
+                return
+            }
+            let reply = workspace.localDisplayMemory(query, mode: mode, confidential: confidential)
+            chat.localReply(question, reply.answer, sources: reply.sources)
+            return
+        }
         if chat.attachments.isEmpty, let command = ChatHistoryCommand.match(question) {
             switch command {
             case .copy:
@@ -313,6 +376,38 @@ import Observation
         }
     }
 
+    private func submitTodoist(_ question: String, draft: String) {
+        guard !confidential, !inLab, mode != .demo, let space = workspace, !busy else {
+            chat.localReply(question, "Запись в Todoist недоступна в текущем режиме. Ничего не отправлено.")
+            return
+        }
+        let provider = chat.provider, route = mode, conversationID = chat.conversationID
+        let account = provider as? PlanProvider, gemini = provider as? GeminiChatProvider
+        let session = account?.sessionID ?? gemini?.sessionID
+        let audience = account?.audience, selectedModel = provider.capabilities.model
+        func current() -> Bool {
+            workspace === space && chat.conversationID == conversationID && chat.provider === provider &&
+            mode == route && !confidential && !inLab && chat.draft == draft && chat.attachments.isEmpty &&
+            account?.audience == audience && (account?.sessionID ?? gemini?.sessionID) == session &&
+            provider.capabilities.model == selectedModel
+        }
+        conversation = Conversation()
+        busy = true
+        extraction = Task {
+            defer { extraction = nil; busy = false }
+            guard !Task.isCancelled, current() else { return }
+            let answer = await TodoistChatWrite.perform(question, namespace: profileNamespace)
+            // Even when Esc cancelled the transfer, the service may already
+            // have accepted it. Do not lose the service's outcome or imply
+            // definite failure. Never retry a potentially accepted write.
+            if current() {
+                chat.localReply(question, answer)
+            } else {
+                actionMessage = "Результат операции Todoist в другом диалоге не показан. Проверьте Todoist перед повтором."
+            }
+        }
+    }
+
     private func interpretAction(_ action: ActionRequest) {
         let prompt = chat.draft
         guard chat.attachments.isEmpty, action.kind != .clarify else {
@@ -424,7 +519,7 @@ import Observation
         guard !locked, fileIssue == nil, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         var check = conversation
-        guard ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
+        guard PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !Intent.commandHelpMatches(question), ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
             actionMessage = "Это локальная команда MAIN; она не отправляется Gemini."; return
         }
         do { geminiApproval = try chat.prepareGemini() }

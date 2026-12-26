@@ -20,7 +20,7 @@ package struct Agenda: Sendable {
     package var items: [PlannedItem] = []
     package var notices: [String] = []
     private static let noticeLimit = 10
-    private(set) var missingDurations: [UUID: Int] = [:]
+    package private(set) var missingDurations: [UUID: Int] = [:]
     mutating func askDuration(_ record: Record, label: String) {
         if notices.count < Self.noticeLimit { missingDurations[record.id] = record.revision }
         notices.append("\(label) · Сколько минут займёт задача?")

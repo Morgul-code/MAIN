@@ -21,50 +21,38 @@ def main():
         # Native-only fixtures are replaced by the synthetic portable fixtures.
         for path in (work/'tests').glob('*.swift'):
             if path.name != 'Examples.swift': path.unlink()
-        dialogue = (CORE/'Dialogue.swift').read_text()
-        support = (work/'core/Support.swift').read_text()
-        support = support.replace(between(dialogue, 'package enum Mode:', 'package enum Failure:'), '')
-        (work/'core/Support.swift').write_text(support)
-        (work/'core/Dialogue.swift').write_text('import MainDomain\n'+dialogue)
-        for file in ('PersonalContext.swift', 'History.swift', 'ActionRequest.swift', 'ReceiptGuard.swift'):
-            shutil.copyfile(CORE/file, work/'core'/file)
-        provider = (CORE/'LocalProvider.swift').read_text()
-        provider = provider.replace(between(provider, '    func candidate(', '    package func stream'), '')
-        (work/'core/LocalProvider.swift').write_text('import FoundationNetworking\n'+provider)
-        memory = (CORE/'MemorySearch.swift').read_text().replace('import Accelerate','import FoundationNetworking')
-        (work/'core/MemorySearch.swift').write_text(memory)
+        # Exact command and provider contracts now used by Dialogue. Native
+        # file decoding and network I/O remain intentionally unavailable.
+        (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
+        for name in ('Commands', 'Conversation', 'Planner', 'Modules', 'ActivityLanguage',
+                     'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
+                     'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History',
+                     'TemporaryDialogue', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand',
+                     'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
+            shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
+        (work/'core/Dialogue.swift').write_text('import MainDomain\n' + (CORE/'Dialogue.swift').read_text())
+        (work/'core/LocalProvider.swift').write_text('import FoundationNetworking\n' + (CORE/'LocalProvider.swift').read_text())
+        (work/'core/GeminiProbe.swift').write_text('import FoundationNetworking\n' + (CORE/'GeminiProbe.swift').read_text())
+        (work/'core/MemorySearch.swift').write_text((CORE/'MemorySearch.swift').read_text().replace('import Accelerate','import FoundationNetworking'))
+        (work/'core/Attachment.swift').write_text('import Foundation\n' + between((CORE/'Attachment.swift').read_text(), 'package enum AttachmentIssue:', '    package static func read(') + '}\n')
         receipt = between((CORE/'Workspace.swift').read_text(), 'package enum Delivery:', 'package struct PendingWrite:')
+        transport = between((CORE/'Transport.swift').read_text(), 'struct Reply', 'private final class NoRedirect:')
         (work/'core/OfflineAdapters.swift').write_text('''import Foundation
 import FoundationNetworking
 import MainDomain
-''' + receipt + '''
+''' + receipt + transport + '''
 enum vDSP {
     static func dot(_ a: [Float], _ b: [Float]) -> Float { zip(a,b).reduce(0) { $0 + $1.0 * $1.1 } }
-}
-enum Conversation {
-    static func blocksRemote(_ question: String) -> Bool { true }
 }
 @MainActor final class PlanProvider: AIProvider {
     var capabilities: Capabilities { .init(mode: .cloud, model: "", problem: .denied) }
     var audience: String? { nil }
     var sessionID: UUID? { nil }
     func stream(_ messages: [Turn], emit: @escaping Emit) async throws { throw Failure.denied }
-}
-struct Reply {
-    let status: Int
-    let body: Data
-    var code: String? {
-        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
-        return (json["error"] as? [String: Any])?["code"] as? String ?? json["error"] as? String
-    }
-    func checked() throws -> Data { guard status == 200 else { throw Failure.provider }; return body }
-}
-@MainActor protocol Transport {
-    func fetch(_ request: URLRequest) async throws -> Reply
-    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws
+    func extract(_ source: String, emit: @escaping Emit) async throws { throw Failure.denied }
 }
 @MainActor final class HTTP: Transport {
-    init(local: Bool) {}
+    init(local: Bool = false) {}
     func fetch(_ request: URLRequest) async throws -> Reply { throw Failure.denied }
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws { throw Failure.denied }
 }

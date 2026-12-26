@@ -408,3 +408,109 @@ import MainDomain
     }
     #endif
 }
+
+@MainActor struct GeminiLoopbackProxyTests {
+    @Test func validatesOnlyNonZeroDecimalPort() {
+        #expect(GeminiLoopbackProxy.port("1") == 1)
+        #expect(GeminiLoopbackProxy.port("65535") == 65_535)
+        #expect(GeminiLoopbackProxy.port("12334") == 12_334)
+        for invalid in ["", "0", "65536", "-1", "+1", "12:33", "１２３", "127.0.0.1:12334",
+                        "http://127.0.0.1:12334", "user:pass@127.0.0.1:1", "1\n", " 1", "1 ", "123456", "a"] {
+            #expect(GeminiLoopbackProxy.port(invalid) == nil)
+        }
+    }
+
+    @Test func explicitProxyOnlyNoDirectFallbackOrStaleApproval() async throws {
+        let direct = GeminiMock(), proxy = GeminiMock()
+        var ports: [UInt16] = []
+        let provider = GeminiChatProvider(probe: GeminiProbe(http: direct, makeProxyTransport: { port in
+            ports.append(port); return proxy
+        }))
+        let key = "fixture-loopback-secret", turns = [Turn(role: .user, content: "Explain a fictional moon.")]
+        #expect(provider.loopbackProxyPort == nil)
+        try provider.configure(key: key); provider.allowFree(true)
+        let prior = try provider.prepare(turns)
+        try provider.approve(prior)
+        #expect(throws: Failure.input) { try provider.configureLoopbackProxy(port: "evil.test:5000") }
+        #expect(provider.loopbackProxyPort == nil && ports.isEmpty)
+        try provider.configureLoopbackProxy(port: "12334")
+        #expect(provider.loopbackProxyPort == 12334 && ports == [12334] && provider.confirmed)
+        #expect(direct.requests.isEmpty && proxy.requests.isEmpty)
+        #expect(throws: Failure.denied) { try provider.approve(prior) }
+        await #expect(throws: Failure.denied) { try await provider.stream(turns) { _ in } }
+        try provider.approve(provider.prepare(turns))
+        proxy.failure = URLError(.cannotConnectToHost)
+        await #expect(throws: Failure.offline) { try await provider.stream(turns) { _ in } }
+        #expect(direct.requests.isEmpty && proxy.requests.count == 1)
+        #expect(provider.loopbackProxyPort == 12334)
+        await #expect(throws: Failure.denied) { try await provider.stream(turns) { _ in } }
+        proxy.failure = nil
+        try proxy.enqueue(["modelVersion": GeminiProbe.Model.lite.rawValue, "candidates": [["finishReason": "STOP",
+            "content": ["role": "model", "parts": [["text": "A fictional moon."]]]]]])
+        try provider.approve(provider.prepare(turns))
+        var answer = ""
+        try await provider.stream(turns) { answer += $0 }
+        #expect(answer == "A fictional moon." && proxy.requests.count == 2 && direct.requests.isEmpty)
+        let request = try #require(proxy.requests.last)
+        #expect(request.url?.host == "generativelanguage.googleapis.com" && request.url?.scheme == "https")
+        #expect(request.value(forHTTPHeaderField: "Proxy-Authorization") == nil)
+        #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == key && !(request.url?.absoluteString.contains(key) ?? true))
+        try provider.configureLoopbackProxy(port: nil)
+        #expect(provider.loopbackProxyPort == nil)
+        try direct.enqueue(["modelVersion": GeminiProbe.Model.lite.rawValue, "candidates": [["finishReason": "STOP",
+            "content": ["role": "model", "parts": [["text": "Ordinary route."]]]]]])
+        try provider.approve(provider.prepare(turns))
+        try await provider.stream(turns) { _ in }
+        #expect(direct.requests.count == 1 && proxy.requests.count == 2)
+        let newProvider = GeminiChatProvider(probe: GeminiProbe(http: GeminiMock()))
+        #expect(newProvider.loopbackProxyPort == nil)
+    }
+
+    @Test func changingRouteDuringRequestOrFactoryFailureKeepsOldRoute() async throws {
+        let direct = GeminiMock(), proxy = GeminiMock()
+        let provider = GeminiChatProvider(probe: GeminiProbe(http: direct, makeProxyTransport: { port in
+            guard port == 12334 else { throw GeminiProbe.Issue.unsupported }
+            return proxy
+        }))
+        try provider.configure(key: "fixture-loopback-secret"); provider.allowFree(true)
+        try provider.configureLoopbackProxy(port: "12334")
+        #expect(throws: GeminiProbe.Issue.unsupported) { try provider.configureLoopbackProxy(port: "12335") }
+        #expect(provider.loopbackProxyPort == 12334 && direct.requests.isEmpty)
+        let turns = [Turn(role: .user, content: "Explain a synthetic satellite.")]
+        try provider.approve(provider.prepare(turns))
+        proxy.delay = true
+        let pending = Task { try await provider.stream(turns) { _ in } }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while proxy.requests.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(!proxy.requests.isEmpty)
+        #expect(throws: Failure.busy) { try provider.configureLoopbackProxy(port: nil) }
+        pending.cancel()
+        await #expect(throws: Failure.cancelled) { try await pending.value }
+        #expect(provider.loopbackProxyPort == 12334 && direct.requests.isEmpty)
+    }
+
+    #if os(macOS)
+    // Inspect native configuration only. No live proxy or Google connection.
+    @Test func nativeConfigurationExplicitlyDisablesFailoverAndStorage() throws {
+        let config = GeminiProxyHTTP.configuration(port: 12334)
+        #expect(config.proxyConfigurations.count == 1)
+        #expect(config.proxyConfigurations.first?.allowFailover == false)
+        #expect(config.urlCache == nil && config.httpCookieStorage == nil && config.urlCredentialStorage == nil)
+        #expect(!config.httpShouldSetCookies && !config.waitsForConnectivity)
+    }
+
+    @Test func nativeProxyRejectsOffOriginWithoutOpeningConnection() async throws {
+        let http = GeminiProxyHTTP(port: 12334)
+        var request = URLRequest(url: URL(string: "https://example.invalid/v1beta/models/gemini-3.5-flash-lite:generateContent")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("fixture-test-key", forHTTPHeaderField: "x-goog-api-key")
+        await #expect(throws: GeminiProbe.Issue.invalidInput) { try await http.fetch(request) }
+        request.url = URL(string: "http://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")!
+        await #expect(throws: GeminiProbe.Issue.invalidInput) { try await http.fetch(request) }
+        request.url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")!
+        request.setValue("fixture-credential", forHTTPHeaderField: "Authorization")
+        await #expect(throws: GeminiProbe.Issue.invalidInput) { try await http.fetch(request) }
+    }
+    #endif
+}

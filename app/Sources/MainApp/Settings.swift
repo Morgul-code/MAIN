@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import MainCore
 
 struct ProviderSettings: View {
@@ -8,6 +9,7 @@ struct ProviderSettings: View {
     @State private var geminiOpen = false
     @State private var geminiKey = ""
     @State private var geminiNotice: String?
+    @State private var localCommandCopied = false
     private var plan: PlanProvider { main.plan }
 
     private var modes: [Mode] {
@@ -36,7 +38,7 @@ struct ProviderSettings: View {
                 Label("Локальная модель · Ollama", systemImage: "desktopcomputer").font(.headline)
                 Picker("Модель", selection: Binding(get: { main.local.model }, set: main.setLocalModel)) {
                     ForEach(LocalProvider.Model.allCases) { model in
-                        Text(model.title + (main.local.installed.contains(model) ? " · установлена" : "")).tag(model)
+                        Text(model.title + (main.local.installed.contains(model) ? " · установлена" : main.local.catalogReachable ? " · не установлена" : "")).tag(model)
                     }
                 }.disabled(main.locked)
                 Text("Вес модели: " + main.local.model.download + ". Для 9B может потребоваться больше свободной памяти; 4B рекомендуется для Mac 16 ГБ.")
@@ -44,10 +46,21 @@ struct ProviderSettings: View {
                 if !main.local.capabilities.ready {
                     Text(main.local.connectionDetail).font(.callout).foregroundStyle(Theme.warning).textSelection(.enabled)
                     if let detail = Runtime.shared.diagnostic { Text(verbatim: detail).font(.caption).foregroundStyle(Theme.warning).textSelection(.enabled) }
-                    Text("В отдельном терминале: scripts/local.sh pull " + main.local.model.rawValue)
-                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                    Text("Если сервер ещё не работает, сначала запустите scripts/local.sh serve.")
-                        .font(.caption).foregroundStyle(Theme.secondary)
+                    DashboardCard(tint: Theme.warning) {
+                        Text(main.local.catalogReachable ? "Установка модели" : "Проверка локального сервера").font(.headline)
+                        Text("Модели загружаются отдельно. MAIN проверит зафиксированную версию и контрольные суммы; уже установленная модель не удаляется.")
+                            .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                        let directory = Bundle.main.bundleURL.deletingLastPathComponent().path
+                        let shellPath = "'" + directory.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                        let command = "cd " + shellPath + " && scripts/local.sh pull " + main.local.model.rawValue
+                        Button {
+                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string)
+                            localCommandCopied = true
+                        } label: { Label(localCommandCopied ? "Команда скопирована" : "Скопировать команду установки", systemImage: localCommandCopied ? "checkmark" : "doc.on.doc") }
+                            .buttonStyle(PlanActionStyle(primary: true))
+                        Text("Вставьте команду в Терминал. Если сервер ещё не работает, сначала запустите scripts/local.sh serve в отдельной вкладке.")
+                            .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Text("Текст передаётся только на 127.0.0.1:11438. Облако Ollama отключено в сервере MAIN. Смена провайдера очищает текущий диалог и останавливает запущенный приложением сервер.")
                     .foregroundStyle(Theme.secondary)
@@ -90,6 +103,7 @@ struct ProviderSettings: View {
         }
         .padding(22).frame(width: 570, height: 465).background(Theme.background)
         .interactiveDismissDisabled(main.busy)
+        .onChange(of: main.local.model) { localCommandCopied = false }
         .sheet(isPresented: $voiceOpen) { VoiceSettings(voice: main.voice) }
         .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
         .alert("Очистить текущий диалог?", isPresented: Binding(
@@ -170,6 +184,7 @@ struct ProviderSettings: View {
             Text("Предпросмотр полного запроса: кнопка с глазом рядом с отправкой.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             Link("Проверить ключ и тариф в Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/api-keys")!)
+            GeminiProxySettings(provider: main.gemini)
         }.disabled(main.locked || main.confidential || main.inLab)
     }
 

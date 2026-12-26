@@ -51,3 +51,32 @@ struct CalendarReadTests {
         #expect(page.rows.last?.id == rows[199].id)
     }
 }
+
+extension CalendarReadTests {
+    @Test func copyDoesNotRoundUnsupportedEventsAndRequiresStableDigest() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = now.addingTimeInterval(3600)
+        let key = String(repeating: "a", count: 64)
+        func row(seconds: Double = 3600, allDay: Bool = false, fingerprint: String? = key) -> CalendarReadRow {
+            .init(title: "Fixture", start: start, end: start.addingTimeInterval(seconds), allDay: allDay, fingerprint: fingerprint)
+        }
+        #expect(row().copyMinutes(now: now) == 60)
+        #expect(row(seconds: 299).copyMinutes(now: now) == nil)
+        #expect(row(seconds: 3601).copyMinutes(now: now) == nil)
+        #expect(row(seconds: 43201).copyMinutes(now: now) == nil)
+        #expect(row(allDay: true).copyMinutes(now: now) == nil)
+        #expect(row(fingerprint: nil).copyMinutes(now: now) == nil)
+        #expect(row(fingerprint: String(repeating: "z", count: 64)).copyMinutes(now: now) == nil)
+        #expect(row().copyMinutes(now: start.addingTimeInterval(1)) == nil)
+    }
+
+    @Test func newEventRequiresFutureTimeAndNamedCalendar() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = now.addingTimeInterval(1800), end = start.addingTimeInterval(3600)
+        #expect(CalendarCreateDraft(calendarID: "test", title: " Synthetic meeting ", start: start, end: end, now: now)?.title == "Synthetic meeting")
+        #expect(CalendarCreateDraft(calendarID: "", title: "Synthetic meeting", start: start, end: end, now: now) == nil)
+        #expect(CalendarCreateDraft(calendarID: "test", title: "\n", start: start, end: end, now: now) == nil)
+        #expect(CalendarCreateDraft(calendarID: "test", title: "Meeting", start: start, end: now, now: now) == nil)
+        #expect(CalendarCreateDraft(calendarID: "test", title: "Meeting", start: now.addingTimeInterval(-1), end: end, now: now) == nil)
+    }
+}

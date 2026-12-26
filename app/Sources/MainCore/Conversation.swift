@@ -61,7 +61,7 @@ package struct Conversation {
     package static func blocksRemote(_ input: String) -> Bool {
         if controlReply(input, confidential: false) != nil { return true }
         let q = input.normalized
-        if ChatHistoryCommand.match(input) != nil || SimpleTaskCommand.draft(input) != nil || VoiceRateCommand.rate(input, current: 1) != nil || NaturalFactRequest.matches(input) || AppointmentDraft.begin(input, now: Date()) != nil || ActionRequest.classify(input) != nil || DayBrief.isRequest(q) || ModuleReviewQuery.match(q) != nil || WeekReview.isRequest(q) || q.hasPrefix("/") { return true }
+        if PersonalContext.memoryAccessQuery(input) != nil || LocalTaskQuery.match(input) != nil || TodoistCommand.matches(input) || CalendarChatRequest.matches(input) || ChatHistoryCommand.match(input) != nil || SimpleTaskCommand.draft(input) != nil || VoiceRateCommand.rate(input, current: 1) != nil || NaturalFactRequest.matches(input) || AppointmentDraft.begin(input, now: Date()) != nil || ActionRequest.classify(input) != nil || DayBrief.isRequest(q) || ModuleReviewQuery.match(q) != nil || WeekReview.isRequest(q) || q.hasPrefix("/") { return true }
         if case .chat = Intent.parse(q, in: []) { return false }
         return true
     }
@@ -127,6 +127,10 @@ package struct Conversation {
         if let reply = Self.controlReply(input, confidential: confidential) {
             follow = nil
             return .reply(reply)
+        }
+        if CalendarChatRequest.matches(input) {
+            follow = nil
+            return .reply(CalendarChatRequest.instruction)
         }
         if NaturalFactRequest.matches(input) {
             follow = nil

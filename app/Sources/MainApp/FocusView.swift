@@ -32,35 +32,22 @@ struct FocusView: View {
     private func fullTimer(_ snapshot: FocusSession.Snapshot, title: String?) -> some View {
         DashboardCard(tint: snapshot.state == .paused ? Theme.warning : Theme.accent,
                       emphasized: snapshot.state == .running || snapshot.state == .finished) {
-            HStack {
-                Label("Фокус", systemImage: "timer").font(.headline)
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "timer").foregroundStyle(Theme.accent).font(.title2)
+                    .frame(width: 38, height: 38).background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Таймер работы").font(.headline)
+                    Text("Выделите время на одно дело. Таймер не меняет статус задачи.")
+                        .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
-                Text(snapshot.state == .idle ? "Настройте сессию" : snapshot.state == .paused ? "Пауза" :
-                     snapshot.state == .finished ? "Время вышло" : "Идёт сессия")
-                    .font(.caption).foregroundStyle(Theme.secondary)
+                if snapshot.state != .idle { DashboardTag(title: snapshot.state == .paused ? "Пауза" : snapshot.state == .finished ? "Время вышло" : "Идёт работа") }
             }
             if snapshot.state == .idle {
-                Text(String(format: "%02d:00", minutes))
-                    .font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
-                HStack(spacing: 6) {
-                    ForEach([15, 25, 45], id: \.self) { value in
-                        Button {
-                            minutes = value
-                        } label: {
-                            Text("\(value) мин").font(.caption.weight(.medium))
-                                .padding(.horizontal, 10).padding(.vertical, 7)
-                                .background(minutes == value ? Theme.accent.opacity(0.18) : Theme.background,
-                                            in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(.plain)
-                        .accessibilityAddTraits(minutes == value ? .isSelected : [])
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { durationControls; startButton }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 10) { durationControls; startButton }
                 }
-                Stepper("\(minutes) мин", value: $minutes, in: 5...180, step: 5)
-                    .font(.callout)
-                Button {
-                    main.focus.start(minutes: minutes)
-                } label: { Label("Начать фокус", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).tint(Theme.control)
             } else {
                 Text(snapshot.label).monospacedDigit()
                     .font(.system(size: 36, weight: .bold, design: .rounded))
@@ -70,8 +57,30 @@ struct FocusView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 controls(snapshot, compact: false)
             }
-            Text("Таймер сам по себе не завершает задачу.").font(.caption).foregroundStyle(Theme.secondary)
         }
+    }
+
+    private var durationControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button { minutes = max(5, minutes - 5) } label: { Image(systemName: "minus") }
+                    .buttonStyle(PlanActionStyle()).disabled(minutes <= 5).accessibilityLabel("Уменьшить на 5 минут")
+                Text(String(format: "%02d:00", minutes)).font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                Button { minutes = min(180, minutes + 5) } label: { Image(systemName: "plus") }
+                    .buttonStyle(PlanActionStyle()).disabled(minutes >= 180).accessibilityLabel("Увеличить на 5 минут")
+            }
+            HStack(spacing: 6) {
+                ForEach([15, 25, 45], id: \.self) { value in
+                    Button("\(value) мин") { minutes = value }.buttonStyle(PlanActionStyle(selected: minutes == value))
+                        .accessibilityAddTraits(minutes == value ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private var startButton: some View {
+        Button { main.focus.start(minutes: minutes) } label: { Label("Начать работу", systemImage: "play.fill") }
+            .buttonStyle(PlanActionStyle(primary: true))
     }
 
     private func compactTimer(_ snapshot: FocusSession.Snapshot) -> some View {
@@ -91,15 +100,15 @@ struct FocusView: View {
         HStack(spacing: 8) {
             if snapshot.state == .running {
                 Button { main.focus.pause() } label: { Label("Пауза", systemImage: "pause.fill") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PlanActionStyle())
             } else if snapshot.state == .paused {
                 Button { main.focus.resume() } label: { Label("Продолжить", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent).tint(Theme.control)
+                    .buttonStyle(PlanActionStyle(primary: true))
             }
             if snapshot.state == .finished {
-                Button("Готово") { main.focus.reset() }.buttonStyle(.borderedProminent).tint(Theme.control)
+                Button("Готово") { main.focus.reset() }.buttonStyle(PlanActionStyle(primary: true))
             } else {
-                Button("Сбросить") { stopping = true }
+                Button("Сбросить") { stopping = true }.buttonStyle(PlanActionStyle())
             }
         }.controlSize(compact ? .small : .regular).font(.callout)
     }
@@ -122,5 +131,23 @@ struct FocusView: View {
         if snapshot.state == .finished { return "Время вышло. Проверьте результат самостоятельно." }
         let status = snapshot.state == .paused ? "Пауза" : "Концентрация"
         return title.map { status + " · " + $0 } ?? status
+    }
+}
+
+/// A compact, legible control style for the planner rather than system steppers.
+struct PlanActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var primary = false
+    var selected = false
+    init(primary: Bool = false, selected: Bool = false) { self.primary = primary; self.selected = selected }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.callout.weight(.medium))
+            .padding(.horizontal, 11).padding(.vertical, 8)
+            .foregroundStyle(primary ? Theme.background : selected ? Theme.accent : Color.primary)
+            .background(primary ? Theme.signal : selected ? Theme.accent.opacity(0.16) : Theme.panel,
+                        in: RoundedRectangle(cornerRadius: 9))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(primary ? .clear : selected ? Theme.accent.opacity(0.45) : Theme.stroke) }
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.44)
+            .contentShape(RoundedRectangle(cornerRadius: 9))
     }
 }

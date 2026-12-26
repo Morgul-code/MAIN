@@ -7,7 +7,6 @@ struct ChatRail: View {
     @State private var query = ""
     @State private var rename: SavedDialogue?
     @State private var name = ""
-    @State private var resume: SavedDialogue?
     @FocusState private var searching: Bool
 
     private var unavailable: Bool { main.locked || main.panel.editing || main.integrations.busy }
@@ -22,8 +21,7 @@ struct ChatRail: View {
                 Spacer()
             }.padding(.top, 5).frame(height: 38)
             Button {
-                if main.chat.hasDraft || !main.chat.exchanges.isEmpty { main.newChat = true }
-                else { main.switchChat() }
+                main.switchChat()
             } label: {
                 Label("Новый чат", systemImage: "plus").font(.headline)
                     .frame(maxWidth: .infinity).frame(height: 35)
@@ -33,6 +31,9 @@ struct ChatRail: View {
                 link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
                 link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
                 link(.memories, "books.vertical").keyboardShortcut("m", modifiers: [.command, .shift])
+                if !main.confidential && !main.inLab {
+                    Button { main.openWorkPair() } label: { row("Два чата", "rectangle.split.2x1", active: main.workPairOpen && !main.libraryOpen) }
+                }
                 Button { modules = true } label: {
                     row("Модули", "square.grid.2x2", active: main.libraryOpen && [.study,.jobs,.sport].contains(main.panel.section))
                 }.popover(isPresented: $modules, arrowEdge: .trailing) {
@@ -69,21 +70,32 @@ struct ChatRail: View {
                     }
                 }.padding(7).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
                 ScrollView {
-                    let entries = main.archive.filter { $0.matches(query) }
+                    let temporary = main.temporaryArchive.filter { $0.matches(query) }
+                    let temporaryIDs = Set(main.temporaryArchive.map(\.id))
+                    let entries = main.archive.filter { !temporaryIDs.contains($0.id) && $0.matches(query) }
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        if !main.chat.exchanges.isEmpty && !main.archive.contains(where: { $0.id == main.chat.conversationID }) && query.isEmpty {
-                            Button { main.libraryOpen = false } label: {
+                        if (main.chat.hasDraft || !main.chat.exchanges.isEmpty) && !main.archive.contains(where: { $0.id == main.chat.conversationID }) && query.isEmpty {
+                            Button { main.libraryOpen = false; main.workPairOpen = false } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(verbatim: String((main.chat.exchanges.first?.prompt ?? "Текущий чат").prefix(80))).lineLimit(2)
                                     Text("Текущий · ещё не в архиве").font(.caption2).foregroundStyle(Theme.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
                             }.background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
                         }
+                        ForEach(temporary) { item in
+                            Button { main.switchChat(to: item.id) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: item.displayTitle).lineLimit(2)
+                                    Text(item.hasDraft ? "Черновик · временно до 15 мин" : "Временно · до 15 мин")
+                                        .font(.caption2).foregroundStyle(Theme.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                            }.help("Открыть временный чат. Хранится только в памяти приложения.")
+                        }
                         ForEach(entries) { item in
                             HStack(spacing: 4) {
                                 Button {
-                                    if item.id == main.chat.conversationID { main.libraryOpen = false }
-                                    else if main.chat.provider.capabilities.ready { resume = item }
+                                    if item.id == main.chat.conversationID { main.libraryOpen = false; main.workPairOpen = false }
+                                    else if main.chat.provider.capabilities.ready { main.switchChat(to: item.id) }
                                     else { openArchive(item.id) }
                                 } label: {
                                     Text(verbatim: item.displayTitle).lineLimit(2).multilineTextAlignment(.leading)
@@ -98,7 +110,7 @@ struct ChatRail: View {
                             }.padding(7).background(item.id == main.chat.conversationID && !main.libraryOpen ?
                                 Theme.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
                         }
-                        if entries.isEmpty {
+                        if entries.isEmpty && temporary.isEmpty {
                             Text(query.isEmpty ? "Пока нет чатов для этого провайдера." : "Совпадений нет. Измените запрос.")
                                 .font(.callout).foregroundStyle(Theme.secondary).padding(.vertical, 4)
                         }
@@ -118,6 +130,8 @@ struct ChatRail: View {
             HStack {
                 Button { main.openSettings() } label: { Label("Настройки", systemImage: "gearshape") }
                 Spacer()
+                Button { main.openCommandPalette() } label: { Image(systemName: "magnifyingglass.circle") }
+                    .help("Палитра команд · ⌘K").accessibilityLabel("Палитра команд")
                 Button { main.voice.stop(); main.voiceSettings = true } label: { Image(systemName: "waveform") }
                     .help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
                 Button { main.openLibrary(.sync) } label: {
@@ -138,12 +152,7 @@ struct ChatRail: View {
                 } catch { main.actionMessage = Client.describe(error) }
             }.disabled(!(1...80).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
-        .alert("Открыть сохранённый чат?", isPresented: present($resume), presenting: resume) { item in
-            Button("Отмена", role: .cancel) {}
-            Button("Открыть", role: main.chat.hasDraft ? .destructive : nil) { main.switchChat(to: item.id) }
-        } message: { _ in
-            Text("Несохранённые реплики, черновик и вложения будут заменены. Открытие происходит на Mac. Следующий запрос может включать ограниченное число предыдущих доступных пар реплик выбранного чата.")
-        }
+
     }
 
     private func present(_ item: Binding<SavedDialogue?>) -> Binding<Bool> {
@@ -180,8 +189,6 @@ struct ArchiveView: View {
     @State private var renameTarget: UUID?
     @State private var renameText = ""
     @State private var renaming = false
-    @State private var resumeTarget: UUID?
-    @State private var resuming = false
     var entries: [SavedDialogue] { space.history(for: main.chat, confidential: main.confidential).filter { $0.matches(search) } }
     private var selected: SavedDialogue? { entries.first(where: { $0.id == main.selectedDialogue }) ?? entries.first }
     var body: some View {
@@ -239,7 +246,7 @@ struct ArchiveView: View {
                             } label: { Image(systemName: "pencil") }
                             .help("Переименовать чат")
                             Button("Продолжить") {
-                                resumeTarget = entry.id; resuming = true
+                                main.switchChat(to: entry.id)
                             }.disabled(!main.chat.provider.capabilities.ready || main.locked)
                             .help("Восстановить чат локально; последующие запросы могут включать предыдущие реплики")
                         }
@@ -295,22 +302,13 @@ struct ArchiveView: View {
                 renameTarget = nil
             }
         } message: { Text("До 80 символов. Название хранится только локально.") }
-        .alert("Продолжить этот чат?", isPresented: $resuming) {
-            Button("Отмена", role: .cancel) { resumeTarget = nil }
-            Button("Продолжить") {
-                guard let id = resumeTarget else { return }
-                main.switchChat(to: id)
-                resumeTarget = nil
-            }
-        } message: {
-            Text("Текущий черновик и несохранённая переписка будут заменены. Восстановление не отправляет запрос. При следующей отправке выбранная модель может получить ограниченное число предыдущих доступных пар реплик из этого чата. Для Gemini используйте только неперсональный текст.")
-        }
         .alert("Удалить сохранённую беседу?", isPresented: $main.deletingHistory) {
             Button("Отмена", role: .cancel) {}
             Button("Удалить", role: .destructive) {
                 guard let id = main.selectedDialogue else { return }
                 do {
                     try space.removeDialogue(id, chat: main.chat, confidential: main.confidential)
+                    main.chat.discardTemporaryChat(id)
                     main.selectedDialogue = nil
                     main.archiveMessage = "Беседа удалена из архива."
                 } catch { main.archiveMessage = Client.describe(error) }

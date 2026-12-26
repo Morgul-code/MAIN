@@ -8,22 +8,22 @@ struct IntegrationView: View {
     @Bindable var hub: Integrations
     @State private var todoistOpen = false
     @State private var calendarReadOpen = false
+    @State private var gmailOpen = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Сервисы").font(.title2.bold())
-                Button { todoistOpen = true } label: { Label("Todoist · реальные задачи…", systemImage: "checklist") }
-                    .buttonStyle(.borderedProminent).disabled(main.inLab || main.confidential)
-                Button { calendarReadOpen = true } label: { Label("Календарь Mac · реальные события…", systemImage: "calendar.badge.clock") }
-                    .buttonStyle(.bordered).disabled(main.inLab || main.confidential)
-                Text("Todoist и события из выбранного календаря Mac доступны на чтение. Calendar и Gmail ниже — симуляторы. Их тестовые разрешения действуют до выхода из MAIN.")
-                    .foregroundStyle(Theme.secondary)
-                if let preview = hub.pending {
-                    review(preview)
-                } else {
-                    calendar
-                    mail
+                DashboardTitle(title: "Подключения", subtitle: "Вы сами выбираете доступ и действия для каждого сервиса.", icon: "link")
+                service("Todoist", subtitle: "Задачи на сегодня и просроченные. Импорт в MAIN и создание задач по явной команде.", icon: "checklist", action: "Открыть Todoist") { todoistOpen = true }
+                service("Календарь", subtitle: "Выберите календари macOS, добавляйте события в план и создавайте их после проверки. Google Calendar — через системную синхронизацию.", icon: "calendar.badge.clock", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
+                service("Gmail", subtitle: "Чтение входящих через официальный OAuth. Никакой автоматической отправки писем или передачи текста модели.", icon: "envelope", action: "Открыть Gmail") { gmailOpen = true }
+                DisclosureGroup("Диагностика · только симуляторы Calendar и Gmail") {
+                    if let preview = hub.pending {
+                        review(preview)
+                    } else {
+                        calendar
+                        mail
+                    }
                 }
                 if let latest = hub.audit.first {
                     Text(latest.result.rawValue).foregroundStyle(latest.result == .simulated ? Theme.accent : Theme.warning)
@@ -38,10 +38,26 @@ struct IntegrationView: View {
                         }
                     }
                 }
-            }.padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: 960, alignment: .leading).frame(maxWidth: .infinity)
         }.sheet(isPresented: $todoistOpen) { TodoistView(main: main, space: space) }
-            .sheet(isPresented: $calendarReadOpen) { CalendarReadView() }
+            .sheet(isPresented: $calendarReadOpen) { CalendarReadView(main: main, space: space) }
+            .sheet(isPresented: $gmailOpen) { GmailView(main: main) }
             .onDisappear { hub.cancel() }
+    }
+
+    private func service(_ title: String, subtitle: String, icon: String, action: String, open: @escaping () -> Void) -> some View {
+        DashboardCard {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon).font(.title2).foregroundStyle(Theme.accent)
+                    .frame(width: 42, height: 42).background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button(action, action: open).buttonStyle(PlanActionStyle(primary: true))
+                }
+                Spacer(minLength: 0)
+            }
+        }.disabled(main.inLab || main.confidential)
     }
 
     private func option(_ scope: Capability) -> some View {
@@ -61,7 +77,7 @@ struct IntegrationView: View {
 
     private var calendar: some View {
         VStack(alignment: .leading, spacing: 9) {
-            title("Calendar", "calendar", hub.calendarHealth)
+            title("Calendar · симулятор", "calendar", hub.calendarHealth)
             HStack {
                 option(.calendar)
                 Button("Показать событие") { run { try hub.readCalendar() } }.disabled(hub.calendarHealth != .fixture)
