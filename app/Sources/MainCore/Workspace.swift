@@ -47,6 +47,7 @@ private struct Replica: Codable {
     var preferred = Mode.cloud.rawValue
     var autoConnect = false
     var history: [SavedDialogue]?
+    var localModel: String?
     var geminiModel: String?
     var geminiLoadSavedKey: Bool?
     // Legacy 0.x preference retained for decoding older profiles, not used by the composer.
@@ -173,6 +174,7 @@ private struct Replica: Codable {
 
     package var preferred: Mode { Mode(rawValue: replica.preferred) ?? .cloud }
     package var autoConnect: Bool { replica.autoConnect }
+    package var preferredLocalModel: LocalProvider.Model { replica.localModel.flatMap(LocalProvider.Model.init(rawValue:)) ?? .compact }
     package var preferredGeminiModel: GeminiProbe.Model { replica.geminiModel.flatMap(GeminiProbe.Model.init(rawValue:)) ?? .lite }
     package var geminiLoadSavedKey: Bool { replica.geminiLoadSavedKey ?? false }
     package var geminiPreviewEverySend: Bool { replica.geminiPreviewEverySend ?? false }
@@ -200,6 +202,13 @@ private struct Replica: Codable {
         guard !busy else { throw DomainError.pending }
         var copy = replica
         copy.preferred = mode.rawValue
+        try persist(copy)
+    }
+
+    package func setLocalModel(_ model: LocalProvider.Model) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        copy.localModel = model.rawValue
         try persist(copy)
     }
 

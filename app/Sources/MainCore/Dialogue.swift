@@ -29,7 +29,7 @@ package enum Failure: Error, Equatable, Sendable, LocalizedError {
         case .cancelled: "Остановлено"
         case .storage: "Защищённое хранилище недоступно. Проверьте доступ и повторите."
         case .busy: "Дождитесь завершения операции."
-        case .localMissing: "Модель недоступна. Запустите локальный сервер MAIN с Qwen3 1.7B."
+        case .localMissing: "Выбранная локальная модель недоступна. Проверьте её установку и сервер MAIN."
         case .unsafeEndpoint: "Разрешён только локальный адрес MAIN."
         case .budget: "Подтвердите использование только включённого лимита."
         case .input: "Введите от 1 до 4 000 символов."

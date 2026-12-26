@@ -169,6 +169,7 @@ import MainDomain
         }
         if let workspace {
             if workspace.preferred == .demo { chat.reset(to: mock) }
+            local.choose(workspace.preferredLocalModel)
             gemini.choose(workspace.preferredGeminiModel)
             if workspace.preferred == .gemini {
                 chat.reset(to: gemini)
@@ -243,6 +244,17 @@ import MainDomain
 
     func restore() {
         do { try plan.restore() } catch { problem = .safe(error) }
+    }
+
+    func setLocalModel(_ model: LocalProvider.Model) {
+        guard !locked else { return }
+        guard model != local.model else { return }
+        do {
+            try workspace?.setLocalModel(model)
+            local.choose(model)
+            workspace?.search.clear()
+            if mode == .local { perform { try await self.connectLocal() } }
+        } catch { memoryIssue = Client.describe(error) }
     }
 
     func chooseGemini(_ model: GeminiProbe.Model) {

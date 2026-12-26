@@ -21,7 +21,9 @@ import MainCore
             for _ in 0..<18 {
                 try await Task.sleep(for: .milliseconds(120))
                 guard running else { return false }
-                if (try? await LocalProvider().check()) != nil { return running }
+                let catalog = LocalProvider()
+                _ = try? await catalog.check()
+                if !catalog.installed.isEmpty { return running }
             }
         } catch { return false }
         return false

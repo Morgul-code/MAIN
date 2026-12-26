@@ -5,6 +5,42 @@ import Observation
     static let origin = "http://127.0.0.1:11438"
     static let digest = "8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7"
     static let tag = "qwen3:1.7b"
+    package enum Model: String, CaseIterable, Identifiable, Sendable {
+        case compact = "qwen3:1.7b"
+        case balanced = "qwen3.5:4b"
+        case large = "qwen3.5:9b"
+        package var id: String { rawValue }
+        package var title: String {
+            switch self {
+            case .compact: "Qwen3 1.7B · быстрый"
+            case .balanced: "Qwen3.5 4B · сбалансированный"
+            case .large: "Qwen3.5 9B · более тяжёлый"
+            }
+        }
+        package var digest: String {
+            switch self {
+            case .compact: "8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7"
+            case .balanced: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"
+            case .large: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+            }
+        }
+        package var download: String {
+            switch self {
+            case .compact: "≈ 1.4 ГБ"
+            case .balanced: "≈ 3.3 ГБ"
+            case .large: "≈ 6.6 ГБ"
+            }
+        }
+    }
+    package private(set) var model: Model = .compact
+    package private(set) var installed: Set<Model> = []
+
+    package func choose(_ next: Model) {
+        guard model != next else { return }
+        model = next
+        issue = .localMissing
+    }
+
     private let http: any Transport
     private let endpoint: String
     private var issue: Failure? = .localMissing
@@ -16,7 +52,7 @@ import Observation
     }
 
     package var capabilities: Capabilities {
-        .init(mode: .local, model: "Qwen3 1.7B", problem: issue)
+        .init(mode: .local, model: model.title, problem: issue)
     }
 
     private struct Tags: Decodable {
@@ -31,21 +67,32 @@ import Observation
         let done_reason, error: String?
     }
 
-    // Only the pinned local model can receive text. Never pull, follow redirects or route to cloud.
-    package func check() async throws {
+    // Only the explicitly selected, pinned local model may receive text.
+    // Never pull, silently substitute, follow redirects or route to cloud.
+    package func check() async throws { _ = try await verifiedModel() }
+
+    private func verifiedModel() async throws -> Model {
+        let selection = model
+        var sawCatalog = false
         do {
             guard endpoint == Self.origin else { throw Failure.unsafeEndpoint }
             var req = URLRequest(url: URL(string: endpoint + "/api/tags")!)
             req.timeoutInterval = 3
             let data = try await http.fetch(req).checked()
             let tags = try JSONDecoder().decode(Tags.self, from: data)
-            guard tags.models.contains(where: {
-                $0.name == Self.tag && $0.digest == Self.digest
-            }) else { throw Failure.localMissing }
+            try Task.checkCancellation()
+            guard selection == model else { throw Failure.cancelled }
+            installed = Set(Model.allCases.filter { known in
+                tags.models.contains(where: { $0.name == known.rawValue && $0.digest == known.digest })
+            })
+            sawCatalog = true
+            guard installed.contains(selection) else { throw Failure.localMissing }
             issue = nil
+            return selection
         } catch {
-            if Task.isCancelled { throw CancellationError() }
+            if Task.isCancelled || selection != model { throw CancellationError() }
             issue = (error as? Failure) == .unsafeEndpoint ? .unsafeEndpoint : .localMissing
+            if !sawCatalog { installed = [] }
             throw issue ?? .localMissing
         }
     }
@@ -60,16 +107,17 @@ import Observation
     }
 
     private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable]) async throws -> String {
-        try await check()
+        let selected = try await verifiedModel()
         var req = URLRequest(url: URL(string: endpoint + "/api/chat")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": Self.tag, "stream": false, "think": false, "format": schema,
+            "model": selected.rawValue, "stream": false, "think": false, "format": schema,
             "messages": [["role": "system", "content": instructions], ["role": "user", "content": source]],
             "options": ["temperature": 0, "num_ctx": 4096, "num_predict": 320]
         ], options: .sortedKeys)
         let response = try await http.fetch(req)
+        guard selected == model else { throw CancellationError() }
         let chunk = try JSONDecoder().decode(Chunk.self, from: response.checked())
         guard chunk.done == true, chunk.done_reason == "stop", chunk.error == nil,
               let text = chunk.message?.content else { throw Failure.interrupted }
@@ -77,19 +125,20 @@ import Observation
     }
 
     package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
-        try await check()
+        let selected = try await verifiedModel()
         let input = [Turn(role: .system, content: Persona.localInstructions(messages))] + messages
         var req = URLRequest(url: URL(string: endpoint + "/api/chat")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": Self.tag, "stream": true, "think": false,
+            "model": selected.rawValue, "stream": true, "think": false,
             "messages": input.map { ["role": $0.role.rawValue, "content": $0.content] },
             "options": ["temperature": 0.2, "num_ctx": 4096, "num_predict": 512,
                         "repeat_last_n": 128, "repeat_penalty": 1.12]
         ])
         do {
             try await http.lines(req) { line in
+                guard selected == self.model else { throw CancellationError() }
                 let chunk = try JSONDecoder().decode(Chunk.self, from: Data(line.utf8))
                 guard chunk.error == nil, let done = chunk.done else { throw Failure.provider }
                 if let text = chunk.message?.content, !text.isEmpty { emit(text) }

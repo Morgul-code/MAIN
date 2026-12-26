@@ -25,7 +25,20 @@ struct ProviderSettings: View {
             }.labelsHidden().pickerStyle(.segmented).disabled(main.busy)
             switch main.mode {
             case .local:
-                Label("\(main.local.capabilities.model) · Ollama", systemImage: "desktopcomputer").font(.headline)
+                Label("Локальная модель · Ollama", systemImage: "desktopcomputer").font(.headline)
+                Picker("Модель", selection: Binding(get: { main.local.model }, set: main.setLocalModel)) {
+                    ForEach(LocalProvider.Model.allCases) { model in
+                        Text(model.title + (main.local.installed.contains(model) ? " · установлена" : "")).tag(model)
+                    }
+                }.disabled(main.locked)
+                Text("Вес модели: " + main.local.model.download + ". Для 9B может потребоваться больше свободной памяти; 4B рекомендуется для Mac 16 ГБ.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+                if !main.local.capabilities.ready {
+                    Text("В отдельном терминале: scripts/local.sh pull " + main.local.model.rawValue)
+                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Text("Если сервер ещё не работает, сначала запустите scripts/local.sh serve.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }
                 Text("Текст передаётся только на 127.0.0.1:11438. Облако Ollama отключено в сервере MAIN. Смена режима очищает диалог и останавливает запущенный приложением сервер.")
                     .foregroundStyle(Theme.secondary)
                 if main.local.capabilities.ready && !main.busy {
