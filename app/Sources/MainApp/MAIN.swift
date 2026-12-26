@@ -279,8 +279,12 @@ import MainDomain
     }
 
     func listenAfterBargeIn() {
+        // Interrupting stand-alone playback is an explicit microphone gesture,
+        // not an automatic model turn. It can leave a review draft even in demo
+        // mode or while a model is unavailable. Conversational turns still
+        // require a ready model.
         guard foreground(), canDictate, !locked, !chat.hasDraft, !voice.muted,
-              mode != .demo, chat.provider.capabilities.ready else {
+              !voice.conversational || (mode != .demo && chat.provider.capabilities.ready) else {
             if !foreground() || !voice.microphoneEnabled || voice.muted { voice.stop() }
             else { voice.pauseConversation("Разговор на паузе. Проверьте черновик, модель и звук.") }
             return

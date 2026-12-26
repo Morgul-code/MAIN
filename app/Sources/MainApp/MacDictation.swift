@@ -15,7 +15,10 @@ import os
     }
 
     static var foreground: Bool {
-        NSApp.isActive && NSApp.keyWindow?.isVisible == true && NSApp.keyWindow?.isMiniaturized == false
+        // A test helper or headless launch may not have an NSApplication yet.
+        // Fail closed; do not initialize AppKit just to test visibility.
+        guard let app = NSApp else { return false }
+        return app.isActive && app.keyWindow?.isVisible == true && app.keyWindow?.isMiniaturized == false
     }
 
     func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {

@@ -146,6 +146,7 @@ private actor OfflineVoiceTestServer: ServerConnection {
         let next = Input()
         next.text = "Вторая запись"
         let main = client(next: next)
+        main.foreground = { true } // injected, no AppKit or physical microphone
         main.voice.speak("Первая фраза")
         main.toggleDictation()
         try await wait { main.voice.phase == .recording }
@@ -161,6 +162,16 @@ private actor OfflineVoiceTestServer: ServerConnection {
         main.toggleDictation()
         try await wait { main.voice.preview }
         #expect(main.chat.draft == next.text)
+    }
+
+    @Test func manualInterruptionInBackgroundStopsWithoutOpeningInput() async throws {
+        let main = client()
+        main.foreground = { false }
+        main.voice.speak("Первая фраза")
+        main.toggleDictation()
+        await Task.yield()
+        #expect(output.stops == 1 && main.voice.phase == .idle)
+        #expect(input.device == nil && !main.voice.conversational)
     }
 
     @Test func cancelPendingWorkAndRespectGuards() async throws {
