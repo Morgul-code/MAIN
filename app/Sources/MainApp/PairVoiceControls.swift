@@ -5,14 +5,13 @@ import MainCore
 struct PairVoiceControls: View {
     let controller: PairVoiceController
     let lane: DualChatLane
-    @State private var conversationConsent = false
     private var voice: VoiceSession { controller.voice }
     private var active: Bool { controller.isActive(lane) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
-                Button { conversationConsent = false; controller.toggleDictation(in: lane) } label: {
+                Button { controller.toggleDictation(in: lane) } label: {
                     Image(systemName: active && voice.phase == .recording ? "stop.circle.fill" : "mic.fill")
                 }
                 .buttonStyle(.bordered).controlSize(.small)
@@ -29,34 +28,22 @@ struct PairVoiceControls: View {
                         .accessibilityLabel("Отправить голосовую реплику панели \(lane.label)")
                 }
                 Button {
-                    if active && voice.conversational { controller.stop(); conversationConsent = false }
-                    else { conversationConsent.toggle() }
+                    if active && voice.conversational { controller.stop() }
+                    else { controller.startConversation(in: lane) }
                 } label: {
-                    Image(systemName: active && voice.conversational ? "phone.down.fill" : "waveform")
+                    Label(active && voice.conversational ? "Завершить" : "Разговор", systemImage: active && voice.conversational ? "phone.down.fill" : "waveform")
                 }
                 .buttonStyle(.bordered).controlSize(.small)
-                .help(active && voice.conversational ? "Завершить разговор" : "Начать устный разговор в этой панели")
+                .help(active && voice.conversational ? "Завершить разговор" : "Начать разговор: распознанный текст отправляется выбранной модели после паузы. Esc — остановить.")
                 .accessibilityLabel("Голосовой разговор панели \(lane.label)")
-                .disabled(!controller.canUse(lane) || (lane.busy && !active) || (!active && !controller.referenceVoice.microphoneEnabled))
+                .disabled(!(active && voice.conversational) && (!controller.canUse(lane) || lane.busy || lane.dialogue.hasDraft || !lane.dialogue.provider.capabilities.ready || !controller.referenceVoice.microphoneEnabled || controller.referenceVoice.muted || (active && voice.capturing)))
                 if active {
-                    Button { controller.stop(); conversationConsent = false } label: {
+                    Button { controller.stop() } label: {
                         Image(systemName: "xmark.circle")
                     }.buttonStyle(.bordered).controlSize(.small).help("Остановить голос и микрофон")
                         .accessibilityLabel("Остановить голос панели \(lane.label)")
                 }
                 Spacer(minLength: 0)
-            }
-            if conversationConsent {
-                Text("Разговор с \(lane.selected.rawValue) · " + (lane.selected.isCloud ? "после паузы текст отправляется в Google; только разрешённые неперсональные данные." : "после паузы текст отправляется локальной модели на Mac.") + " Следующая реплика записывается только в этой панели. Esc или уход из окна завершает разговор.")
-                    .font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("Отмена") { conversationConsent = false }
-                    Button("Начать") {
-                        conversationConsent = false
-                        controller.startConversation(in: lane)
-                    }.buttonStyle(.borderedProminent).tint(Theme.control)
-                        .disabled(lane.busy || lane.dialogue.hasDraft || !lane.dialogue.provider.capabilities.ready || !controller.referenceVoice.microphoneEnabled || controller.referenceVoice.muted || !controller.canUse(lane))
-                }.controlSize(.small)
             }
             if active {
                 switch voice.phase {
@@ -78,8 +65,8 @@ struct PairVoiceControls: View {
                 Text(notice).foregroundStyle(Theme.warning)
             }
         }.font(.caption2).foregroundStyle(Theme.secondary)
-            .onChange(of: lane.selected) { conversationConsent = false; controller.stop(lane: lane) }
-            .onChange(of: lane.dialogue.conversationID) { conversationConsent = false; controller.stop(lane: lane) }
+            .onChange(of: lane.selected) { controller.stop(lane: lane) }
+            .onChange(of: lane.dialogue.conversationID) { controller.stop(lane: lane) }
             .onChange(of: lane.dialogue.provider.capabilities.ready) { if !lane.dialogue.provider.capabilities.ready { controller.stop(lane: lane) } }
     }
 }

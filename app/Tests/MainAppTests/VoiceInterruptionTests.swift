@@ -4,33 +4,39 @@ import MainCore
 import Testing
 
 struct InterruptionDetectorTests {
+    // Evaluate the mutating call before Swift Testing's assertion macro.
+    private func expectSample(_ meter: inout InterruptionDetector, rms: Double, seconds: Double, expected: Bool) {
+        let actual = meter.process(rms: rms, seconds: seconds)
+        #expect(actual == expected, "RMS \(rms), frame duration \(seconds)")
+    }
+
     @Test func requiresSustainedSignalAfterWarmup() {
         var meter = InterruptionDetector()
-        #expect(!meter.process(rms: 0.001, seconds: 0.12))
-        #expect(!meter.process(rms: 0.001, seconds: 0.12))
+        expectSample(&meter, rms: 0.001, seconds: 0.12, expected: false)
+        expectSample(&meter, rms: 0.001, seconds: 0.12, expected: false)
         // A quiet real utterance is below the former fixed 0.035 threshold.
-        #expect(!meter.process(rms: 0.017, seconds: 0.08))
-        #expect(!meter.process(rms: 0.001, seconds: 0.03))
-        #expect(meter.process(rms: 0.018, seconds: 0.11))
-        #expect(!meter.process(rms: 0.1, seconds: 0.5))
+        expectSample(&meter, rms: 0.017, seconds: 0.08, expected: false)
+        expectSample(&meter, rms: 0.001, seconds: 0.03, expected: false)
+        expectSample(&meter, rms: 0.018, seconds: 0.11, expected: true)
+        expectSample(&meter, rms: 0.1, seconds: 0.5, expected: false)
     }
 
     @Test func isolatedNoiseDoesNotTrigger() {
         var meter = InterruptionDetector()
-        for _ in 0..<4 { #expect(!meter.process(rms: 0.002, seconds: 0.08)) }
+        for _ in 0..<4 { expectSample(&meter, rms: 0.002, seconds: 0.08, expected: false) }
         for _ in 0..<10 {
-            #expect(!meter.process(rms: 0.2, seconds: 0.05))
-            #expect(!meter.process(rms: 0.002, seconds: 0.12))
+            expectSample(&meter, rms: 0.2, seconds: 0.05, expected: false)
+            expectSample(&meter, rms: 0.002, seconds: 0.12, expected: false)
         }
     }
 
     @Test func quietAndMalformedSamplesNeverTrigger() {
         var meter = InterruptionDetector()
         for _ in 0..<100 {
-            #expect(!meter.process(rms: 0.02, seconds: 0.1))
+            expectSample(&meter, rms: 0.02, seconds: 0.1, expected: false)
         }
-        #expect(!meter.process(rms: .nan, seconds: 0.3))
-        #expect(!meter.process(rms: 0.8, seconds: .infinity))
+        expectSample(&meter, rms: .nan, seconds: 0.3, expected: false)
+        expectSample(&meter, rms: 0.8, seconds: .infinity, expected: false)
     }
 }
 

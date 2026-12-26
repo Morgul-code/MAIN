@@ -24,7 +24,7 @@ struct VoiceControls: View {
                     voice.notice = "Сначала отправьте или уберите черновик и вложения."
                 } else if !main.chat.provider.capabilities.ready || main.mode == .demo {
                     voice.notice = "Для разговора подключите модель."
-                } else { main.voiceConsent.toggle() }
+                } else { main.voiceConsent = false; main.listenAgain() }
             } label: {
                 Image(systemName: voice.conversational ? "phone.down.fill" : "waveform")
             }
