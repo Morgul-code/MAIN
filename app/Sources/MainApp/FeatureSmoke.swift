@@ -106,13 +106,26 @@ import MainDomain
         try check(client.chat.exchanges.last?.localOperation == true &&
                   client.chat.exchanges.last?.answer.contains("не получает память MAIN") == true &&
                   ws.records == before && ws.cursor == cursor && ws.journal.map(\.id) == saved)
+        client.chat.reset()
+        try client.gemini.configure(key: "fixture-preview-credential")
+        client.gemini.allowFree(true)
+        client.chat.draft = "Explain a fictional moon."
+        try check(client.canSubmit)
+        client.submit()
+        try check(client.geminiApproval?.prompt.contains("Explain a fictional moon.") == true &&
+                  client.geminiApproval?.prompt.contains("fixture-preview-credential") == false &&
+                  client.chat.exchanges.isEmpty && !client.chat.streaming)
+        client.cancelGeminiApproval()
+        try check(client.geminiApproval == nil && client.chat.draft == "Explain a fictional moon." &&
+                  client.chat.exchanges.isEmpty)
+        client.gemini.clear()
         client.chat.reset(to: client.local)
         client.confidential = true
         client.apply(.gemini, remember: false)
         try check(client.mode == .local && client.confidential)
         client.confidential = false
         client.notice = nil
-        print("PASS GEMINI_MAIN_ROUTE · selectable, blocks missing credentials and memory, shield local")
+        print("PASS GEMINI_MAIN_ROUTE · selectable, explicit preview cancellation, no network, shield local")
 
     }
 

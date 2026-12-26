@@ -15,6 +15,7 @@ ignored = [
     "artifacts/dialogue.png", "logs/example.log", ".local/home/.ollama/id_ed25519",
     ".local/models/blobs/model", "credentials.json", "access-token.json",
     "private/m1-lab/server/main.sqlite", "private/m1-lab/client/replica.sealed",
+    "private/daily-v1/profile-identity.v2.json", "private/daily-v1/client/replica.sealed", "private/main-signing-identity",
     "example.mainbackup", "profile.mainprofile", "replica.sealed", "example.sqlite-journal",
     "host/store.secret", "host/server.key", "host/server.pem", "devices/A/server.der",
     "devices/A/device.secret", "recovery/archive.secret", "sample.previous.mainbackup",

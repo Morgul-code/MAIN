@@ -197,3 +197,21 @@ audit and owner approval.
 This batch advances the practical one-Mac client, not M3.3 acceptance.
 Use in the synthetic/nonpersonal alpha until that audit passes. The
 existing search thresholds and independent test corpora are unchanged.
+
+
+## Owner's audit follow-up: explicit per-send approval and independent keys
+
+The main composer now opens a review containing the exact prepared text.
+The review identifies the model and Google destination. Confirming sends
+only that approved prompt; cancellation keeps the draft. Model/key/session
+changes, edits, failed responses and retries cannot reuse the approval.
+The per-session Free tier consent is still needed. This is not a PII filter;
+the owner must omit private/sensitive content.
+
+New ordinary profiles use a new directory-specific namespace. A saved
+Gemini key from the old version can be copied only by the explicit button
+in Settings. No shared legacy credential is automatically loaded or removed.
+Public build tests use ad hoc mode; explicitly selected local certificate
+builds pin and verify the designated requirement. Actual repeated Keychain
+prompts must be evaluated on the owner's Mac after the new profile's first
+authorization; do not conclude that stable signing alone solved them.

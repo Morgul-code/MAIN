@@ -43,6 +43,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     }
 
     package convenience init() { self.init(vault: Keychain(), http: HTTP()) }
+    package convenience init(scopedService: String) { self.init(vault: Keychain(service: scopedService), http: HTTP()) }
     init(vault: any Vault, http: any Transport, audit: AuditGate? = nil) {
         self.vault = vault
         self.http = http

@@ -14,7 +14,7 @@ if [[ -z "$identity" && -f private/main-signing-identity ]]; then
 fi
 identity="${identity:--}"
 if [[ "$identity" != "-" ]]; then
-    if ! security find-identity -v -p codesigning | grep -F -- "$identity" >/dev/null; then
+    if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || ! security find-identity -v -p codesigning | awk -v id="$identity" 'toupper($2)==toupper(id){found=1} END{exit !found}'; then
         echo "MAIN_SIGN_IDENTITY is not an available valid code-signing identity." >&2
         exit 1
     fi
@@ -24,8 +24,17 @@ iconutil -c icns .build/MAIN.iconset -o "$bundle/Resources/MAIN.icns"
 cp app/Info.plist "$bundle/Info.plist"
 install -m 755 "$bin/MAIN" "$bundle/MacOS/MAIN"
 install -m 755 "$bin/MAINServer" "$bundle/Helpers/MAINServer"
-codesign --force --sign "$identity" --timestamp=none "$bundle/Helpers/MAINServer"
 plutil -lint "$bundle/Info.plist"
-codesign --force --sign "$identity" --timestamp=none MAIN.app
+if [[ "$identity" == "-" ]]; then
+    codesign --force --sign - --timestamp=none "$bundle/Helpers/MAINServer"
+    codesign --force --sign - --timestamp=none MAIN.app
+else
+    app_req="identifier \"local.main.prototype\" and certificate leaf = H\"$identity\""
+    helper_req="identifier \"local.main.server\" and certificate leaf = H\"$identity\""
+    codesign --force --sign "$identity" --timestamp=none --identifier local.main.server -r="designated => $helper_req" "$bundle/Helpers/MAINServer"
+    codesign --force --sign "$identity" --timestamp=none -r="designated => $app_req" MAIN.app
+    codesign --verify --strict -R="$app_req" MAIN.app
+    codesign --verify --strict -R="$helper_req" "$bundle/Helpers/MAINServer"
+fi
 codesign --verify --deep --strict MAIN.app
 echo "MAIN.app ready"

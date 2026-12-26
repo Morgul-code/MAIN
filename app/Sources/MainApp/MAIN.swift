@@ -45,12 +45,14 @@ import MainDomain
     let local = LocalProvider()
     let gemini = GeminiChatProvider()
     let plan: PlanProvider
+    let profileNamespace: ProfileNamespace
+    var geminiVault: GeminiKeychain { GeminiKeychain(namespace: profileNamespace) }
     var mode: Mode { chat.provider.capabilities.mode }
     var settings = false
     var notice: String?
     var problem: Failure?
     var busy = false
-    var locked: Bool { busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -78,6 +80,7 @@ import MainDomain
     var actionMessage: String?
     private var actions = LocalAction(directory: Bundle.main.bundleURL.deletingLastPathComponent()
         .appendingPathComponent("private"))
+    var geminiApproval: GeminiChatProvider.Prepared?
     var pendingMode: Mode?
     var pendingTemporary = false
     var authorizing = false
@@ -85,8 +88,11 @@ import MainDomain
     private var launched = false
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
-    init(plan: PlanProvider = PlanProvider()) {
-        self.plan = plan
+    init(plan: PlanProvider? = nil) {
+        let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/daily-v1")
+        let namespace = ProfileNamespace(directory: root)
+        profileNamespace = namespace
+        self.plan = plan ?? PlanProvider(scopedService: namespace.accountService)
         chat = Dialogue(local)
     }
 
@@ -113,10 +119,14 @@ import MainDomain
         if CommandLine.arguments.contains("--check-restart") { return }
         let smoke = CommandLine.arguments.contains("--smoke")
         if !smoke {
-            let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/m1-lab")
+            let root = profileNamespace.directory
             do {
-                let keys = try ProfileVault.open(create: !FileManager.default.fileExists(atPath: root.path))
+                let keys = try profileNamespace.openKeys()
                 try await openWorkspace(at: root, keys: keys)
+                let old = root.deletingLastPathComponent().appendingPathComponent("m1-lab")
+                if FileManager.default.fileExists(atPath: old.path) {
+                    actionMessage = "Отдельный локальный профиль MAIN. Старый профиль сохранён без изменений."
+                }
             } catch { memoryIssue = Client.describe(error) }
         }
         if CommandLine.arguments.contains("--connect") {
@@ -223,7 +233,7 @@ import MainDomain
         guard !locked, !inLab, !confidential, let workspace else { return }
         do {
             if enabled {
-                guard try GeminiKeychain().load() != nil else { notice = "Сначала сохраните ключ в Связке ключей."; return }
+                guard try geminiVault.load() != nil else { notice = "Сначала сохраните ключ в Связке ключей."; return }
             }
             try workspace.setGeminiPreferences(model: gemini.model, loadKey: enabled)
         } catch { notice = GeminiProbe.Issue.keychain.message }
@@ -234,7 +244,7 @@ import MainDomain
               workspace?.geminiLoadSavedKey == true else { return }
         do {
             // Access the saved local credential only, no network/consent.
-            guard let key = try GeminiKeychain().load() else { return }
+            guard let key = try geminiVault.load() else { return }
             try gemini.configure(key: key)
         } catch { notice = GeminiProbe.Issue.keychain.message }
     }

@@ -249,6 +249,10 @@ import Testing
         #expect(http.requests.isEmpty)
         provider.allowFree(true)
         var output = ""
+        await #expect(throws: Failure.denied) { try await provider.stream([first]) { _ in } }
+        let preview = try provider.prepare([first])
+        #expect(preview.prompt.contains(first.content) && !preview.prompt.contains(key) && http.requests.isEmpty)
+        try provider.approve(preview)
         try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP",
             "content":["role":"model","parts":[["text":"A fictional moon."]]]]],"usageMetadata":["totalTokenCount":50]])
         try await provider.stream([first]) { output += $0 }
@@ -258,12 +262,21 @@ import Testing
         #expect(provider.sessionID == session && provider.confirmed)
         try http.enqueue(["modelVersion":GeminiProbe.Model.flash.rawValue,"candidates":[["finishReason":"STOP",
             "content":["role":"model","parts":[["text":"A blue moon."]]]]]])
-        try await provider.stream([first, .init(role:.assistant,content:output), .init(role:.user,content:"What color?")]) { _ in }
+        let follow = [first, Turn(role:.assistant,content:output), Turn(role:.user,content:"What color?")]
+        let followPreview = try provider.prepare(follow)
+        try provider.approve(followPreview)
+        try await provider.stream(follow) { _ in }
         let request = try #require(http.requests.last)
         #expect(request.url?.absoluteString.hasSuffix("gemini-3.8-flash:generateContent") == true)
         let body = try #require(request.httpBody)
         let raw = String(decoding:body,as:UTF8.self)
         #expect(raw.contains("fictional moon") && raw.contains("What color?") && !raw.contains(key))
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String:Any])
+        let content = try #require(json["contents"] as? [[String:Any]])
+        let parts = try #require(content.first?["parts"] as? [[String:String]])
+        #expect(parts == [["text":followPreview.prompt]])
+        await #expect(throws:Failure.denied) { try await provider.stream(follow) { _ in } }
+        #expect(http.requests.count == 2)
         try provider.configure(key:"another-fixture-key")
         #expect(provider.sessionID != session && !provider.confirmed)
         provider.clear()
@@ -283,8 +296,28 @@ import Testing
         }
         #expect(http.requests.isEmpty)
         try http.enqueue(["error":["message":"quota"]],status:429)
-        await #expect(throws:Failure.geminiQuota) { try await provider.stream([.init(role:.user,content:"Explain a blue moon.")]) { _ in } }
+        let question = [Turn(role:.user,content:"Explain a blue moon.")]
+        try provider.approve(provider.prepare(question))
+        await #expect(throws:Failure.geminiQuota) { try await provider.stream(question) { _ in } }
+        await #expect(throws:Failure.denied) { try await provider.stream(question) { _ in } }
         #expect(http.requests.count == 1)
+    }
+
+    @Test func approvedPayloadCannotBeChangedReplayedOrRoutedToAnotherModel() async throws {
+        let http=GeminiMock(), provider=GeminiChatProvider(probe:GeminiProbe(http:http))
+        try provider.configure(key:key); provider.allowFree(true)
+        let first = [Turn(role:.user,content:"Fictional example A")]
+        let changed = [Turn(role:.user,content:"Fictional example B")]
+        try provider.approve(provider.prepare(first))
+        await #expect(throws:Failure.denied) { try await provider.stream(changed) { _ in } }
+        await #expect(throws:Failure.denied) { try await provider.stream(first) { _ in } }
+        try provider.approve(provider.prepare(first))
+        provider.choose(.flash)
+        await #expect(throws:Failure.denied) { try await provider.stream(first) { _ in } }
+        try provider.approve(provider.prepare(first))
+        provider.cancelApproval()
+        await #expect(throws:Failure.denied) { try await provider.stream(first) { _ in } }
+        #expect(http.requests.isEmpty)
     }
 
     #if os(macOS)
@@ -295,6 +328,10 @@ import Testing
         dialogue.localReply("PRIVATE_LOCAL_QUERY","PRIVATE_LOCAL_RESULT")
         dialogue.draft="Explain a fictional moon."
         try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP","content":["role":"model","parts":[["text":"A fictional moon."]]]]]])
+        #expect(dialogue.send() == nil && http.requests.isEmpty)
+        let preview = try dialogue.prepareGemini()
+        #expect(!preview.prompt.contains("PRIVATE_LOCAL"))
+        try dialogue.approveGemini(preview)
         let first=try #require(dialogue.send()); await first.value
         #expect(dialogue.exchanges.last?.answer == "A fictional moon.")
         let request=try #require(http.requests.last?.httpBody)
@@ -306,6 +343,7 @@ import Testing
         dialogue.draft="Explain a fictional star."
         try provider.configure(key:"another-fixture-key"); provider.allowFree(true)
         try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP","content":["role":"model","parts":[["text":"A star."]]]]]])
+        try dialogue.approveGemini(dialogue.prepareGemini())
         let second=try #require(dialogue.send()); await second.value
         let body=try #require(http.requests.last?.httpBody)
         #expect(!String(decoding:body,as:UTF8.self).contains("fictional moon"))

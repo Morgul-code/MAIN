@@ -316,6 +316,13 @@ import FoundationNetworking
     package private(set) var sessionID = UUID()
     package private(set) var usage: Int?
     @ObservationIgnored private var busy = false
+    @ObservationIgnored private var approved: Prepared?
+    package struct Prepared: Identifiable, Equatable, Sendable {
+        package let model: GeminiProbe.Model
+        package let prompt: String
+        fileprivate let session: UUID
+        package var id: UUID { session }
+    }
     package convenience init() { self.init(probe: GeminiProbe()) }
     init(probe: GeminiProbe) { self.probe = probe }
     package var capabilities: Capabilities {
@@ -324,17 +331,17 @@ import FoundationNetworking
     package func configure(key: String) throws {
         guard !busy else { throw Failure.busy }
         guard GeminiProbe.isValidKey(key) else { throw Failure.input }
-        credential = key; hasKey = true; confirmed = false; sessionID = UUID(); usage = nil
+        credential = key; hasKey = true; confirmed = false; sessionID = UUID(); usage = nil; approved = nil
     }
     package func clear() {
-        credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); usage = nil
+        credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); usage = nil; approved = nil
     }
-    package func allowFree(_ value: Bool) { confirmed = value && hasKey }
+    package func allowFree(_ value: Bool) { confirmed = value && hasKey; approved = nil }
     package func choose(_ model: GeminiProbe.Model) {
         guard !busy else { return }
-        self.model = model; usage = nil
+        self.model = model; usage = nil; approved = nil
     }
-    package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
+    func prepare(_ messages: [Turn]) throws -> Prepared {
         guard capabilities.ready else { throw capabilities.problem ?? Failure.denied }
         guard !busy else { throw Failure.busy }
         guard (1...9).contains(messages.count), messages.count % 2 == 1,
@@ -348,7 +355,6 @@ import FoundationNetworking
               PersonalContext.exactQuery(last.content) == nil,
               PersonalContext.candidateQuery(last.content) == nil,
               !PersonalContext.explicitRecall(last.content) else { throw Failure.denied }
-        let currentID = sessionID, selected = model, secret = credential
         var turns = messages.map { ["role": $0.role.rawValue, "text": $0.content] }
         // Single request; avoids mixing thought signatures from different
         // sessions/models. Data is explicitly separated from instructions.
@@ -361,6 +367,24 @@ import FoundationNetworking
             guard turns.count > 1 else { throw Failure.input }
             turns.removeFirst(2)
         }
+        guard !prompt.contains(credential) else { throw Failure.denied }
+        return Prepared(model: model, prompt: prompt, session: sessionID)
+    }
+
+    func approve(_ prepared: Prepared) throws {
+        guard capabilities.ready, !busy, prepared.session == sessionID, prepared.model == model,
+              !prepared.prompt.contains(credential) else { throw Failure.denied }
+        approved = prepared
+    }
+    func isApproved(_ prepared: Prepared) -> Bool { approved == prepared }
+    package func cancelApproval() { approved = nil }
+
+    package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
+        let prepared = try prepare(messages)
+        guard isApproved(prepared) else { approved = nil; throw Failure.denied }
+        // Consume before any network call, including an error/cancellation.
+        approved = nil
+        let currentID = sessionID, selected = model, secret = credential, prompt = prepared.prompt
         busy = true
         defer { busy = false }
         do {

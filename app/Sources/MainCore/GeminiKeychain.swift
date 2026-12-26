@@ -7,6 +7,7 @@ import Security
     private let service: String
     package init() { service = "local.main.gemini.synthetic.v1" }
     init(service: String) { self.service = service }
+    package init(namespace: ProfileNamespace) { service = namespace.geminiService }
     private var query: [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service,
          kSecAttrAccount: "development-key", kSecAttrSynchronizable: false]

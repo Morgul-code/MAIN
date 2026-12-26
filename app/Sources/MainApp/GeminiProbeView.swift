@@ -24,7 +24,7 @@ import MainCore
     @State private var generation = UUID()
     private var available: Bool { !main.inLab && !main.confidential && !main.locked }
     private var running: Bool { request != nil }
-    private let vault = GeminiKeychain()
+    private var vault: GeminiKeychain { main.geminiVault }
 
     var body: some View {
         ScrollView {

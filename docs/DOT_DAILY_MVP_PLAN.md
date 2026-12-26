@@ -27,6 +27,38 @@ wants one useful Mac app now, not a series of experimental screens.
    can be developed on synthetic inputs in parallel, not represented as a
    formal M4 or production-data release before prerequisite gates.
 
+## Owner's independent Mac audit, 26 Dec (f25c5d8)
+
+92/92 local profile-focused tests and two signed builds passed; same-build
+restart passed. After rebuild SecurityAgent took approximately 43 seconds.
+The owner identified shared ordinary-profile Keychain service and lack of
+visible Gemini send consent as remaining blockers. Local preview only.
+
+Next batch addresses these findings:
+
+- New `private/daily-v1` directory, per-directory scope plus persistent
+  random profile marker, distinct Keychain services for storage keys,
+  ChatGPT and Gemini. Existing legacy `private/m1-lab` and all old key
+  items remain untouched. Opening another directory or copying just a marker
+  cannot use the original profile keys. Missing marker with existing data
+  refuses rather than replacing keys. A fresh preview starts empty; old
+  data is not lost or automatically migrated. Gemini key can explicitly
+  be copied into the new credential item.
+- Stable signing opt-in requires exact SHA-1 fingerprint of a valid
+  certificate and explicitly sets/verifies an invariant code requirement
+  (bundle identifier plus certificate leaf). Does not change certificates,
+  grant broad access or weaken Keychain ACL. Old grants may still need one
+  authorization for the fresh item. Owner must verify three reopens and
+  two rebuilds under the same signer; no claim of success until confirmed.
+- Gemini main-chat send prepares exact serialized text including retained
+  earlier turns; no network before a preview and explicit approval. The
+  approval is bound to the exact content, model and credential session,
+  consumed before HTTP; errors, cancellation and edits never reuse it.
+  The UI presents the review in the normal chat, not a separate lab.
+
+Native tests for the directory-specific namespaces and Gemini approval are
+synthetic; live signed-Mac verification and real data admission remain open.
+
 ## Separate research track
 
 M3.3 remains failed on independent memory search sets. Do not tune expected

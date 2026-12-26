@@ -61,6 +61,23 @@ struct Content: View {
             if let space = main.workspace { ArchiveView(main: main, space: space) }
         }
         .sheet(isPresented: $main.settings) { ProviderSettings(main: main) }
+        .sheet(item: $main.geminiApproval) { preview in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Отправить в " + preview.model.title + "?").font(.title2.bold())
+                Text("Текст ниже передаётся Google. Он содержит текущую реплику и контекст предыдущих сообщений. Free tier может использовать их для улучшения моделей. Проверьте отсутствие личных данных и секретов.")
+                    .foregroundStyle(Theme.secondary)
+                ScrollView {
+                    Text(verbatim: preview.prompt).font(.callout.monospaced())
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 350).padding(10).background(Theme.panel)
+                HStack {
+                    Button("Отмена") { main.cancelGeminiApproval() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Подтверждаю · отправить Gemini") { main.sendGeminiApproved(preview) }
+                }
+            }.padding(24).frame(width: 720).background(Theme.background)
+            .onDisappear { if main.geminiApproval == preview { main.cancelGeminiApproval() } }
+        }
         .sheet(isPresented: $main.libraryOpen, onDismiss: { main.panel.switchTo(.memories) }) {
             if let space = main.workspace { LibraryView(main: main, panel: main.panel, space: space) }
         }

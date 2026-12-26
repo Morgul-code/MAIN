@@ -99,16 +99,24 @@ struct ProviderSettings: View {
                     .disabled(!GeminiProbe.isValidKey(geminiKey))
                 Button("Загрузить сохранённый") {
                     do {
-                        guard let key = try GeminiKeychain().load() else { geminiNotice = "Нет сохранённого ключа."; return }
+                        guard let key = try main.geminiVault.load() else { geminiNotice = "Нет сохранённого ключа."; return }
                         try main.gemini.configure(key: key); main.chat.reset(); main.conversation = Conversation()
                         geminiNotice = "Ключ загружен."
                     } catch { geminiNotice = GeminiProbe.Issue.keychain.message }
                 }
             }.font(.caption)
+            Button("Перенести ключ из предыдущей версии…") {
+                do {
+                    guard let key = try GeminiKeychain().load() else { geminiNotice = "В старой версии нет сохранённого ключа."; return }
+                    try main.geminiVault.save(key)
+                    try main.gemini.configure(key: key); main.chat.reset(); main.conversation = Conversation()
+                    geminiNotice = "Ключ скопирован в отдельную Связку этого профиля. Старая запись не удалена."
+                } catch { geminiNotice = GeminiProbe.Issue.keychain.message }
+            }.font(.caption).help("Чтение старого ключа и запись в новый отдельный профиль. Не удаляет исходную запись.")
             Button("Удалить локальный ключ", role: .destructive) {
                 main.setGeminiLoadKey(false)
                 main.gemini.clear(); main.chat.reset(); main.conversation = Conversation()
-                do { try GeminiKeychain().erase(); geminiNotice = "Ключ удалён на этом Mac." }
+                do { try main.geminiVault.erase(); geminiNotice = "Ключ удалён на этом Mac." }
                 catch { geminiNotice = GeminiProbe.Issue.keychain.message }
                 geminiKey = ""
             }.font(.caption)
@@ -129,7 +137,7 @@ struct ProviderSettings: View {
 
     private func configureGemini(save: Bool) {
         do {
-            if save { try GeminiKeychain().save(geminiKey) }
+            if save { try main.geminiVault.save(geminiKey) }
             try main.gemini.configure(key: geminiKey)
             main.chat.reset(); main.conversation = Conversation()
             geminiKey = ""; geminiNotice = save ? "Ключ сохранён на Mac." : "Ключ загружен только на этот сеанс."

@@ -1,5 +1,7 @@
 import Foundation
 import Security
+import CryptoKit
+import Darwin
 import MainDomain
 
 package protocol ServerConnection: Sendable {
@@ -71,6 +73,48 @@ package actor DevServer: ServerConnection {
         try? output.close()
         if process.isRunning { process.terminate() }
         running = nil
+    }
+}
+
+/// Directory-specific namespace. A copied marker at another path must never
+/// silently reopen the original installation's key. Moving data requires an
+/// explicit encrypted export/restore, not copying a live profile directory.
+package struct ProfileNamespace: Sendable {
+    package let directory: URL
+    package let scope: String
+    package init(directory: URL) {
+        self.directory = directory.standardizedFileURL.resolvingSymlinksInPath()
+        scope = SHA256.hash(data: Data(self.directory.path.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    package var accountService: String { "local.main.daily.accounts.v2." + scope }
+    package var geminiService: String { "local.main.daily.gemini.v2." + scope }
+    var marker: URL { directory.appendingPathComponent("profile-identity.v2.json") }
+    private struct Marker: Codable { let id: UUID; let scope: String }
+    package func openKeys() throws -> ProfileKeys {
+        try ProtectedFiles.prepare(directory)
+        let fm = FileManager.default
+        let identity: Marker
+        let create: Bool
+        if fm.fileExists(atPath: marker.path) {
+            let attrs = try fm.attributesOfItem(atPath: marker.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  attrs[.posixPermissions] as? Int == 0o600,
+                  attrs[.ownerAccountID] as? UInt32 == getuid(),
+                  let size = attrs[.size] as? NSNumber, size.intValue <= 4096 else { throw DomainError.storage }
+            identity = try Codec.decode(Marker.self, Data(contentsOf: marker))
+            guard identity.scope == scope else { throw DomainError.storage }
+            create = false
+        } else {
+            // Missing marker in a nonempty directory is a recovery issue,
+            // not permission to generate a replacement encryption key.
+            guard try fm.contentsOfDirectory(atPath: directory.path).isEmpty else { throw DomainError.storage }
+            identity = Marker(id: UUID(), scope: scope)
+            try Codec.encode(identity).write(to: marker, options: .withoutOverwriting)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
+            create = true
+        }
+        let service = "local.main.daily.profile.v2." + scope + "." + identity.id.uuidString.lowercased()
+        return try ProfileVault.open(service: service, create: create)
     }
 }
 

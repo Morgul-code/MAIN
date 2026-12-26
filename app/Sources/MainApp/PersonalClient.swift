@@ -169,7 +169,11 @@ import Observation
         switch intent {
         case .chat:
             guard !confidential || mode == .local else { return }
-            if mode == .gemini { sendQuestion(.empty); return }
+            if mode == .gemini {
+                do { geminiApproval = try chat.prepareGemini() }
+                catch { problem = .safe(error); actionMessage = Failure.safe(error).message }
+                return
+            }
             if let workspace, mode != .demo {
                 let provider = chat.provider, route = mode, shield = confidential
                 let account = provider as? PlanProvider
@@ -248,6 +252,21 @@ import Observation
                 } else { chat.localReply(prompt, Client.describe(error)) }
             }
         }
+    }
+
+    func cancelGeminiApproval() {
+        gemini.cancelApproval(); geminiApproval = nil
+    }
+
+    func sendGeminiApproved(_ prepared: GeminiChatProvider.Prepared) {
+        guard geminiApproval == prepared, mode == .gemini, !confidential, !inLab else {
+            cancelGeminiApproval(); return
+        }
+        do {
+            try chat.approveGemini(prepared)
+            geminiApproval = nil
+            sendQuestion(.empty)
+        } catch { cancelGeminiApproval(); actionMessage = Failure.safe(error).message }
     }
 
     private func sendQuestion(_ context: PersonalContext) {
