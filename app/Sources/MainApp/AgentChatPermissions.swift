@@ -17,9 +17,10 @@ struct AgentChatPermissions: View {
             Toggle("Читать разрешённые локальные задачи", isOn: Binding(get: { space.agentUseLocalContext }, set: { value in
                 change { try space.setAgentPreferences(autoCreate: space.agentAutoLocalCreation, localContext: value) }
             }))
-            Toggle("Читать названия и счётчики локальных проектов", isOn: Binding(get: { space.agentLoopProjectRead }, set: { value in
+            Toggle("Читать проекты: названия, счётчики, явно выбранные шаги", isOn: Binding(get: { space.agentLoopProjectRead }, set: { value in
                 change { try space.setAgentLoopProjectRead(value) }
             }))
+            Text("«Покажи проект «Название»» — локальная карточка выбранного проекта и до шести шагов. «Автопилот: разбери проект «Название»» передаёт эту ограниченную выборку только локальной модели.").font(.caption).foregroundStyle(Theme.secondary)
             Toggle("По явной просьбе искать целые карточки памяти", isOn: Binding(get: { space.agentMemoryStanding }, set: { value in
                 change { try space.setAgentMemoryStanding(value) }
             }))
