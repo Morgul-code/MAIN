@@ -13,7 +13,7 @@
   <key>CFBundleIconFile</key><string>MAIN.icns</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
-  <key>NSMicrophoneUsageDescription</key><string>По нажатию на микрофон MAIN распознаёт русскую речь на этом Mac и вставляет текст в черновик. Отправка выполняется отдельно.</string>
+  <key>NSMicrophoneUsageDescription</key><string>MAIN распознаёт речь на Mac. В диктовке вы выбираете черновик или отправку. В разговоре текст отправляется после паузы, а после ответа микрофон включается снова. Esc завершает разговор.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

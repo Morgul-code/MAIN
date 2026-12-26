@@ -27,7 +27,7 @@ import MainDomain
         // Launch a new chat window even after an immediate restart without restoring old UI state.
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.presented)
-        .defaultSize(width: 940, height: 720)
+        .defaultSize(width: 1060, height: 740)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appSettings) {
@@ -81,6 +81,35 @@ import MainDomain
     var confirming = false
     var beforePrivate: Mode?
     var newChat = false
+    var voiceSettings = false
+    var voiceConsent = false
+    var archive: [SavedDialogue] {
+        workspace?.history(for: chat, confidential: confidential) ?? []
+    }
+
+    func switchChat(to id: UUID? = nil) {
+        guard !locked, !panel.editing else { return }
+        do {
+            if let id {
+                guard let workspace else { return }
+                try workspace.resumeDialogue(id, chat: chat, confidential: confidential)
+            } else {
+                chat.reset()
+            }
+            voice.stop()
+            voice.clearPreview()
+            conversation = Conversation()
+            libraryOpen = false
+            historyOpen = false
+            selectedDialogue = nil
+            archiveMessage = nil
+            actionMessage = nil
+        } catch {
+            if historyOpen { archiveMessage = Self.describe(error) }
+            else { actionMessage = Self.describe(error) }
+        }
+    }
+
     var leave = false
     var pendingAction: LocalAction.Approval?
     var actionMessage: String?
@@ -102,21 +131,66 @@ import MainDomain
         profileNamespace = namespace
         self.plan = plan ?? PlanProvider(scopedService: namespace.accountService)
         chat = Dialogue(local)
+        voice.onSend = { [weak self] in self?.sendRecognition() }
+        voice.onListen = { [weak self] in self?.listenAgain() }
         chat.onReply = { [weak voice] item in voice?.received(item) }
     }
 
+    // Every recognized turn goes through submit(), including all existing
+    // consent, local command, attachment and review gates.
+    var foreground: () -> Bool = { MacDictation.foreground }
+
+    func sendOrFinish() {
+        voiceConsent = false
+        if voice.phase == .recording { voice.finish(send: true) }
+        else if !locked && !voice.conversational { submit() }
+    }
+
+    private func sendRecognition() {
+        guard foreground(), canDictate, canSubmit else {
+            voice.stop()
+            voice.notice = "Текст оставлен в черновике. Проверьте модель и сообщение."
+            return
+        }
+        submit()
+        if voice.conversational {
+            let work = extraction
+            Task { [weak self] in
+                await work?.value
+                guard let self, voice.conversational, voice.phase == .idle, !chat.streaming else { return }
+                voice.stop()
+            }
+        }
+    }
+
+    func listenAgain() {
+        guard foreground(), canDictate, !locked, !chat.hasDraft, !voice.muted,
+              mode != .demo, chat.provider.capabilities.ready else {
+            voice.stop()
+            voice.notice = "Разговор остановлен. Проверьте черновик, модель и звук."
+            return
+        }
+        voice.begin(in: chat, conversationMode: true)
+    }
+
     var canDictate: Bool {
-        guard voice.microphoneEnabled, !settings, !libraryOpen, !historyOpen, !confirming,
+        guard voice.microphoneEnabled, !voiceSettings, !settings, !libraryOpen, !historyOpen, !confirming,
               !newChat, pendingAction == nil, geminiApproval == nil, workspace?.approval == nil else { return false }
         if voice.capturing { return voice.phase == .recording }
         return !locked || chat.streaming || extraction != nil
     }
 
     func toggleDictation() {
+        voiceConsent = false
         guard canDictate else { return }
         if voice.phase == .recording { voice.finish(); return }
+        let loop = voice.conversational
+        if loop && chat.hasDraft {
+            interrupt()
+            return
+        }
         extraction?.cancel()
-        voice.begin(in: chat)
+        voice.begin(in: chat, conversationMode: loop)
     }
 
     func interrupt() {
@@ -134,6 +208,7 @@ import MainDomain
         guard !launched else { return }
         launched = true
         let args = CommandLine.arguments
+        if args.contains("--ux-audit") { return }
         if args.contains("--check-m42") { return }
         if args.contains("--smoke-m3") || args.contains("--audit31") || args.contains("--audit32") { return }
         if args.contains("--server-lab") {
@@ -168,7 +243,7 @@ import MainDomain
             return
         }
         if let workspace {
-            if workspace.preferred == .demo { chat.reset(to: mock) }
+            // Diagnostics never become the default provider.
             local.choose(workspace.preferredLocalModel)
             gemini.choose(workspace.preferredGeminiModel)
             if workspace.preferred == .gemini {
@@ -207,7 +282,7 @@ import MainDomain
     }
 
     func openSettings() {
-        guard !locked else { return }
+        guard !locked, !panel.editing, !voiceSettings, !historyOpen else { return }
         notice = nil
         problem = nil
         voice.stop()
@@ -244,6 +319,13 @@ import MainDomain
 
     func restore() {
         do { try plan.restore() } catch { problem = .safe(error) }
+    }
+
+    func chooseLocal(_ model: LocalProvider.Model) {
+        guard !locked else { return }
+        setLocalModel(model)
+        if mode != .local { change(to: .local) }
+        if pendingMode != nil || (!local.capabilities.ready && !busy) { openSettings() }
     }
 
     func setLocalModel(_ model: LocalProvider.Model) {

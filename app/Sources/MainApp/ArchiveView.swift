@@ -1,6 +1,170 @@
 import SwiftUI
 import MainCore
 
+struct ChatRail: View {
+    @Bindable var main: Client
+    @State private var modules = false
+    @State private var query = ""
+    @State private var rename: SavedDialogue?
+    @State private var name = ""
+    @State private var resume: SavedDialogue?
+    @FocusState private var searching: Bool
+
+    private var unavailable: Bool { main.locked || main.panel.editing || main.integrations.busy }
+    private var enabled: Bool { !main.confidential && main.mode != .demo && main.workspace != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Spacer()
+                Mark().frame(width: 23)
+                Text("MAIN").tracking(2.4).font(.system(size: 14, weight: .bold))
+                Spacer()
+            }.padding(.top, 5).frame(height: 38)
+            Button {
+                if main.chat.hasDraft || !main.chat.exchanges.isEmpty { main.newChat = true }
+                else { main.switchChat() }
+            } label: {
+                Label("Новый чат", systemImage: "plus").font(.headline)
+                    .frame(maxWidth: .infinity).frame(height: 35)
+                    .foregroundStyle(Theme.background).background(Theme.signal, in: RoundedRectangle(cornerRadius: 10))
+            }.keyboardShortcut("n")
+            VStack(spacing: 1) {
+                link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
+                link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
+                link(.memories, "books.vertical").keyboardShortcut("m", modifiers: [.command, .shift])
+                Button { modules = true } label: {
+                    row("Модули", "square.grid.2x2", active: main.libraryOpen && [.study,.jobs,.sport].contains(main.panel.section))
+                }.popover(isPresented: $modules, arrowEdge: .trailing) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach([LibraryModel.Section.study, .jobs, .sport], id: \.self) { section in
+                            Button {
+                                modules = false
+                                main.openLibrary(section)
+                            } label: {
+                                row(section.rawValue, section == .study ? "graduationcap" :
+                                    section == .jobs ? "briefcase" : "figure.wrestling", active: main.panel.section == section)
+                            }
+                        }
+                    }.frame(width: 155).padding(10).onExitCommand { modules = false }
+                }
+                link(.journal, "clock.arrow.circlepath").keyboardShortcut("j", modifiers: [.command, .shift])
+                if !main.confidential && !main.inLab { link(.integrations, "link") }
+            }.disabled(main.workspace == nil)
+            Divider()
+            HStack {
+                Text("ЧАТЫ").tracking(1.4).font(.caption.bold()).foregroundStyle(Theme.secondary)
+                Spacer()
+                Button { openArchive(nil) } label: { Image(systemName: "tray.full").frame(width: 25, height: 20) }
+                    .disabled(!enabled).help("Архив и автосохранение").accessibilityLabel("Управление архивом")
+            }
+            if enabled {
+                HStack(spacing: 5) {
+                    Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                        .keyboardShortcut("f").accessibilityLabel("Найти чат")
+                    TextField("Поиск чатов", text: $query).textFieldStyle(.plain).focused($searching)
+                        .onExitCommand { query = ""; searching = false }
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Очистить поиск")
+                    }
+                }.padding(7).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
+                ScrollView {
+                    let entries = main.archive.filter { $0.matches(query) }
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(entries) { item in
+                            HStack(spacing: 4) {
+                                Button {
+                                    if item.id == main.chat.conversationID { main.libraryOpen = false }
+                                    else if main.chat.provider.capabilities.ready { resume = item }
+                                    else { openArchive(item.id) }
+                                } label: {
+                                    Text(verbatim: item.displayTitle).lineLimit(2).multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }.help(item.displayTitle)
+                                Menu {
+                                    Button("Просмотреть") { openArchive(item.id) }
+                                    Button("Переименовать…") { name = item.displayTitle; rename = item }
+                                } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
+                                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                                    .accessibilityLabel("Действия с чатом")
+                            }.padding(7).background(item.id == main.chat.conversationID && !main.libraryOpen ?
+                                Theme.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        if entries.isEmpty {
+                            Text(query.isEmpty ? "Пока нет чатов для этого провайдера." : "Совпадений нет. Измените запрос.")
+                                .font(.callout).foregroundStyle(Theme.secondary).padding(.vertical, 4)
+                        }
+                    }
+                }
+                Button { openArchive(nil) } label: {
+                    let auto = main.workspace?.autoArchiveChat == true
+                    Label(auto ? "Автосохранение вкл." : "Сохранить вручную", systemImage: auto ? "checkmark.shield" : "tray.and.arrow.down")
+                        .foregroundStyle(auto ? Theme.accent : Theme.secondary).font(.callout)
+                }.help("Только обычные завершённые ответы. Настроить хранение на Mac.")
+            } else {
+                Text(main.confidential ? "Приватный чат · история отключена" : main.workspace == nil ? "Архив недоступен" : "Архив отключён")
+                    .foregroundStyle(Theme.secondary).font(.callout)
+                Spacer()
+            }
+            Divider()
+            HStack {
+                Button { main.openSettings() } label: { Label("Настройки", systemImage: "gearshape") }
+                Spacer()
+                Button { main.voice.stop(); main.voiceSettings = true } label: { Image(systemName: "waveform") }
+                    .help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
+                Button { main.openLibrary(.sync) } label: {
+                    Image(systemName: main.workspace?.queue.isEmpty == false ? "clock.badge.exclamationmark" : "internaldrive")
+                        .foregroundStyle(main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
+                }.help("База и очередь изменений").accessibilityLabel("База и очередь")
+            }.frame(height: 28)
+        }.padding(.horizontal, 12).padding(.bottom, 12)
+        .buttonStyle(.plain).disabled(unavailable)
+        .background(Theme.rail.ignoresSafeArea())
+        .alert("Переименовать чат", isPresented: present($rename), presenting: rename) { item in
+            TextField("До 80 символов", text: $name)
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") {
+                do {
+                    try main.workspace?.renameDialogue(item.id, name: name, chat: main.chat, confidential: main.confidential)
+                    query = ""
+                } catch { main.actionMessage = Client.describe(error) }
+            }.disabled(!(1...80).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).count))
+        }
+        .alert("Открыть сохранённый чат?", isPresented: present($resume), presenting: resume) { item in
+            Button("Отмена", role: .cancel) {}
+            Button("Открыть", role: main.chat.hasDraft ? .destructive : nil) { main.switchChat(to: item.id) }
+        } message: { _ in
+            Text("Несохранённые реплики, черновик и вложения будут заменены. Открытие происходит на Mac. Следующий запрос может включать до четырёх предыдущих пар реплик выбранного чата.")
+        }
+    }
+
+    private func present(_ item: Binding<SavedDialogue?>) -> Binding<Bool> {
+        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    }
+
+    private func openArchive(_ id: UUID?) {
+        main.voice.stop()
+        main.selectedDialogue = id ?? main.chat.conversationID
+        main.archiveMessage = nil
+        main.historyOpen = true
+    }
+
+    private func link(_ section: LibraryModel.Section, _ icon: String) -> some View {
+        Button { main.openLibrary(section) } label: {
+            row(section.rawValue, icon, active: main.libraryOpen && main.panel.section == section)
+        }
+    }
+
+    private func row(_ title: String, _ icon: String, active: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(active ? Theme.signal : Theme.accent).frame(width: 18)
+            Text(title).fontWeight(.medium)
+            Spacer()
+            if icon == "square.grid.2x2" { Image(systemName: "chevron.down").font(.caption) }
+        }.padding(.horizontal, 8).frame(height: 29)
+            .background(active ? Theme.panel : .clear, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+    }
+}
 struct ArchiveView: View {
     @Bindable var main: Client
     let space: Workspace
@@ -22,7 +186,7 @@ struct ArchiveView: View {
                     .disabled(SavedDialogue.eligible(main.chat, confidential: main.confidential).isEmpty)
                 Button("Готово") { main.historyOpen = false }.keyboardShortcut(.cancelAction)
             }
-            Toggle("Автоматически сохранять завершённые обычные диалоги на Mac", isOn: Binding(
+            Toggle("Автосохранение обычных диалогов на Mac", isOn: Binding(
                 get: { space.autoArchiveChat }, set: { enabled in
                     do {
                         try space.setAutoArchiveChat(enabled)
@@ -31,14 +195,14 @@ struct ArchiveView: View {
                     } catch { main.archiveMessage = Client.describe(error) }
                 }
             )).disabled(main.confidential || main.locked)
-            Text("История хранится на Mac 30 дней, максимум 20 бесед. Сохраняются завершённые ответы, миниатюры и извлечённый текст. Старые вложения повторно не отправляются.")
+            Text("30 дней · 20 чатов · 4 МБ. Только завершённые обычные ответы, миниатюры и текст файлов. Команды, личный контекст и черновики исключены.")
                 .font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Поиск по чатам", text: $search)
                         .textFieldStyle(.roundedBorder)
-                    Text("\(entries.count) бесед").font(.caption).foregroundStyle(Theme.secondary)
+                    Text("Чатов · \(entries.count)").font(.caption).foregroundStyle(Theme.secondary)
                     ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(entries) { entry in
@@ -55,7 +219,7 @@ struct ArchiveView: View {
                         }
                     }
                     }
-                }.frame(width: 230)
+                }.frame(width: 180)
                 Divider()
                 if let entry = selected {
                     VStack(alignment: .leading, spacing: 12) {
@@ -97,7 +261,7 @@ struct ArchiveView: View {
                 }
             }
             if let message = main.archiveMessage { Text(verbatim: message).font(.caption).foregroundStyle(Theme.accent) }
-        }.padding(24).frame(width: 760, height: 480).background(Theme.background)
+        }.padding(24).frame(width: 620, height: 468).background(Theme.background)
         .alert("Сохранить на этом Mac?", isPresented: $main.savingHistory) {
             Button("Отмена", role: .cancel) {}
             Button("Сохранить") {
@@ -127,15 +291,7 @@ struct ArchiveView: View {
             Button("Отмена", role: .cancel) { resumeTarget = nil }
             Button("Продолжить") {
                 guard let id = resumeTarget else { return }
-                do {
-                    // Avoid discarding the active chat if autosave was explicitly enabled.
-                    try space.autoArchive(main.chat, confidential: main.confidential)
-                    try space.resumeDialogue(id, chat: main.chat, confidential: main.confidential)
-                    main.conversation = Conversation()
-                    main.selectedDialogue = nil
-                    main.archiveMessage = nil
-                    main.historyOpen = false
-                } catch { main.archiveMessage = Client.describe(error) }
+                main.switchChat(to: id)
                 resumeTarget = nil
             }
         } message: {

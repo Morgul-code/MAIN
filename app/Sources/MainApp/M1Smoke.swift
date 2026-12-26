@@ -173,14 +173,14 @@ import MainDomain
             step = "screens"
             client.openLibrary(.memories)
             client.panel.select(second.record(old.id))
-            try await capture("m1-memory", sheet: true)
+            try await capture("m1-memory")
             client.panel.switchTo(.tasks)
             client.panel.select(second.records.first { $0.current?.isTask == true })
-            try await capture("m1-tasks", sheet: true)
+            try await capture("m1-tasks")
             client.panel.switchTo(.journal)
-            try await capture("m1-journal", sheet: true)
+            try await capture("m1-journal")
             client.panel.switchTo(.sync)
-            try await capture("m1-sync", sheet: true)
+            try await capture("m1-sync")
             client.libraryOpen = false
             try await Task.sleep(for: .milliseconds(500))
             step = "personalized local answer"
@@ -201,11 +201,20 @@ import MainDomain
             try check(PersonalContext.retrieve("Орион", records: second.records, mode: .local).ids.isEmpty)
             try check(!client.chat.exchanges.contains { $0.answer.contains("четверг") })
             try await second.backup()
-            step = "pending deletion"
+            // Operational lookup excludes the server snapshot while offline.
+            // Verify refusal, then lose the connection between review and commit.
+            step = "offline task unavailable"
             await second.offline()
             client.chat.draft = "Удали задачу Проверить макет"
             client.submit()
-            guard let removal = second.approval else { throw DomainError.missing }
+            try check(second.approval == nil && second.queue.isEmpty &&
+                      client.chat.exchanges.last?.localOperation == true)
+            await client.sync(submit: false)
+            step = "pending deletion"
+            client.chat.draft = "Удали задачу Проверить макет"
+            client.submit()
+            guard let removal = second.approval, removal.operation.verb == .removeTask else { throw DomainError.missing }
+            await second.offline()
             await client.commit(removal)
             try check(second.queue.count == 1 && second.receipt == nil &&
                       client.chat.exchanges.last?.receipt == nil &&

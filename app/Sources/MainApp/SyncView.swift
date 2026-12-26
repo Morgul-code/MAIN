@@ -11,9 +11,9 @@ struct SyncView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 HStack {
-                    Text("Сервер разработки").font(.title2.bold())
+                    Text("Хранилище").font(.title2.bold())
                     Spacer()
-                    Text(space.networked ? "Устройство \(main.labDevice ?? "") · HTTPS" : "На Mac · IPC")
+                    Text(space.networked ? "Устройство \(main.labDevice ?? "") · HTTPS" : "На этом Mac")
                         .foregroundStyle(Theme.secondary)
                 }
                 Text(space.connected ? "Последняя синхронизация прошла на этом Mac. Хостинг не подключён." :
@@ -23,7 +23,7 @@ struct SyncView: View {
                     Text("Версия базы \(space.cursor) · Получено записей при последнем обновлении — \(space.receivedRows)")
                         .font(.callout).foregroundStyle(Theme.secondary)
                 }
-                HStack {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), alignment: .leading)], spacing: 10) {
                     Button(space.connected ? "Обновить данные" : "Подключить") { Task { await main.sync(submit: false) } }
                     if space.connected {
                         Button("Перейти в офлайн") {
@@ -36,7 +36,7 @@ struct SyncView: View {
                         }
                     }
                     if space.queue.contains(where: { $0.issue == nil }) {
-                        Button("Синхронизировать подтверждённые") { Task { await main.sync(submit: true) } }
+                        Button("Отправить из очереди") { Task { await main.sync(submit: true) } }
                     }
                 }
                 Divider()
@@ -86,7 +86,7 @@ struct SyncView: View {
                     .foregroundStyle(Theme.secondary)
                 Divider()
                 Text("Защищённые копии").font(.headline)
-                HStack {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 178), alignment: .leading)], spacing: 10) {
                     Button("Копия базы…") { panel.confirmBackup = true }.disabled(main.labDevice == "B")
                     Button("Экспорт памяти…") { panel.confirmExport = true }
                     Button("Сверить копию…") {

@@ -10,6 +10,7 @@ struct PlanView: View {
         let agenda = Planner.plan(space.records, date: panel.date, days: panel.days)
         let focusSources = Set(space.usableRecords.map(\.id))
         VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 DatePicker("План", selection: $panel.date, displayedComponents: .date).labelsHidden()
                     .environment(\.timeZone, Intent.zone)
@@ -17,8 +18,10 @@ struct PlanView: View {
                 Picker("Период", selection: $panel.days) {
                     Text("День").tag(1)
                     Text("7 дней").tag(7)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 142)
+                }.labelsHidden().pickerStyle(.segmented).tint(Theme.control).frame(width: 142)
                 Spacer()
+            }
+            HStack {
                 Button("Границы дня…") {
                     let stored = space.records.first { $0.current?.rules != nil }
                     panel.switchTo(.memories)
@@ -30,8 +33,9 @@ struct PlanView: View {
                     d.booking = Booking(45)
                     if main.confidential { d.sensitivity = .device }
                     panel.startTask(d)
-                }.buttonStyle(.borderedProminent)
-            }.padding(.horizontal, 22).padding(.vertical, 16)
+                }.buttonStyle(.borderedProminent).tint(Theme.control)
+            }
+            }.padding(.horizontal, 18).padding(.vertical, 12)
             HStack {
                 Text("\(Planner.clock(agenda.rules.from))–\(Planner.clock(agenda.rules.until)) МСК · перерыв \(agenda.rules.buffer) мин · до \(agenda.rules.maximum) гибких блоков")
                 Spacer()
@@ -41,7 +45,8 @@ struct PlanView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     FocusView(main: main)
-                    PlanLoadView(agenda: agenda)
+                    DisclosureGroup("Нагрузка и свободное время") { PlanLoadView(agenda: agenda) }
+                        .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                     GoalReviewView(main: main, panel: panel, space: space)
                     if panel.days == 7 {
                         weeklyReview(space.weekReview(confidential: main.confidential))
@@ -117,7 +122,8 @@ struct PlanView: View {
 
     @ViewBuilder private func row(_ item: PlannedItem, focusSources: Set<UUID>) -> some View {
         if let at = item.booking.start, let end = item.booking.end, let d = item.record.current {
-            HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(Planner.dateLabel(at)).font(.caption).foregroundStyle(Theme.secondary)
                     if Schedule.day(at) == Schedule.day(end) {
@@ -135,6 +141,9 @@ struct PlanView: View {
                         .foregroundStyle(item.suggestion ? Theme.accent : Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 0)
+            }
+            HStack {
                 Spacer()
                 if main.focus.snapshot().state == .idle,
                    item.booking.minutes <= 180,
@@ -156,6 +165,7 @@ struct PlanView: View {
                         catch { panel.message = Client.describe(error) }
                     }.disabled(space.isQueued(item.id) || (main.confidential && d.sensitivity != .device))
                 }
+            }
             }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
         }
     }

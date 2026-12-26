@@ -211,6 +211,6 @@ private struct AttachmentDetail: View {
                     Text(verbatim: text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-        }.padding(20).frame(width: 680, height: 480).background(Theme.background)
+        }.padding(20).frame(width: 600, height: 450).background(Theme.background)
     }
 }

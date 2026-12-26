@@ -8,18 +8,31 @@ enum PiperRenderer {
     static var directory: URL {
         Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(".local/m42-piper")
     }
-    static let model = "ru_RU-denis-medium.onnx"
-    static var installed: Bool {
-        FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("bin/python").path)
-            && FileManager.default.fileExists(atPath: directory.appendingPathComponent(model).path)
+    enum Speaker: String, CaseIterable {
+        case denis = "Денис", dmitri = "Дмитрий", ruslan = "Руслан"
+        var files: (name: String, weights: String, config: String) {
+            switch self {
+            case .denis: ("denis", "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
+                          "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb")
+            case .dmitri: ("dmitri", "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a",
+                           "c3741c9c1558fc38e902fd80d39155c32a7d019d7d17e3a43eac66b7bd3fbe09")
+            case .ruslan: ("ruslan", "0e1ca670683224328d07a6b28d45295dd00de18f50d4b94b62882b8e39681ffa",
+                           "430d08ebafe33b6d187a7d7918517b9ab410534230d426db94452b32ebb13de1")
+            }
+        }
+        var model: String { "ru_RU-\(files.name)-medium.onnx" }
+        var installed: Bool {
+            FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("bin/python").path)
+                && [model, model + ".json"].allSatisfy {
+                    FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+                }
+        }
     }
 
-    @concurrent static func render(_ text: String, speed: Double, at root: URL = directory,
+    @concurrent static func render(_ text: String, speed: Double, speaker: Speaker = .denis, at root: URL = directory,
                                    receive: @MainActor @Sendable (Data) throws -> Void) async throws {
-        for (file, hash) in [
-            (model, "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841"),
-            (model + ".json", "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb")
-        ] {
+        let model = speaker.model
+        for (file, hash) in [(model, speaker.files.weights), (model + ".json", speaker.files.config)] {
             let data = try Data(contentsOf: root.appendingPathComponent(file), options: .mappedIfSafe)
             guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == hash else { throw VoiceError.voice }
         }
@@ -85,12 +98,12 @@ enum PiperRenderer {
     private var node: AVAudioPlayerNode?
     private let format = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
 
-    func start(_ text: String, speed: Double, started: @escaping @MainActor () -> Void,
+    func start(_ text: String, speed: Double, speaker: PiperRenderer.Speaker, started: @escaping @MainActor () -> Void,
                finished: @escaping @MainActor () -> Void, failed: @escaping @MainActor (Bool) -> Void) {
         stop()
         task = Task { [self] in
             do {
-                try await PiperRenderer.render(text, speed: speed) { [weak self] data in
+                try await PiperRenderer.render(text, speed: speed, speaker: speaker) { [weak self] data in
                     try Task.checkCancellation()
                     guard let self else { throw CancellationError() }
                     if node == nil {

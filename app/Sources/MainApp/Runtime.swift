@@ -73,6 +73,10 @@ import MainCore
 
 final class MainDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--ux-audit") {
+            Task { @MainActor in await UXAudit.run() }
+            return
+        }
         if CommandLine.arguments.contains("--audit32") {
             Task { @MainActor in await Audit32.run() }
             return

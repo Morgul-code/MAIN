@@ -61,6 +61,7 @@ import MainCore
             guard chat.exchanges.last?.state == .failed(.offline) else { throw Failure.provider }
             try await Task.sleep(for: .milliseconds(350))
             try snapshot("error")
+            chat.reset() // The synthetic failed request leaves a draft; do not prompt on test exit.
             try await finish("PASS local • cancel • restart • isolated demo failure")
         } catch {
             print("FAIL \(Failure.safe(error).message)")

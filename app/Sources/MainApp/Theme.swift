@@ -1,12 +1,16 @@
 import SwiftUI
 
 enum Theme {
-    static let background = Color(red: 0.058, green: 0.066, blue: 0.079)
-    static let panel = Color(red: 0.102, green: 0.114, blue: 0.133)
-    static let accent = Color(red: 0.51, green: 0.92, blue: 0.79)
-    static let secondary = Color(red: 0.66, green: 0.70, blue: 0.74)
-    static let stroke = Color.white.opacity(0.10)
-    static let warning = Color(red: 1.0, green: 0.72, blue: 0.49)
+    static let background = Color(red: 0.051, green: 0.059, blue: 0.106)
+    static let rail = Color(red: 0.082, green: 0.086, blue: 0.137)
+    static let panel = Color(red: 0.123, green: 0.133, blue: 0.207)
+    static let accent = Color(red: 0.74, green: 0.65, blue: 1)
+    static let control = Color(red: 0.39, green: 0.28, blue: 0.76)
+    static let signal = Color(red: 1, green: 0.86, blue: 0.33)
+    static let secondary = Color(red: 0.73, green: 0.76, blue: 0.85)
+    static let stroke = Color.white.opacity(0.13)
+    static let warning = Color(red: 1, green: 0.71, blue: 0.48)
+
 }
 
 struct Mark: View {
@@ -32,7 +36,7 @@ struct RoundButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 14, weight: .medium)).frame(width: 34, height: 34)
             .foregroundStyle(highlighted ? Theme.background : Color.white)
-            .background(highlighted ? Theme.accent : Color.white.opacity(0.065), in: Circle())
+            .background(highlighted ? Theme.signal : Color.white.opacity(0.065), in: Circle())
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Circle())
     }

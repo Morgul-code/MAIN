@@ -4,6 +4,7 @@ import Speech
 import os
 
 @MainActor final class MacDictation: DictationInput {
+    var detectsPauses = false
     private var capture: MicrophoneCapture?
     private var analyzer: SpeechAnalyzer?
 
@@ -37,7 +38,7 @@ import os
         try await dictation.analyzer.prepareToAnalyze(in: dictation.format)
         try Task.checkCancellation()
         guard Self.foreground else { throw CancellationError() }
-        let microphone = MicrophoneCapture(format: dictation.format)
+        let microphone = MicrophoneCapture(format: dictation.format, detectsPauses: detectsPauses)
         capture = microphone
         let stream = try await microphone.start(device: device)
         try Task.checkCancellation()
@@ -75,6 +76,10 @@ struct RussianDictation {
     }
 
     static func frame(_ sample: CMSampleBuffer, format: AVAudioFormat) throws -> AnalyzerInput {
+        AnalyzerInput(buffer: try pcm(sample, format: format))
+    }
+
+    static func pcm(_ sample: CMSampleBuffer, format: AVAudioFormat) throws -> AVAudioPCMBuffer {
         let count = CMSampleBufferGetNumSamples(sample)
         guard count > 0, let description = sample.formatDescription else { throw VoiceError.input }
         let source = AVAudioFormat(cmAudioFormatDescription: description)
@@ -86,7 +91,7 @@ struct RussianDictation {
         buffer.frameLength = buffer.frameCapacity
         guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(count),
             into: buffer.mutableAudioBufferList) == noErr else { throw VoiceError.input }
-        return AnalyzerInput(buffer: buffer)
+        return buffer
     }
 
     func transcribe(_ audio: AsyncThrowingStream<AnalyzerInput, Error>) async throws -> String {
@@ -107,7 +112,38 @@ struct RussianDictation {
     }
 }
 
-// One session per gesture. Configuration, blocking start/stop and sample callbacks
+// Only enabled by the foreground conversation gesture. Count audio duration,
+// independent of callback frequency. No audio is stored by this detector.
+struct PhraseEnd {
+    private var voiced = 0.0
+    private var quiet = 0.0
+    private var elapsed = 0.0
+    mutating func process(rms: Double, seconds: Double) -> Bool {
+        elapsed += seconds
+        if rms >= 0.012 {
+            voiced += seconds
+            quiet = 0
+        } else { quiet += seconds }
+        return voiced >= 0.16 ? quiet >= 1.15 : elapsed >= 9
+    }
+
+    mutating func process(_ pcm: AVAudioPCMBuffer) throws -> Bool {
+        let n = Int(pcm.frameLength)
+        let step = pcm.stride
+        var energy = 0.0
+        for i in 0..<n {
+            let value: Double
+            if let samples = pcm.int16ChannelData { value = Double(samples[0][i * step]) / 32768 }
+            else if let samples = pcm.floatChannelData { value = Double(samples[0][i * step]) }
+            else if let samples = pcm.int32ChannelData { value = Double(samples[0][i * step]) / 2147483648 }
+            else { throw VoiceError.input }
+            energy += value * value
+        }
+        return process(rms: sqrt(energy / Double(n)), seconds: Double(n) / pcm.format.sampleRate)
+    }
+}
+
+// One session per turn. Configuration, blocking start/stop and sample callbacks
 // all run on the same serial queue. Only the stop flag crosses queues.
 private final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.main.microphone", qos: .userInitiated)
@@ -117,7 +153,11 @@ private final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleB
     private let audio = AsyncThrowingStream<AnalyzerInput, Error>.makeStream(bufferingPolicy: .bufferingOldest(128))
     private var observers: [NSObjectProtocol] = []
 
-    init(format: AVAudioFormat) { self.format = format }
+    private var endpoint: PhraseEnd?
+    init(format: AVAudioFormat, detectsPauses: Bool) {
+        self.format = format
+        endpoint = detectsPauses ? PhraseEnd() : nil
+    }
 
     func start(device: String) async throws -> AsyncThrowingStream<AnalyzerInput, Error> {
         try await withCheckedThrowingContinuation { continuation in
@@ -158,8 +198,10 @@ private final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleB
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard !stopped.withLock({ $0 }) else { return }
         do {
-            let frame = try RussianDictation.frame(sample, format: format)
-            if case .dropped = audio.continuation.yield(frame) { stop(error: .input) }
+            let pcm = try RussianDictation.pcm(sample, format: format)
+            let end = try endpoint?.process(pcm) == true
+            if case .dropped = audio.continuation.yield(AnalyzerInput(buffer: pcm)) { stop(error: .input) }
+            if end { stop() }
         } catch { stop(error: .input) }
     }
 
