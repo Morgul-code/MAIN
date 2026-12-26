@@ -313,6 +313,34 @@ private struct Replica: Codable {
         return .init(saved: saved, duplicates: duplicates)
     }
 
+    /// One-time local copies of explicitly selected Todoist tasks.
+    /// No account mutation or synchronization, and recurring tasks stay read-only.
+    package func copyTodoistTasks(_ selected: [TodoistTask], now: Date = Date()) throws -> MemoryImportResult {
+        guard !networked, !busy, approval == nil, grants.tasks else { throw DomainError.forbidden }
+        guard !selected.isEmpty, selected.count <= 200, Set(selected.map(\.id)).count == selected.count else { throw DomainError.invalid }
+        var ids = Set(records.compactMap { $0.current?.source })
+        var names = Set(records.compactMap { $0.current?.isTask == true ? $0.current?.text.normalized : nil })
+        var projected = replica.personal
+        projected.records += replica.canonical.records.filter { $0.current?.rules != nil }
+        var saved = 0, duplicates = 0
+        for task in selected {
+            let d = try task.draft(now: now)
+            if ids.contains(d.source) || names.contains(d.text.normalized) { duplicates += 1; continue }
+            let op = Mutation(.createTask, data: d, origin: .dialogue)
+            let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
+            try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants, key: keys.service, now: now)
+            ids.insert(d.source); names.insert(d.text.normalized); saved += 1
+        }
+        if saved > 0 {
+            projected.records.removeAll { $0.current?.rules != nil }
+            var copy = replica
+            copy.personal = projected
+            try persist(copy)
+            generation += 1
+        }
+        return .init(saved: saved, duplicates: duplicates)
+    }
+
     package func useCloudOnLaunch(_ enabled: Bool) throws {
         guard !busy else { throw DomainError.pending }
         var copy = replica

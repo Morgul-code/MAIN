@@ -6,12 +6,15 @@ struct IntegrationView: View {
     let main: Client
     let space: Workspace
     @Bindable var hub: Integrations
+    @State private var todoistOpen = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Сервисы · тестовый режим").font(.title2.bold())
-                Text("Используются вымышленные данные. Аккаунты не подключены. Все разрешения действуют до выхода из MAIN.")
+                Text("Сервисы").font(.title2.bold())
+                Button { todoistOpen = true } label: { Label("Todoist · реальные задачи…", systemImage: "checklist") }
+                    .buttonStyle(.borderedProminent).disabled(main.inLab || main.confidential)
+                Text("Todoist доступен только на чтение. Calendar и Gmail ниже пока используют вымышленные данные. Все тестовые разрешения действуют до выхода из MAIN.")
                     .foregroundStyle(Theme.secondary)
                 if let preview = hub.pending {
                     review(preview)
@@ -33,7 +36,8 @@ struct IntegrationView: View {
                     }
                 }
             }.padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading)
-        }.onDisappear { hub.cancel() }
+        }.sheet(isPresented: $todoistOpen) { TodoistView(main: main, space: space) }
+            .onDisappear { hub.cancel() }
     }
 
     private func option(_ scope: Capability) -> some View {
