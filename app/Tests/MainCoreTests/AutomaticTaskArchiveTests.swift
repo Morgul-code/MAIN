@@ -9,7 +9,8 @@ import Testing
         defer { lab.clean() }
         let ws = try lab.workspace(lab.server())
         let source = "Так ну вот добавь задачу подготовить макет"
-        let receipt = try #require(ws.autoCreateSimpleTask(source, confidential: false))
+        let created = try ws.autoCreateSimpleTask(source, confidential: false)
+        let receipt = try #require(created)
         #expect(receipt.delivery == .device && ws.queue.isEmpty && ws.records.count == 1)
         #expect(ws.record(receipt.target)?.current?.text == "подготовить макет")
         let http = StubHTTP(), provider = LocalProvider(endpoint: LocalProvider.origin, http: http)
