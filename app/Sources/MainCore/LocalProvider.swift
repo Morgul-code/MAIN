@@ -51,13 +51,22 @@ import Observation
     }
 
     func candidate(_ source: String) async throws -> String {
+        try await structuredCandidate(source, instructions: CandidateReader.instructions, schema: CandidateReader.schema(for: source))
+    }
+
+    package func proposeAction(_ request: ActionRequest) async throws -> String {
+        guard request.kind != .clarify, ActionRequest.classify(request.source) == request else { throw Failure.denied }
+        return try await structuredCandidate(request.source, instructions: request.instructions, schema: request.schema)
+    }
+
+    private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable]) async throws -> String {
         try await check()
         var req = URLRequest(url: URL(string: endpoint + "/api/chat")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": Self.tag, "stream": false, "think": false, "format": CandidateReader.schema(for: source),
-            "messages": [["role": "system", "content": CandidateReader.instructions], ["role": "user", "content": source]],
+            "model": Self.tag, "stream": false, "think": false, "format": schema,
+            "messages": [["role": "system", "content": instructions], ["role": "user", "content": source]],
             "options": ["temperature": 0, "num_ctx": 4096, "num_predict": 320]
         ], options: .sortedKeys)
         let response = try await http.fetch(req)

@@ -240,6 +240,34 @@ import MainDomain
 
 @MainActor struct GeminiChatProviderTests {
     private let key = "fixture-chat-credential"
+    @Test func acceptsOnlyOneConsentedStructuredActionRequest() async throws {
+        let http = GeminiMock(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        let action = try #require(ActionRequest.classify("Слушай добавим в список дел проверить макет завтра"))
+        try provider.configure(key: key)
+        await #expect(throws: Failure.geminiBudget) { try await provider.proposeAction(action) }
+        #expect(http.requests.isEmpty)
+        provider.allowFree(true)
+        let answer = #"{"action":"create_task","title":"проверить макет","date":"завтра","replacement":"","duration":""}"#
+        try http.enqueue(["modelVersion": GeminiProbe.Model.lite.rawValue, "candidates": [["finishReason": "STOP",
+                          "content": ["role": "model", "parts": [["text": answer]]]]]])
+        let raw = try await provider.proposeAction(action)
+        #expect(raw == answer && http.requests.count == 1)
+        let request = try #require(http.requests.first)
+        let data = try #require(request.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let config = try #require(body["generationConfig"] as? [String: Any])
+        #expect(config["responseMimeType"] as? String == "application/json")
+        #expect(config["responseJsonSchema"] != nil && config["maxOutputTokens"] as? Int == 512)
+        let contents = try #require(body["contents"] as? [[String: Any]])
+        #expect(contents.count == 1 && (contents[0]["parts"] as? [[String: String]])?.first?["text"] == action.prompt)
+        #expect(!String(decoding: data, as: UTF8.self).contains(key))
+        let ambiguous = try #require(ActionRequest.classify("Добавь задачу и перенеси задачу"))
+        await #expect(throws: Failure.denied) { try await provider.proposeAction(ambiguous) }
+        provider.allowFree(false)
+        await #expect(throws: Failure.geminiBudget) { try await provider.proposeAction(action) }
+        #expect(http.requests.count == 1)
+    }
+
     @Test func modelChoiceConsentAndHistoryAreBoundToProvider() async throws {
         let http = GeminiMock()
         let provider = GeminiChatProvider(probe: GeminiProbe(http: http))

@@ -104,7 +104,7 @@ import MainDomain
         try check(client.canSubmit)
         client.submit()
         try check(client.chat.exchanges.last?.localOperation == true &&
-                  client.chat.exchanges.last?.answer.contains("не получает память MAIN") == true &&
+                  client.chat.exchanges.last?.answer.contains("Локальная память · запрос модели не отправлен") == true &&
                   ws.records == before && ws.cursor == cursor && ws.journal.map(\.id) == saved)
         client.chat.reset()
         try client.gemini.configure(key: "fixture-preview-credential")

@@ -52,6 +52,7 @@ package struct PersonalContext: Equatable, Sendable {
         fileprivate var scope: UUID?
         fileprivate var generation: Int?
         fileprivate var session: UUID?
+        fileprivate(set) var localDisplayOnly = false
 
         // The provenance label is not an authority or a model-controlled link.
         // Resolve only the exact live origin in the same workspace generation.
@@ -82,12 +83,13 @@ package struct PersonalContext: Equatable, Sendable {
     package struct ExactReply: Sendable {
         package let answer: String
         package let sources: [Source]
-        func binding(scope: UUID, generation: Int, session: UUID?) -> Self {
+        func binding(scope: UUID, generation: Int, session: UUID?, localDisplay: Bool = false) -> Self {
             var bound = sources
             for index in bound.indices {
                 bound[index].scope = scope
                 bound[index].generation = generation
                 bound[index].session = session
+                bound[index].localDisplayOnly = localDisplay
             }
             return Self(answer: answer, sources: bound)
         }
@@ -95,12 +97,14 @@ package struct PersonalContext: Equatable, Sendable {
 
     // Narrow explicit read-only memory requests. Do not match quotation,
     // hypotheticals, mixed advice/actions, or arbitrary first-person questions.
-    package static func explicitRecall(_ input: String) -> Bool {
+    package static func explicitRecall(_ input: String) -> Bool { recallTopic(input) != nil }
+
+    static func recallTopic(_ input: String) -> String? {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.contains(where: \.isNewline), q.count <= 200,
-              let subject = Intent.capture(#"^(?:что ты помнишь|что записано в памяти) (?:о|об|обо) ([\p{L}\p{N}-]+(?: [\p{L}\p{N}-]+){0,11})\??$"#, q)?.first else { return false }
+              let subject = Intent.capture(#"^(?:что ты помнишь|что записано в памяти) (?:о|об|обо) ([\p{L}\p{N}-]+(?: [\p{L}\p{N}-]+){0,11})\??$"#, q)?.first else { return nil }
         let mixed = Set("и а или но если чтобы что кто где как когда почему зачем сколько посоветуй предложи расскажи скажи ответь придумай помоги сравни напиши проверь запомни забудь сделай".split(separator: " "))
-        return mixed.isDisjoint(with: subject.normalized.split(separator: " "))
+        return mixed.isDisjoint(with: subject.normalized.split(separator: " ")) ? subject : nil
     }
 
     package static let unconfirmedRecall =
@@ -155,6 +159,41 @@ package struct PersonalContext: Equatable, Sendable {
         let result = localClarification("Найдены возможные совпадения в карточках. Это не подтверждённый ответ на вопрос. Откройте источник для сверки; запрос к модели не отправлен.",
             candidates: matches.map { ($0.0, $0.1) }, mode: .local, audience: nil)
         return .init(answer: result.clarification ?? "Откройте карточки для сверки.", sources: result.sources)
+    }
+
+    package enum LocalQuery: Sendable { case exact(String), browse(String), recall(String) }
+
+    /// The explicit local display channel is not inference context and never
+    /// leaves the Mac. It reuses evidence policy and exact saved-card text
+    /// instead of asking the selected provider to infer a personal fact.
+    static func localDisplay(_ query: LocalQuery, records: [Record], usable: [Record], now: Date) -> ExactReply {
+        switch query {
+        case .exact(let name):
+            return exactReply(name, records: records, usable: usable, mode: .local, audience: nil, now: now)
+        case .browse(let words):
+            return candidateReply(words, records: usable, mode: .local, now: now)
+        case .recall(let input):
+            guard let topic = recallTopic(input) else { return .init(answer: unconfirmedRecall, sources: []) }
+            let selected = retrieve(input, records: usable, mode: .local, now: now)
+            if let message = selected.clarification {
+                return .init(answer: message, sources: selected.sources)
+            }
+            if !selected.ids.isEmpty {
+                let allowed = authorizedRows(usable, mode: .local, audience: nil, now: now)
+                let rows = selected.ids.compactMap { id in allowed.first(where: { $0.0.id == id }) }
+                guard rows.count == selected.ids.count else { return .init(answer: unconfirmedRecall, sources: []) }
+                // Quote the facts themselves, maintaining source and
+                // confidence rather than fabricating a synthesized answer.
+                let text = rows.map { row, draft in
+                    "• " + draft.text + " · " + Intent.reference(row) + " · " + draft.confidence.rawValue
+                }.joined(separator: "\n")
+                return .init(answer: "Найдены сохранённые карточки для сверки:\n" + text + "\nЭто выдержки из локальной памяти, не проверка внешних источников.", sources: selected.sources)
+            }
+            // Topic queries sometimes have insufficient evidence for a
+            // precise answer. Browse potential cards instead of pretending
+            // the unknown fact is absent or switching provider.
+            return candidateReply(topic, records: usable, mode: .local, now: now)
+        }
     }
 
     static func exactReply(_ name: String, records: [Record], usable: [Record], mode: Mode,

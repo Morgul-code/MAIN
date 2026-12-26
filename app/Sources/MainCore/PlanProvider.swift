@@ -289,6 +289,18 @@ package struct PlanModel: Decodable, Equatable, Sendable {
                            instructions: prompt, emit: emit)
     }
 
+    package func proposeAction(_ request: ActionRequest) async throws -> String {
+        guard request.kind != .clarify, ActionRequest.classify(request.source) == request else { throw Failure.denied }
+        var result = ""
+        var oversized = false
+        try await generate([.init(role: .user, content: request.source)], instructions: request.instructions) { text in
+            if result.utf8.count + text.utf8.count > 8192 { oversized = true }
+            else if !oversized { result += text }
+        }
+        guard !oversized else { throw Failure.input }
+        return result
+    }
+
     private func generate(_ messages: [Turn], instructions: String, emit: @escaping Emit) async throws {
         guard !busy else { throw Failure.busy }
         if let problem = capabilities.problem { throw problem }

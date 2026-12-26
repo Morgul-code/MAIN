@@ -6,10 +6,14 @@ import Testing
 
 @MainActor private final class DailyGeminiTransport: Transport {
     private(set) var requests: [URLRequest] = []
+    var resultText = "Synthetic answer."
 
     func fetch(_ request: URLRequest) async throws -> Reply {
         requests.append(request)
-        return Reply(status: 200, body: Data(#"{"modelVersion":"gemini-3.5-flash-lite","candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"Synthetic answer."}]}}]}"#.utf8))
+        let content: [String: Any] = ["role": "model", "parts": [["text": resultText]]]
+        let candidate: [String: Any] = ["finishReason": "STOP", "content": content]
+        let result: [String: Any] = ["modelVersion": "gemini-3.5-flash-lite", "candidates": [candidate]]
+        return Reply(status: 200, body: try JSONSerialization.data(withJSONObject: result))
     }
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws {
         throw URLError(.unsupportedURL)
@@ -82,6 +86,51 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         main.cancelProposal()
         #expect(space.approval == nil && space.records.isEmpty && space.queue.isEmpty)
         #expect(transport.requests.isEmpty)
+    }
+
+    @Test func modelProposedActionThenLocalReceiptAndMemoryNeverEnterCloudContext() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-gemini-action-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        var saved = Draft("Синтетический проект Альфа")
+        saved.sensitivity = .device
+        _ = try await space.confirm(space.propose(.init(.remember, data: saved)))
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "/поиск проект Альфа"
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true && main.chat.exchanges.last?.sources.count == 1)
+        let source = try #require(main.chat.exchanges.last?.sources.first)
+        #expect(space.recordForSource(source, mode: .gemini, audience: nil)?.current?.text == saved.text)
+        #expect(transport.requests.isEmpty)
+        provider.allowFree(true)
+        transport.resultText = #"{"action":"create_task","title":"проверить чертёж","date":"завтра","replacement":"","duration":""}"#
+        main.chat.draft = "Слушай давай добавим мне в список дел проверить чертёж завтра"
+        main.submit()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while main.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(!main.busy)
+        let proposal = try #require(space.approval)
+        #expect(main.confirming && proposal.operation.data?.text == "проверить чертёж")
+        #expect(space.records.count == 1 && transport.requests.count == 1)
+        let request = try #require(transport.requests.first?.httpBody)
+        #expect(!String(decoding: request, as: UTF8.self).contains("Альфа"))
+        await main.commit(proposal)
+        // The synthetic server is offline; only a pending queue entry is
+        // permitted, not a fictional confirmed receipt.
+        #expect(space.queue.count == 1 && main.chat.exchanges.last?.answer.contains("Исполнение не подтверждено") == true)
+        transport.resultText = "Synthetic answer."
+        main.chat.draft = "Explain a fictional moon."
+        main.submit()
+        let after = ContinuousClock.now + .seconds(3)
+        while main.chat.streaming && ContinuousClock.now < after { try await Task.sleep(for: .milliseconds(5)) }
+        let ordinary = try #require(transport.requests.last?.httpBody)
+        #expect(transport.requests.count == 2)
+        #expect(!String(decoding: ordinary, as: UTF8.self).contains("Альфа"))
+        #expect(!String(decoding: ordinary, as: UTF8.self).contains("чертёж"))
     }
 
 }

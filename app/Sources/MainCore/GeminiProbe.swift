@@ -85,7 +85,7 @@ import FoundationNetworking
         try await sendPrompt(model: model, prompt: example.prompt, key: key, confirmedFree: confirmedFree)
     }
 
-    fileprivate func sendPrompt(model: Model, prompt: String, key: String, confirmedFree: Bool, maxOutput: Int = 512) async throws -> Result {
+    fileprivate func sendPrompt(model: Model, prompt: String, key: String, confirmedFree: Bool, maxOutput: Int = 512, responseSchema: [String: any Sendable]? = nil) async throws -> Result {
         guard confirmedFree else { throw Issue.consent }
         guard Self.isValidKey(key) else { throw Issue.invalidKey }
         guard [512, 2048].contains(maxOutput), prompt.utf8.count <= 32_000, !prompt.contains(key) else { throw Issue.invalidInput }
@@ -102,9 +102,14 @@ import FoundationNetworking
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            var config: [String: Any] = ["temperature": 0, "maxOutputTokens": maxOutput]
+            if let responseSchema {
+                config["responseMimeType"] = "application/json"
+                config["responseJsonSchema"] = responseSchema
+            }
             request.httpBody = try JSONSerialization.data(withJSONObject: [
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
-                "generationConfig": ["temperature": 0, "maxOutputTokens": maxOutput]
+                "generationConfig": config
             ])
             let response = try await http.fetch(request)
             try Task.checkCancellation()
@@ -378,6 +383,37 @@ import FoundationNetworking
     }
     func isApproved(_ prepared: Prepared) -> Bool { approved == prepared }
     package func cancelApproval() { approved = nil }
+
+    /// One explicitly submitted action-interpretation request. No previous
+    /// turns, records, account identifiers or execution results are included.
+    package func proposeAction(_ request: ActionRequest) async throws -> String {
+        guard capabilities.ready else { throw capabilities.problem ?? Failure.denied }
+        guard !busy, request.kind != .clarify, ActionRequest.classify(request.source) == request,
+              !request.prompt.contains(credential) else { throw Failure.denied }
+        approved = nil
+        let currentID = sessionID, selected = model, secret = credential
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await probe.sendPrompt(model: selected, prompt: request.prompt, key: secret,
+                confirmedFree: true, responseSchema: request.schema)
+            try Task.checkCancellation()
+            guard currentID == sessionID, selected == model, confirmed else { throw Failure.cancelled }
+            usage = result.tokens
+            return result.text
+        } catch let issue as GeminiProbe.Issue {
+            switch issue {
+            case .quota: throw Failure.geminiQuota
+            case .offline: throw Failure.offline
+            case .cancelled: throw Failure.cancelled
+            case .rejected: throw Failure.restricted
+            case .unsupported: throw Failure.unsupported
+            case .unavailable: throw Failure.geminiUnavailable
+            case .consent: throw Failure.geminiBudget
+            default: throw Failure.provider
+            }
+        }
+    }
 
     package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
         let prepared = try prepare(messages)

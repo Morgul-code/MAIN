@@ -29,7 +29,7 @@ import Observation
         guard !locked else { return }
         let account = chat.provider as? PlanProvider
         guard let workspace, let record = workspace.recordForSource(source, mode: mode, audience: account?.audience,
-                                                                        session: account?.sessionID),
+                                                                        session: account?.sessionID, confidential: confidential),
               let data = record.current else {
             actionMessage = "Источник изменился, недоступен или больше не разрешён. Сверьте актуальные записи в разделе «Память»."
             return
@@ -66,11 +66,11 @@ import Observation
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
-        if TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
-            PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil { return !chat.streaming }
+        if DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+            PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
-        if case .chat = check.interpret(chat.draft, records: workspace?.records ?? [], confidential: confidential) { return false }
+        if case .chat = check.interpret(chat.draft, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) { return false }
         return true
     }
 
@@ -79,6 +79,14 @@ import Observation
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         voice.willSubmit(question)
+        if DayBrief.isRequest(question) {
+            conversation = Conversation()
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Сводка дня недоступна в демонстрационном режиме. Запрос модели не отправлен."); return
+            }
+            chat.localReply(question, workspace.dayBrief(confidential: confidential).text)
+            return
+        }
         if TaskTriage.isRequest(question) {
             conversation = Conversation()
             guard mode != .demo, let workspace else {
@@ -116,14 +124,11 @@ import Observation
             return
         }
         if let query = PersonalContext.candidateQuery(question) {
-            // Explicit browsing never enters candidate extraction, the model,
-            // synchronization, pending operations, or conversation history.
             conversation = Conversation()
-            guard mode == .local, let workspace else {
-                chat.localReply(question, "Поиск карточек доступен только в локальном режиме. Запрос модели не отправлен.")
-                return
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, "Поиск карточек недоступен. Запрос модели не отправлен."); return
             }
-            let reply = workspace.candidateMemory(query, mode: mode)
+            let reply = workspace.localDisplayMemory(.browse(query), mode: mode, confidential: confidential)
             chat.localReply(question, reply.answer, sources: reply.sources)
             return
         }
@@ -140,36 +145,39 @@ import Observation
         }
         if let name = PersonalContext.exactQuery(question) {
             guard mode != .demo, let workspace else {
-                chat.localReply(question, "Сверка записи недоступна в демонстрационном режиме.")
-                return
+                chat.localReply(question, "Сверка записи недоступна."); return
             }
-            let account = chat.provider as? PlanProvider
-            let reply = workspace.exactMemory(name, mode: mode, audience: account?.audience, session: account?.sessionID)
+            let reply = workspace.localDisplayMemory(.exact(name), mode: mode, confidential: confidential)
             chat.localReply(question, reply.answer, sources: reply.sources)
             return
         }
         let recall = PersonalContext.explicitRecall(question)
         if recall {
-            if mode == .gemini { chat.localReply(question, "Gemini Free tier не получает память MAIN. Для поиска по личным записям выбери локальную модель."); return }
-            // A read-only recall must not enter candidate extraction or turn
-            // into a pending task edit. Without a usable model/session, make
-            // no claim that a search was performed; exact cards stay local.
             conversation = Conversation()
-            guard mode != .demo, workspace != nil, chat.canSend,
-                  !confidential || mode == .local else {
-                chat.localReply(question, PersonalContext.unconfirmedRecall)
-                return
+            guard mode != .demo, let workspace else {
+                chat.localReply(question, PersonalContext.unconfirmedRecall); return
             }
+            let reply = workspace.localDisplayMemory(.recall(question), mode: mode, confidential: confidential)
+            chat.localReply(question, reply.answer, sources: reply.sources)
+            return
         }
-        let records = workspace?.records ?? []
+        if let action = ActionRequest.classify(question), action.kind == .clarify {
+            chat.localReply(question, ActionResolver.clarification)
+            return
+        }
+        let records = workspace?.operationalRecords(confidential: confidential) ?? []
         let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
-        if !recall, !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
+        if !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
-        let intent: Intent = recall ? .chat : conversation.interpret(question, records: records, confidential: confidential)
+        let intent = conversation.interpret(question, records: records, confidential: confidential)
         switch intent {
         case .chat:
+            if let action = ActionRequest.classify(question) {
+                interpretAction(action)
+                return
+            }
             guard !confidential || mode == .local else { return }
             if mode == .gemini {
                 do {
@@ -225,6 +233,59 @@ import Observation
         }
     }
 
+    private func interpretAction(_ action: ActionRequest) {
+        let prompt = chat.draft
+        guard action.kind != .clarify else {
+            chat.localReply(prompt, ActionResolver.clarification); return
+        }
+        guard !inLab, mode != .demo, let space = workspace else {
+            chat.localReply(prompt, "Локальные действия сейчас недоступны. Ничего не изменено."); return
+        }
+        guard !confidential || mode == .local else {
+            chat.localReply(prompt, "Конфиденциальное поручение не отправлено. Уточни его локально."); return
+        }
+        guard chat.canSend else {
+            chat.localReply(prompt, "Для свободной формулировки поручения нужна подключённая модель. Можно использовать точную местную команду из /помощь."); return
+        }
+        let provider = chat.provider, route = mode, shield = confidential
+        let account = provider as? PlanProvider
+        let gemini = provider as? GeminiChatProvider
+        let session = account?.sessionID ?? gemini?.sessionID
+        let audience = account?.audience, selectedModel = provider.capabilities.model
+        let version = space.generation
+        func current() -> Bool {
+            !Task.isCancelled && workspace === space && space.generation == version &&
+                chat.provider === provider && mode == route && confidential == shield &&
+                chat.draft == prompt && account?.audience == audience &&
+                (account?.sessionID ?? gemini?.sessionID) == session &&
+                provider.capabilities.model == selectedModel
+        }
+        conversation = Conversation()
+        busy = true
+        extraction = Task {
+            defer { extraction = nil; busy = false }
+            do {
+                guard current() else { return }
+                // Exactly one interpretation request, without surrounding
+                // conversation, memory, or the task database.
+                let raw = try await provider.proposeAction(action)
+                guard current() else { return }
+                switch ActionResolver.resolve(raw, request: action,
+                        records: space.operationalRecords(confidential: shield), confidential: shield) {
+                case .propose(let operation):
+                    try space.propose(operation)
+                    pendingPrompt = prompt
+                    confirming = true
+                case .reply(let answer): chat.localReply(prompt, answer)
+                case .chat: chat.localReply(prompt, ActionResolver.clarification)
+                }
+            } catch {
+                guard current() else { return }
+                chat.localReply(prompt, Client.describe(error) + " Ничего не изменено.")
+            }
+        }
+    }
+
     func extractProposal() {
         guard chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
         let prompt = chat.draft
@@ -267,7 +328,7 @@ import Observation
         guard !locked, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         var check = conversation
-        guard case .chat = check.interpret(question, records: workspace?.records ?? [], confidential: confidential) else {
+        guard ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
             actionMessage = "Это локальная команда MAIN; она не отправляется Gemini."; return
         }
         do { geminiApproval = try chat.prepareGemini() }

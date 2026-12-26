@@ -126,9 +126,26 @@ private struct Replica: Codable {
             .binding(scope: sourceScope, generation: generation, session: nil)
     }
 
+    package func localDisplayMemory(_ query: PersonalContext.LocalQuery, mode: Mode,
+                                    confidential: Bool, now: Date = Date()) -> PersonalContext.ExactReply {
+        guard mode != .demo, !busy, approval == nil,
+              records.allSatisfy({ $0.owner == keys.owner }) else {
+            return .init(answer: "Локальная память сейчас недоступна.", sources: [])
+        }
+        let visible = operationalRecords(confidential: confidential, now: now)
+        let result = PersonalContext.localDisplay(query, records: visible, usable: visible, now: now)
+            .binding(scope: sourceScope, generation: generation, session: nil, localDisplay: true)
+        return .init(answer: "Локальная память · запрос модели не отправлен.\n" + result.answer, sources: result.sources)
+    }
+
     package func recordForSource(_ source: PersonalContext.Source, mode: Mode,
-                                 audience: String?, session: UUID? = nil, now: Date = Date()) -> Record? {
-        guard !busy, approval == nil else { return nil }
+                                 audience: String?, session: UUID? = nil, confidential: Bool = false, now: Date = Date()) -> Record? {
+        guard !busy, approval == nil, mode != .demo else { return nil }
+        if source.localDisplayOnly {
+            return source.resolve(records: operationalRecords(confidential: confidential, now: now),
+                owner: keys.owner, scope: sourceScope, generation: generation,
+                mode: .local, audience: nil, session: nil, now: now)
+        }
         return source.resolve(records: usableRecords, owner: keys.owner, scope: sourceScope,
                               generation: generation, mode: mode, audience: audience, session: session, now: now)
     }
@@ -261,6 +278,38 @@ private struct Replica: Codable {
     package var usableRecords: [Record] {
         UsableEvidence.rows(records, owner: keys.owner, queued: Set(queue.map { $0.operation.target }),
                             grants: grants, connected: connected, now: Date())
+    }
+
+    /// Confirmed local records for conversational tools. No cloud audience
+    /// is needed to show the owner's data on their own Mac. Completed tasks
+    /// may be reopened, but never include an unconfirmed pending version.
+    package func operationalRecords(confidential: Bool, now: Date = Date()) -> [Record] {
+        let all = records
+        guard all.allSatisfy({ $0.owner == keys.owner }),
+              Set(all.map(\.id)).count == all.count else { return [] }
+        let queued = Set(queue.map { $0.operation.target })
+        func permitted(_ row: Record) -> Bool {
+            guard let d = row.current, (d.isTask ? grants.tasks : grants.memory),
+                  !grants.blockedContext.contains(d.category), !queued.contains(row.id),
+                  !confidential || d.sensitivity == .device else { return false }
+            return true
+        }
+        let active = UsableEvidence.rows(all, owner: keys.owner, queued: queued, grants: grants,
+                                         connected: connected, now: now).filter(permitted)
+        let done = all.filter { row in
+            guard permitted(row), let d = row.current, d.isTask, d.done,
+                  d.confidence != .outdated, d.confidence != .disputed,
+                  d.review.map({ $0 > now }) ?? true, d.derivedFrom.isEmpty,
+                  d.booking?.related == nil, connected || d.sensitivity == .device,
+                  (try? d.validate()) != nil else { return false }
+            return true
+        }
+        return active + done
+    }
+
+    package func dayBrief(confidential: Bool, now: Date = Date()) -> DayBrief {
+        let visible = operationalRecords(confidential: confidential, now: now)
+        return DayBrief.make(visible, available: connected || !visible.isEmpty, now: now)
     }
 
     package func taskTriage(confidential: Bool = false, now: Date = Date()) -> TaskTriage {

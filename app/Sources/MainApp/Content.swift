@@ -391,7 +391,7 @@ struct Content: View {
                     if main.gemini.hasKey && !main.gemini.confirmed {
                         Button("Разрешить Free tier…") { main.openSettings() }.buttonStyle(.link)
                     }
-                    Text("Gemini Free tier · без памяти MAIN")
+                    Text("Gemini Free tier · память только на Mac")
                     if let usage = main.gemini.usage { Text("· последний запрос: \(usage) токенов") }
                 } else if main.mode == .demo {
                     Text("Демо без ИИ")

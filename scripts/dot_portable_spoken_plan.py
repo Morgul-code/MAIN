@@ -14,7 +14,8 @@ with tempfile.TemporaryDirectory(prefix="main-spoken-plan-") as name:
     prepare(work)
     support = work / "core" / "Support.swift"
     support.write_text(support.read_text().split("package enum Intent {", 1)[0])
-    for name in ("Commands", "Conversation", "Planner", "Modules", "ActivityLanguage", "ReadOnlyChecks"):
+    for name in ("Commands", "Conversation", "Planner", "Modules", "ActivityLanguage", "ReadOnlyChecks", "ActionRequest", "ActionResolver", "DayBrief"):
         shutil.copyfile(CORE / (name + ".swift"), work / "core" / (name + ".swift"))
-    shutil.copyfile(TESTS / "SpokenPlanTests.swift", work / "tests" / "SpokenPlanTests.swift")
-    subprocess.run(["swift", "test", "--jobs", "3", "--filter", "SpokenPlanTests", *sys.argv[1:]], cwd=work, check=True)
+    for name in ("SpokenPlanTests", "ActionResolverTests", "LocalDisplayTests", "DayBriefTests"):
+        shutil.copyfile(TESTS / (name + ".swift"), work / "tests" / (name + ".swift"))
+    subprocess.run(["swift", "test", "--jobs", "3", "--filter", "SpokenPlanTests|ActionResolverTests|LocalDisplayTests|DayBriefTests", *sys.argv[1:]], cwd=work, check=True)
