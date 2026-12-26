@@ -85,3 +85,39 @@ with the exact outgoing review optionally available via an eye button or
 mandatory-review toggle. The one-use approval is still bound to the exact
 request. This changes the earlier consent UX criterion with the owner;
 private data admission and automatic memory prohibition remain unchanged.
+
+## Named chats and automatic local memory
+
+Owner clarified that both external providers and the local model must
+participate in MAIN's own history and memory, without confirming every
+individual memory save. First implementation:
+
+- The encrypted chat archive supports titles, local text search, resuming
+  after restart, and updating the same chat rather than duplicating it.
+  The original 30-day, 20-chat and 4 MB limits continue. A resume is an
+  explicit UI action, restricted to the same mode and ChatGPT registration;
+  it makes no provider request until the next deliberate send. The next
+  send has the normal bounded context. No automatic replay after startup.
+- A separate explicit once-only local-profile **Автопамять** setting defaults
+  off. Once enabled, after any provider successfully answers an ordinary new
+  message, MAIN can save one unambiguous exact first-person statement from
+  that user message as a fact, goal, routine or preference, without a
+  per-record approval. It is not a model-generated inference. No extra
+  cloud request is made. Conservative patterns exclude questions, quoted or
+  hypothetical speech, corrections, obvious secrets, finance, health,
+  relationship and sport/medical details, tasks and instructions. Ambiguous
+  or unsupported forms are skipped; this is not yet a general semantic
+  extractor or PII detector.
+- Auto records are created only in the encrypted **device-only** replica,
+  honor existing category write/context restrictions, reject exact
+  duplicates, and are not sent to ChatGPT/Gemini. Local retrieval may use
+  them. Explicit edits/deletes continue to go through the existing
+  confirmation path. Private/shield, network lab, disabled permission,
+  failed responses and ordinary model output never create auto records.
+  History shows an unobtrusive receipt only when a record was actually
+  saved; journal and memory views have autoselected-record filters.
+- Next: a stronger model-assisted proposer for richer multi-sentence
+  facts, contradiction resolution and user-approved sharing of specific
+  local context across providers. Do not equate history/automatic memory
+  availability with verified search accuracy or admission of real private
+  profiles. Existing memory quality and security gates remain open.

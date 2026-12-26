@@ -245,6 +245,11 @@ struct Content: View {
                                         Label(proof.label, systemImage: "checkmark.seal.fill")
                                             .font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
                                     }
+                                    if item.automaticallyRemembered {
+                                        Label("Запомнено на Mac", systemImage: "bookmark.fill")
+                                            .font(.caption).foregroundStyle(Theme.secondary)
+                                            .help("Автопамять: запись из вашей фразы доступна для изменения в разделе «Память».")
+                                    }
                                     if let coverage = item.searchCoverage {
                                         Label(coverage.label, systemImage: coverage == .hybrid ? "magnifyingglass" : "exclamationmark.triangle")
                                             .font(.caption).foregroundStyle(coverage == .hybrid ? Theme.secondary : Theme.warning)

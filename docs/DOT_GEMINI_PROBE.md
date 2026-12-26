@@ -229,3 +229,14 @@ no automatic transmission of local memory, no automatic retries and
 Free-tier handling are unchanged. This adjusts the independent audit's
 mandatory-review criterion at the owner's request, not the storage or
 personal-data acceptance gate.
+
+## Named chats and automatic local memory
+
+After explicit local history save, use History to name, search, or continue
+a saved conversation. Resume itself sends nothing and preserves the same
+mode/registration. Next send can include up to four previous eligible
+pairs; review is optional under the existing session agreement. MAIN's
+local **Автопамять** switch authorizes conservative, device-only saving of
+exact new user statements after any successful ordinary reply, not values
+invented by Gemini. This uses no additional external request, and the
+origin is visible in the journal. No auto record is passed to the cloud.

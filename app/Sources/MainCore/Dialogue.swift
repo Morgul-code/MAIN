@@ -66,6 +66,7 @@ package struct Exchange: Identifiable, Equatable, Sendable {
     package var searchCoverage: PersonalContext.SearchCoverage? = nil
     package var firstDeltaMS: Int?
     package var withheld = false
+    package var automaticallyRemembered = false
     var registration: String?
     var session: UUID?
     package var receipt: ActionReceipt?
@@ -174,6 +175,7 @@ enum Persona {
     private static func providerSession(_ provider: any AIProvider) -> UUID? {
         (provider as? PlanProvider)?.sessionID ?? (provider as? GeminiChatProvider)?.sessionID
     }
+    package private(set) var restoredTitle: String?
     package var streaming: Bool { exchanges.last?.state == .streaming }
     package var canSend: Bool {
         !streaming && provider.capabilities.ready && (1...4000).contains(trimmed.count)
@@ -185,8 +187,31 @@ enum Persona {
         (provider as? GeminiChatProvider)?.cancelApproval()
         exchanges.removeAll()
         conversationID = UUID()
+        restoredTitle = nil
         draft = ""
         if let next { provider = next }
+    }
+
+    // Called only by Workspace after local archive lookup and explicit
+    // confirmation in the UI. Reopening does not call a model. The user
+    // must submit another message; ordinary context remains bounded.
+    func resume(_ entry: SavedDialogue, now: Date) throws {
+        guard !streaming, provider.capabilities.ready, provider.capabilities.mode != .demo,
+              entry.expires > now, entry.mode == provider.capabilities.mode.rawValue,
+              entry.audience == registration, (1...40).contains(entry.messages.count),
+              entry.messages.allSatisfy({
+                  !$0.question.isEmpty && !$0.answer.isEmpty &&
+                  $0.question.utf8.count + $0.answer.utf8.count < 64_000 &&
+                  !Self.unsupportedReceipt($0.answer)
+              }) else { throw Failure.denied }
+        reset()
+        conversationID = entry.id
+        restoredTitle = entry.displayTitle
+        let owner = registration, currentSession = session
+        exchanges = entry.messages.map {
+            Exchange(prompt: $0.question, answer: $0.answer, state: .complete,
+                     registration: owner, session: currentSession)
+        }
     }
 
     package func stop() {
@@ -203,6 +228,12 @@ enum Persona {
         exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true,
                                   contextCount: sources.count, sources: sources, searchCoverage: searchCoverage, receipt: receipt))
         draft = ""
+    }
+
+    package func markAutomaticallyRemembered(_ id: UUID) {
+        guard let index = exchanges.firstIndex(where: { $0.id == id }),
+              exchanges[index].state == .complete, !exchanges[index].localOperation else { return }
+        exchanges[index].automaticallyRemembered = true
     }
 
     package func invalidatePersonalContext() {
@@ -282,7 +313,7 @@ enum Persona {
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
         let priorCount = exchanges.count
         exchanges.removeAll { ($0.registration != nil || $0.session != nil) && ($0.registration != owner || $0.session != currentSession) }
-        if exchanges.count != priorCount { conversationID = UUID() }
+        if exchanges.count != priorCount { conversationID = UUID(); restoredTitle = nil }
         let current = Exchange(prompt: trimmed, contextCount: personal.ids.count, sources: personal.sources, searchCoverage: personal.searchCoverage, registration: owner, session: currentSession)
         var context = ordinaryContext()
         if !personal.payload.isEmpty {

@@ -11,6 +11,27 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     package let messages: [Pair]
     let mode: String
     let audience: String?
+    package private(set) var title: String?
+    package var displayTitle: String {
+        if let title, !title.isEmpty { return title }
+        return String((messages.first?.question ?? "Диалог").prefix(80))
+    }
+    package func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty || displayTitle.localizedCaseInsensitiveContains(q) ||
+            messages.contains { $0.question.localizedCaseInsensitiveContains(q) || $0.answer.localizedCaseInsensitiveContains(q) }
+    }
+    func renamed(_ name: String) throws -> Self {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...80).contains(clean.count), !clean.contains(where: \.isNewline) else { throw DomainError.invalid }
+        var copy = self
+        copy.title = clean
+        return copy
+    }
+    func sameText(as other: Self) -> Bool {
+        mode == other.mode && audience == other.audience && messages.count == other.messages.count &&
+            zip(messages, other.messages).allSatisfy { a, b in a.question == b.question && a.answer == b.answer }
+    }
     package var expires: Date { saved.addingTimeInterval(30 * 86400) }
 
     @MainActor package static func eligible(_ dialogue: Dialogue, confidential: Bool) -> [Pair] {
@@ -23,7 +44,7 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
-    @MainActor init(dialogue: Dialogue, confidential: Bool, now: Date, id: UUID = UUID()) throws {
+    @MainActor init(dialogue: Dialogue, confidential: Bool, now: Date, id: UUID = UUID(), title: String? = nil) throws {
         let eligible = Self.eligible(dialogue, confidential: confidential)
         let route = dialogue.provider.capabilities.mode
         let identity = (dialogue.provider as? PlanProvider)?.audience
@@ -33,5 +54,6 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
         messages = eligible
         mode = route.rawValue
         audience = identity
+        self.title = title
     }
 }

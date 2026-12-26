@@ -161,7 +161,8 @@ import Observation
             }
         }
         let records = workspace?.records ?? []
-        if !recall, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
+        let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
+        if !recall, !autoEligible, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
@@ -292,17 +293,25 @@ import Observation
 
     private func sendQuestion(_ context: PersonalContext) {
         let session = chat.conversationID, selected = chat.provider, space = workspace
-        guard let request = chat.send(personal: context) else { return }
+        guard let request = chat.send(personal: context), let sentID = chat.exchanges.last?.id else { return }
         Task {
             await request.value
-            guard chat.conversationID == session, chat.provider === selected, !chat.streaming else { return }
-            if mode == .cloud, case let .failed(failure) = chat.exchanges.last?.state,
-               [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) {
-                fallback = failure.message
-            }
-            if case .complete = chat.exchanges.last?.state, let space, workspace === space {
-                do { try space.autoArchive(chat, confidential: confidential) }
-                catch { archiveMessage = Client.describe(error); actionMessage = "Диалог не сохранён автоматически. Проверьте раздел истории." }
+            guard chat.conversationID == session, chat.provider === selected,
+                  let completed = chat.exchanges.first(where: { $0.id == sentID }) else { return }
+            if mode == .cloud, chat.exchanges.last?.id == sentID, case let .failed(failure) = completed.state,
+               [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) { fallback = failure.message }
+            if completed.state == .complete, let space, workspace === space {
+                if !completed.localOperation {
+                    do {
+                        if try space.autoRemember(completed.prompt, confidential: confidential) {
+                            chat.markAutomaticallyRemembered(sentID)
+                        }
+                    } catch { actionMessage = "Автопамять не сохранена: " + Client.describe(error) }
+                }
+                if !chat.streaming {
+                    do { try space.autoArchive(chat, confidential: confidential) }
+                    catch { archiveMessage = Client.describe(error); actionMessage = "Диалог не сохранён автоматически. Проверьте раздел истории." }
+                }
             }
         }
     }

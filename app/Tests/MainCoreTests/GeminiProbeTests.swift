@@ -3,6 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 import Testing
+#if os(macOS)
+import MainDomain
+#endif
 @testable import MainCore
 
 @MainActor private final class GeminiMock: Transport {
@@ -347,6 +350,33 @@ import Testing
         let second=try #require(dialogue.send()); await second.value
         let body=try #require(http.requests.last?.httpBody)
         #expect(!String(decoding:body,as:UTF8.self).contains("fictional moon"))
+    }
+    @Test func geminiArchiveResumesLocallyAndOnlySendsAfterExplicitNewRequest() async throws {
+        let lab=Lab(), http=GeminiMock(), provider=GeminiChatProvider(probe:GeminiProbe(http:http))
+        defer { lab.clean() }
+        let ws=try lab.workspace(lab.server())
+        try provider.configure(key:key); provider.allowFree(true)
+        let chat=Dialogue(provider)
+        chat.draft="Explain a fictional moon."
+        try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP","content":["role":"model","parts":[["text":"Fictional answer."]]]]]])
+        try chat.approveGemini(chat.prepareGemini())
+        await chat.send()?.value
+        try ws.archive(chat,confidential:false)
+        let id=chat.conversationID
+        let stored=try #require(ws.history(for:chat,confidential:false).first)
+        #expect(stored.messages.count == 1)
+        let reopened=try lab.workspace(lab.server()), resumed=Dialogue(provider)
+        try reopened.resumeDialogue(id,chat:resumed,confidential:false)
+        #expect(http.requests.count == 1 && resumed.conversationID == id)
+        resumed.draft="And the color?"
+        #expect(resumed.send() == nil && http.requests.count == 1)
+        let preview=try resumed.prepareGemini()
+        #expect(preview.prompt.contains("Explain a fictional moon.") && preview.prompt.contains("And the color?"))
+        try resumed.approveGemini(preview)
+        try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP","content":["role":"model","parts":[["text":"Blue."]]]]]])
+        await resumed.send()?.value
+        try reopened.archive(resumed,confidential:false)
+        #expect(reopened.history(for:resumed,confidential:false).first?.messages.count == 2 && http.requests.count == 2)
     }
     #endif
 }

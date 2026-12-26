@@ -51,6 +51,7 @@ private struct Replica: Codable {
     var geminiLoadSavedKey: Bool?
     var geminiPreviewEverySend: Bool?
     var autoArchiveChat: Bool?
+    var autoRememberOrdinary: Bool?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -158,6 +159,7 @@ private struct Replica: Codable {
     package var geminiLoadSavedKey: Bool { replica.geminiLoadSavedKey ?? false }
     package var geminiPreviewEverySend: Bool { replica.geminiPreviewEverySend ?? false }
     package var autoArchiveChat: Bool { replica.autoArchiveChat ?? false }
+    package var autoRememberOrdinary: Bool { replica.autoRememberOrdinary ?? false }
     package var lastSync: Date? { replica.lastSync }
     package var queue: [PendingWrite] { replica.pending }
     package var grants: Grants { replica.grants }
@@ -203,6 +205,35 @@ private struct Replica: Codable {
         var copy = replica
         copy.autoArchiveChat = enabled
         try persist(copy)
+    }
+
+    package func setAutoRememberOrdinary(_ enabled: Bool) throws {
+        guard !busy, approval == nil, !networked else { throw DomainError.pending }
+        var copy = replica
+        copy.autoRememberOrdinary = enabled
+        try persist(copy)
+    }
+
+    /// The owner's durable local opt-in authorizes only a new device-only
+    /// memory from the exact latest user statement. No remote commit path
+    /// or model-supplied mutation is involved. No revisions/deletions.
+    @discardableResult package func autoRemember(_ source: String, confidential: Bool, now: Date = Date()) throws -> Bool {
+        guard autoRememberOrdinary, !confidential, !networked, !busy, approval == nil,
+              let draft = AutomaticMemory.candidate(source, now: now),
+              grants.memory, !grants.blockedWrites.contains(draft.category) else { return false }
+        guard !records.contains(where: {
+            $0.current?.kind == draft.kind && $0.current?.text.normalized == draft.text.normalized
+        }) else { return false }
+        let op = Mutation(.remember, data: draft, origin: .automaticMemory)
+        var projected = state(for: op)
+        let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
+        try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants, key: keys.service, now: now)
+        projected.records.removeAll { $0.current?.rules != nil }
+        var copy = replica
+        copy.personal = projected
+        try persist(copy)
+        generation += 1
+        return true
     }
 
     package func useCloudOnLaunch(_ enabled: Bool) throws {
@@ -589,14 +620,7 @@ private struct Replica: Codable {
 
     package func archive(_ chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
         guard !busy, approval == nil else { throw DomainError.pending }
-        let entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now)
-        var copy = replica
-        let kept = (copy.history ?? []).filter { $0.expires > now }
-        guard !kept.contains(where: { $0.messages == entry.messages }) else { throw DomainError.duplicate }
-        let updated = [entry] + kept
-        guard updated.count <= 20, try Codec.encode(updated).count <= 4_000_000 else { throw DomainError.limit }
-        copy.history = updated
-        try persist(copy)
+        try updateArchive(chat, confidential: confidential, now: now, duplicateIsError: true)
     }
 
     // Explicit opt-in; archive updated in place for one in-memory conversation.
@@ -604,13 +628,45 @@ private struct Replica: Codable {
     package func autoArchive(_ chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
         guard autoArchiveChat, !confidential, !busy, approval == nil,
               !SavedDialogue.eligible(chat, confidential: confidential).isEmpty else { return }
-        let entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID)
+        try updateArchive(chat, confidential: confidential, now: now, duplicateIsError: false)
+    }
+
+    private func updateArchive(_ chat: Dialogue, confidential: Bool, now: Date, duplicateIsError: Bool) throws {
         var copy = replica
-        let kept = (copy.history ?? []).filter { $0.expires > now && $0.id != entry.id }
+        let all = (copy.history ?? []).filter { $0.expires > now }
+        let existing = all.first { $0.id == chat.conversationID }
+        if let existing, !history(for: chat, confidential: confidential, now: now).contains(where: { $0.id == existing.id }) {
+            throw DomainError.forbidden
+        }
+        let entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID,
+                                      title: existing?.title)
+        if let existing, entry.sameText(as: existing) {
+            if duplicateIsError { throw DomainError.duplicate }
+            return
+        }
+        // Never overwrite another conversation. Existing expired ids are not reused.
+        let kept = all.filter { $0.id != entry.id }
         let updated = [entry] + kept
         guard updated.count <= 20, try Codec.encode(updated).count <= 4_000_000 else { throw DomainError.limit }
         copy.history = updated
         try persist(copy)
+    }
+
+    package func renameDialogue(_ id: UUID, name: String, chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
+        guard !busy, approval == nil,
+              let entry = history(for: chat, confidential: confidential, now: now).first(where: { $0.id == id })
+        else { throw DomainError.forbidden }
+        var copy = replica
+        guard let index = copy.history?.firstIndex(where: { $0.id == id }) else { throw DomainError.missing }
+        copy.history?[index] = try entry.renamed(name)
+        try persist(copy)
+    }
+
+    package func resumeDialogue(_ id: UUID, chat: Dialogue, confidential: Bool, now: Date = Date()) throws {
+        guard !busy, approval == nil, !confidential,
+              let entry = history(for: chat, confidential: confidential, now: now).first(where: { $0.id == id })
+        else { throw DomainError.forbidden }
+        try chat.resume(entry, now: now)
     }
 
     package func removeDialogue(_ id: UUID, chat: Dialogue, confidential: Bool) throws {

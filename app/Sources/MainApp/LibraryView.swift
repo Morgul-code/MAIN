@@ -6,6 +6,7 @@ struct LibraryView: View {
     @Bindable var main: Client
     @Bindable var panel: LibraryModel
     let space: Workspace
+    @State private var autoJournalOnly = false
 
     var body: some View {
         Group {
@@ -75,6 +76,16 @@ struct LibraryView: View {
                         .textFieldStyle(.roundedBorder)
                     Button { panel.start(nil, confidential: main.confidential) } label: { Image(systemName: "plus") }
                         .help("Добавить запись").accessibilityLabel("Добавить")
+                }
+                if panel.section == .memories {
+                    Toggle("Автопамять · только Mac", isOn: Binding(
+                        get: { space.autoRememberOrdinary }, set: { enabled in
+                            do { try space.setAutoRememberOrdinary(enabled) }
+                            catch { panel.message = Client.describe(error) }
+                        }
+                    )).disabled(main.confidential || space.networked)
+                    .help("Сохраняет только явные факты, цели и предпочтения из новых завершённых диалогов. Без отправки записей в облако и без подтверждения каждой записи.")
+                    Button("Показать автозаписи") { panel.search = "Автопамять" }.buttonStyle(.link)
                 }
                 if panel.section == .jobs {
                     CareerFilters(panel: panel)
@@ -249,7 +260,8 @@ struct LibraryView: View {
                 Text("Журнал действий").font(.title2.bold())
                 Text("До 200 событий. Содержимое записей и переписки здесь не хранится.")
                     .foregroundStyle(Theme.secondary)
-                ForEach(space.journal) { event in
+                Toggle("Только автопамять", isOn: $autoJournalOnly)
+                ForEach(space.journal.filter { !autoJournalOnly || $0.origin == .automaticMemory }) { event in
                     HStack {
                         Text(Intent.dateText(event.timestamp)).font(.caption)
                         Text(event.verb.rawValue).frame(width: 148, alignment: .leading)

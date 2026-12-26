@@ -157,3 +157,41 @@ package enum CandidateReader {
         return try decode(raw, source: source, confidential: confidential)
     }
 }
+
+
+/// Conservative first pass: exact, singular statements by the user only.
+/// Works for all providers without another network request or model output.
+package enum AutomaticMemory {
+    package static func candidate(_ source: String, now: Date = Date()) -> Draft? {
+        let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = text.normalized
+        guard (8...240).contains(text.count), CandidateReader.permissible(text),
+              !Conversation.clean(text).contains(where: { ".!?;:\"«»@".contains($0) || $0.isNumber }),
+              Intent.capture(#"\b(?:секрет|ключ|код|паспорт|адрес|телефон|карта|банковск|пин|парол|сайт|ссылка|https|медицин|болезн|лекарств|диагноз|здоровь|самочувств|тревог|настроен|кредит|долг|зарплат|бюджет|доход|расход|семь[яией]|отношени|трениров|нагрузк|восстановлен|теперь|раньше|больше|перестал|изменил|передумал|удали|забудь)\w*\b"#, q) == nil
+        else { return nil }
+
+        let kind: Kind, category: MemoryCategory
+        if Intent.capture(#"^(?:я предпочитаю|я люблю|мне нравится|мне удобнее|мне комфортнее|мне проще|мне легче)\s+\S+"#, q) != nil {
+            kind = .preference; category = .values
+        } else if Intent.capture(#"^(?:моя цель|я хочу научиться|я хочу освоить)\s+\S+"#, q) != nil {
+            kind = .goal; category = .general
+        } else if Intent.capture(#"^(?:я обычно|я регулярно|я привык[ла]*|моя привычка)\s+\S+"#, q) != nil {
+            kind = .fact; category = .routine
+        } else if Intent.capture(#"^(?:я учусь|я изучаю|я специализируюсь)\s+\S+"#, q) != nil {
+            kind = .fact; category = .education
+        } else if Intent.capture(#"^(?:я работаю над|мой основной проект)\s+\S+"#, q) != nil {
+            kind = .fact; category = .projects
+        } else { return nil }
+
+        var draft = Draft(Conversation.clean(text), kind: kind)
+        draft.category = category
+        draft.sensitivity = .device
+        draft.localContext = true
+        draft.audience = nil
+        draft.confidence = .reported
+        draft.source = "Автопамять · точная фраза владельца"
+        draft.observed = now
+        guard (try? draft.validate()) != nil else { return nil }
+        return draft
+    }
+}

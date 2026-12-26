@@ -121,6 +121,14 @@ package enum PolicyEngine {
                   d.booking?.type == .fixed, d.booking?.related == nil, d.booking?.after == nil,
                   !d.done, d.sensitivity == .ordinary else { throw DomainError.forbidden }
         }
+        if op.origin == .automaticMemory {
+            guard op.verb == .remember, let d = op.data, [.fact, .goal, .preference].contains(d.kind),
+                  d.sensitivity == .device, d.audience == nil, d.localContext,
+                  d.confidence == .reported, d.derivedFrom.isEmpty, d.booking == nil,
+                  d.due == nil, !d.done, d.course == nil, d.vacancy == nil, d.training == nil, d.rules == nil,
+                  ![.finance, .feelings, .relationships, .sport].contains(d.category)
+            else { throw DomainError.forbidden }
+        }
         if op.origin == .model {
             guard op.verb.creating, let d = op.data, [.task, .fact, .goal, .preference].contains(d.kind),
                   d.audience == nil, !d.localContext, d.confidence == .reported, d.derivedFrom.isEmpty,

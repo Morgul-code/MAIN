@@ -4,11 +4,18 @@ import MainCore
 struct ArchiveView: View {
     @Bindable var main: Client
     let space: Workspace
-    var entries: [SavedDialogue] { space.history(for: main.chat, confidential: main.confidential) }
+    @State private var search = ""
+    @State private var renameTarget: UUID?
+    @State private var renameText = ""
+    @State private var renaming = false
+    @State private var resumeTarget: UUID?
+    @State private var resuming = false
+    var entries: [SavedDialogue] { space.history(for: main.chat, confidential: main.confidential).filter { $0.matches(search) } }
+    private var selected: SavedDialogue? { entries.first(where: { $0.id == main.selectedDialogue }) ?? entries.first }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Сохранённые диалоги").font(.title2.bold())
+                Text("История чатов").font(.title2.bold())
                 Text(main.mode.rawValue).foregroundStyle(Theme.secondary)
                 Spacer()
                 Button("Сохранить текущий…") { main.savingHistory = true }
@@ -24,11 +31,15 @@ struct ArchiveView: View {
                     } catch { main.archiveMessage = Client.describe(error) }
                 }
             )).disabled(main.confidential || main.locked)
-            Text("Архив остаётся на Mac на 30 дней, максимум 20 бесед. Виден только текущий режим и регистрация ChatGPT. Архив Gemini принадлежит локальному профилю, не API-ключу. Архив не используется моделью.")
+            Text("История хранится на Mac 30 дней, максимум 20 бесед. Сохраняются обычные завершённые ответы. Контекст не передаётся модели, пока вы явно не продолжите чат.")
                 .font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(alignment: .top, spacing: 16) {
-                ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Поиск по чатам", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                    Text("\(entries.count) бесед").font(.caption).foregroundStyle(Theme.secondary)
+                    ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(entries) { entry in
                             Button {
@@ -37,16 +48,29 @@ struct ArchiveView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(Intent.dateText(entry.saved)).font(.caption).foregroundStyle(Theme.accent)
-                                    Text(verbatim: entry.messages.first?.question ?? "").lineLimit(3).multilineTextAlignment(.leading)
+                                    Text(verbatim: entry.displayTitle).font(.callout.weight(.medium)).lineLimit(3).multilineTextAlignment(.leading)
                                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                                    .background(selected?.id == entry.id ? Theme.accent.opacity(0.13) : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
                             }.buttonStyle(.plain)
                         }
                     }
-                }.frame(width: 210)
+                    }
+                }.frame(width: 230)
                 Divider()
-                if let entry = entries.first(where: { $0.id == main.selectedDialogue }) ?? entries.first {
+                if let entry = selected {
                     VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text(verbatim: entry.displayTitle).font(.headline).lineLimit(2)
+                            Spacer()
+                            Button {
+                                renameTarget = entry.id; renameText = entry.displayTitle; renaming = true
+                            } label: { Image(systemName: "pencil") }
+                            .help("Переименовать чат")
+                            Button("Продолжить") {
+                                resumeTarget = entry.id; resuming = true
+                            }.disabled(!main.chat.provider.capabilities.ready || main.locked)
+                            .help("Восстановить чат локально; последующие запросы могут включать предыдущие реплики")
+                        }
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(entry.messages) { item in
@@ -67,7 +91,7 @@ struct ArchiveView: View {
                         }
                     }
                 } else {
-                    Text("Нет сохранённых бесед. Обычный диалог можно сохранить после ответа модели.")
+                    Text(search.isEmpty ? "Нет сохранённых бесед. Включите автосохранение или сохраните текущий чат." : "Ничего не найдено.")
                         .foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -84,6 +108,37 @@ struct ArchiveView: View {
             }
         } message: {
             Text("Войдут обычные завершённые ответы и ваши вопросы из последних 40 обменов. Команды, персонализированные ответы и приватные диалоги исключены. Срок хранения — 30 дней.")
+        }
+        .alert("Название чата", isPresented: $renaming) {
+            TextField("Название", text: $renameText)
+            Button("Отмена", role: .cancel) { renameTarget = nil }
+            Button("Сохранить") {
+                guard let id = renameTarget else { return }
+                do {
+                    try space.renameDialogue(id, name: renameText, chat: main.chat, confidential: main.confidential)
+                    main.selectedDialogue = id
+                    main.archiveMessage = "Название сохранено."
+                } catch { main.archiveMessage = Client.describe(error) }
+                renameTarget = nil
+            }
+        } message: { Text("До 80 символов. Название хранится только локально.") }
+        .alert("Продолжить этот чат?", isPresented: $resuming) {
+            Button("Отмена", role: .cancel) { resumeTarget = nil }
+            Button("Продолжить") {
+                guard let id = resumeTarget else { return }
+                do {
+                    // Avoid discarding the active chat if autosave was explicitly enabled.
+                    try space.autoArchive(main.chat, confidential: main.confidential)
+                    try space.resumeDialogue(id, chat: main.chat, confidential: main.confidential)
+                    main.conversation = Conversation()
+                    main.selectedDialogue = nil
+                    main.archiveMessage = nil
+                    main.historyOpen = false
+                } catch { main.archiveMessage = Client.describe(error) }
+                resumeTarget = nil
+            }
+        } message: {
+            Text("Текущий черновик и несохранённая переписка будут заменены. Восстановление не отправляет запрос. При следующей отправке выбранная модель может получить до четырёх предыдущих пар реплик из этого чата. Для Gemini используйте только неперсональный текст.")
         }
         .alert("Удалить сохранённую беседу?", isPresented: $main.deletingHistory) {
             Button("Отмена", role: .cancel) {}

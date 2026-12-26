@@ -56,6 +56,7 @@ package enum Priority: String, Codable, CaseIterable, Sendable {
 package enum Origin: String, Codable, Sendable {
     case integration = "Тестовая интеграция"
     case model = "Предложение ИИ"
+    case automaticMemory = "Автопамять"
     case editor = "Редактор", dialogue = "Диалог", profile = "Импорт", queue = "Очередь"
 }
 
