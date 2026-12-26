@@ -89,6 +89,7 @@ private struct Replica: Codable {
     private let cache: URL
     private let cipher: Cipher
     private let server: any ServerConnection
+    @ObservationIgnored private var localObservationHost: LocalObservationHost?
     private var replica: Replica
     package var networked: Bool { server.networked }
     package var cursor: Int { replica.canonical.cursor }
@@ -1235,6 +1236,80 @@ private struct Replica: Codable {
             return true
         }
         return active + done
+    }
+
+    /// Manual observation dashboard; no connector, model or scheduling calls.
+    package var localObservationAvailable: Bool { !networked && !busy && approval == nil && grants.tasks }
+
+    private func observationHost() throws -> LocalObservationHost {
+        guard !networked else { throw ObservationIssue.denied }
+        if let localObservationHost { return localObservationHost }
+        let host = try LocalObservationHost(directory: cache.deletingLastPathComponent(), keys: keys)
+        localObservationHost = host
+        return host
+    }
+
+    package func localObservationPage(confidential: Bool, now: Date = Date()) async throws -> LocalObservationPage {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let version = generation
+        let host = try observationHost()
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == host.scope } ??
+            .init(scope: host.scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        // Display retained events only when their exact current permitted
+        // metadata still matches. Viewing cannot ingest or update the journal.
+        var entries: [ObservationJournalEntry] = []
+        if status.health != .disabled && localObservationAvailable {
+            let permitted = Set(try host.project(operationalRecords(confidential: false, now: now), now: now).map(\.id))
+            entries = journal.entries.filter { $0.event.scope == host.scope && permitted.contains($0.event.id) }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) },
+            processedIDs: pending)
+        return .init(status: status, entries: entries, attention: attention,
+            profile: navigationIdentity, generation: version)
+    }
+
+    package func localObservationCurrent(_ page: LocalObservationPage, confidential: Bool) -> Bool {
+        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation
+    }
+
+    package func enableLocalObservation(confidential: Bool) async throws {
+        guard !confidential, localObservationAvailable else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        if await host.service.status(host.scope).health == .disabled {
+            _ = try await host.service.enable(scope: host.scope, kinds: LocalObservationHost.kinds)
+        }
+    }
+
+    package func disableLocalObservation(confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disable(scope: host.scope)
+    }
+
+    package func refreshLocalObservation(confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
+        guard !confidential, localObservationAvailable else { throw ObservationIssue.denied }
+        let version = generation
+        let host = try observationHost()
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == host.scope }),
+              localObservationAvailable, generation == version, !Task.isCancelled else { throw ObservationIssue.denied }
+        // Only this explicit refresh reads and journals the live snapshot.
+        let events = try host.project(operationalRecords(confidential: false, now: now), now: now)
+        let result = try await host.service.replaceLocalTasks(events, grant: grant, now: now)
+        guard generation == version, localObservationAvailable else { throw ObservationIssue.staleGrant }
+        return result
+    }
+
+    package func acknowledgeLocalObservation(_ ids: Set<UUID>, page: LocalObservationPage,
+                                               confidential: Bool) async throws {
+        guard localObservationAvailable, localObservationCurrent(page, confidential: confidential),
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.acknowledge(ids)
     }
 
     /// Snapshot bound to this live Workspace, permission state and generation.
