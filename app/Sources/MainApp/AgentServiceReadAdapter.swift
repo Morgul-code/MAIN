@@ -51,14 +51,14 @@ import MainDomain
         return value
     }
 
-    func read(_ source: AgentServiceSource, binding: String) async throws -> AgentServiceReadResult {
+    func read(_ source: AgentServiceSource, binding: String, calendarDays: Int = 8) async throws -> AgentServiceReadResult {
         try Task.checkCancellation()
         guard allowed else { throw AgentServiceReadIssue.disabled }
         let result: AgentServiceReadResult
         switch source {
         case .gmail: result = try await gmail(binding)
         case .todoist: result = try await todoist(binding)
-        case .calendar: result = try calendar(binding)
+        case .calendar: result = try calendar(binding, days: calendarDays)
         }
         try Task.checkCancellation()
         guard allowed else { throw AgentServiceReadIssue.changed }
@@ -120,11 +120,11 @@ import MainDomain
         return .todoist(snapshot)
     }
 
-    private func calendar(_ binding: String) throws -> AgentServiceReadResult {
+    private func calendar(_ binding: String, days: Int = 8) throws -> AgentServiceReadResult {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
               let selected = space.calendarSelection, !selected.isEmpty,
               Set(selected).count == selected.count,
-              let window = CalendarReadWindow(now: .now) else { throw AgentServiceReadIssue.disconnected }
+              let window = CalendarReadWindow(now: .now, days: days) else { throw AgentServiceReadIssue.disconnected }
         guard AgentServiceBinding.calendar(selected, profile: main.profileNamespace.scope) == binding else { throw AgentServiceReadIssue.changed }
         let store = EKEventStore()
         let chosen = store.calendars(for: .event).filter { selected.contains($0.calendarIdentifier) }

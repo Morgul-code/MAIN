@@ -99,6 +99,59 @@ import Testing
         #expect(denied.executed.isEmpty)
     }
 
+    @Test func dailyContextBalancesSourcesAndReportsExcludedRows() throws {
+        let key = AgentLoopKey(run: UUID(), ordinal: 1)
+        let local = (1...6).map { AgentLoopDataRow(text: "Синтетическая задача " + String($0)) }
+        let todo = (1...5).map { AgentLoopDataRow(text: "Синтетическое дело " + String($0)) }
+        let calendar = [AgentLoopDataRow(text: "Контрольная встреча", detail: "10:00–11:00"),
+                        .init(text: "Событие", detail: "13:00–14:00")]
+        let page = try AgentDayContext.combine([.init(source: .todoist, rows: todo),
+                                                .init(source: .calendar, rows: calendar),
+                                                .init(source: .local, rows: local, omitted: 8)], key: key)
+        #expect(page.tool == .readDayContext && page.key == key && page.rows.count == 8)
+        #expect(page.rows[1].text.hasPrefix("MAIN") && page.rows[2].text.hasPrefix("Todoist") && page.rows[3].text.hasPrefix("Календарь"))
+        #expect(page.rows.filter { $0.text.hasPrefix("MAIN") }.count == 3)
+        #expect(page.rows.filter { $0.text.hasPrefix("Календарь") }.count == 2)
+        #expect(page.omitted == 14 && page.completenessUnknown)
+        let filtered = try AgentDayContext.combine([.init(source: .local, rows: [.init(text: "Синтетика"), .init(text: "token: fixture_secret_value")]),
+                                                   .init(source: .calendar, rows: [])], key: key)
+        #expect(filtered.rows.count == 2 && filtered.omitted == 1)
+        #expect(filtered.rows[0].detail.contains("Календарь: 0"))
+        #expect(!filtered.rows.contains { $0.text.contains("fixture_secret") })
+        #expect(throws: AgentLoopIssue.self) {
+            _ = try AgentDayContext.combine([.init(source: .local, rows: []), .init(source: .local, rows: [])], key: key)
+        }
+    }
+
+    @Test func fixedHostDayReadPrecedesSingleModelTurnWithoutSkippingAuthorization() async throws {
+        let r = try AgentLoopRequest(scope: UUID(), goal: "Спланируй мой день, учти Todoist и календарь",
+                                     tools: [.readDayContext, .finish], maxSteps: 2, requiredFirstRead: .readDayContext)
+        let mock = ScriptedLoop([#"{"tool":"finish","answer":"Сначала проверь срок, затем приступай к задаче."}"#])
+        mock.authorizeAction = { .permit(.init(step: $0, basis: .standingRead)) }
+        mock.executeAction = { step, _ in
+            .read(try AgentDayContext.combine([.init(source: .todoist, rows: [.init(text: "СИНТЕТИЧЕСКАЯ_ЗАДАЧА")]),
+                                              .init(source: .calendar, rows: [.init(text: "СИНТЕТИЧЕСКАЯ_ВСТРЕЧА")])], key: step.key))
+        }
+        let result = await AgentLoop().run(r, environment: mock.environment())
+        #expect(result.end == .finished && result.modelCalls == 1 && mock.executed.count == 1)
+        #expect(mock.authorized.first?.action == .readDayContext)
+        #expect(mock.inputs.first?.payload.contains("СИНТЕТИЧЕСКАЯ_ЗАДАЧА") == true)
+        #expect(mock.inputs.first?.payload.contains("СИНТЕТИЧЕСКАЯ_ВСТРЕЧА") == true)
+        #expect(result.receipts.isEmpty)
+        let denied = ScriptedLoop([])
+        denied.authorizeAction = { _ in .denied }
+        let blocked = await AgentLoop().run(r, environment: denied.environment())
+        #expect(blocked.end == .permissionDenied && denied.executed.isEmpty && blocked.modelCalls == 0)
+        #expect(throws: AgentLoopIssue.self) {
+            _ = try AgentLoopRequest(scope: UUID(), goal: "План дня", tools: [.readDayContext, .createTask],
+                                     requiredFirstRead: .readDayContext)
+        }
+        #expect(throws: AgentLoopIssue.self) {
+            _ = try AgentLoopRequest(scope: UUID(), goal: "План дня", route: .remoteProposalOnly,
+                                     tools: [.readDayContext], remoteGoalReviewed: true, requiredFirstRead: .readDayContext)
+        }
+    }
+
     @Test func existingEditsRequireExactFieldsAndReviewNotStandingCreateGrant() async throws {
         let request = try AgentLoopRequest(scope: UUID(), goal: "Переименуй задачу Эскиз", tools: [.renameTask, .completeTask, .addProjectStep])
         #expect(try AgentLoopContract.parse(#"{"tool":"rename_task","title":"Эскиз","value":"Чистовой эскиз"}"#, request: request) == .renameTask(title: "Эскиз", newTitle: "Чистовой эскиз"))

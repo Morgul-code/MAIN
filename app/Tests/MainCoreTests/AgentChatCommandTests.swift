@@ -24,6 +24,23 @@ struct AgentChatCommandTests {
         #expect(plan.requestedServices == ["calendar"] && plan.wantsServiceRead && plan.explicitlyLocalWrite)
     }
 
+    @Test func combinedDayPlanRequiresExplicitNamedSourceAndReadOnlyTodayIntent() throws {
+        let command = try #require(AgentChatCommand.parse("Мэйн, спланируй мой день с календарём и Todoist"))
+        #expect(command.wantsDayContext && command.requestedServices == ["calendar", "todoist"])
+        #expect(Conversation.blocksRemote(command.goal))
+        let local = try #require(AgentChatCommand.parse("Спланируй мой день"))
+        #expect(local.wantsDayContext && local.requestedServices.isEmpty)
+        for text in ["Спланируй неделю с Todoist",
+                     "Спланируй мой день на завтра с Todoist",
+                     "Спланируй мой день и создай задачи в Todoist",
+                     "Спланируй мой день, учти Gmail и Todoist",
+                     "Спланируй мой день, учти память и Todoist"] {
+            #expect(AgentChatCommand.parse(text)?.wantsDayContext != true)
+        }
+        let natural = try #require(AgentChatCommand.parse("Посмотри календарь и составь план на сегодня"))
+        #expect(natural.wantsDayContext)
+    }
+
     @Test func armedOrdinaryConversationHasNoWriteAuthority() throws {
         let q = "Что мне лучше сделать сначала?"
         #expect(AgentChatCommand.parse(q) == nil)

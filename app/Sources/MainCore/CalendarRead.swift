@@ -8,10 +8,10 @@ package struct CalendarReadWindow: Equatable, Sendable {
     package let end: Date
     package let calendar: Calendar
 
-    package init?(now: Date, calendar: Calendar = .current) {
-        guard now.timeIntervalSinceReferenceDate.isFinite else { return nil }
+    package init?(now: Date, calendar: Calendar = .current, days: Int = 8) {
+        guard now.timeIntervalSinceReferenceDate.isFinite, (1...8).contains(days) else { return nil }
         let start = calendar.startOfDay(for: now)
-        guard let eighth = calendar.date(byAdding: .day, value: 8, to: start) else { return nil }
+        guard let eighth = calendar.date(byAdding: .day, value: days, to: start) else { return nil }
         let end = calendar.startOfDay(for: eighth)
         guard end > start else { return nil }
         self.start = start; self.end = end; self.calendar = calendar

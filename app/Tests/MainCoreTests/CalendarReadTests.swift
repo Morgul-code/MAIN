@@ -27,6 +27,17 @@ struct CalendarReadTests {
         #expect(!window.includes(start: Date(timeIntervalSinceReferenceDate: .infinity), end: window.end))
     }
 
+    @Test func oneDayWindowIncludesOnlyTodayAcrossDaylightSavings() throws {
+        let window = try #require(CalendarReadWindow(now: day(2026, 3, 8, 12), calendar: calendar, days: 1))
+        #expect(window.start == day(2026, 3, 8))
+        #expect(window.end == day(2026, 3, 9))
+        #expect(window.end.timeIntervalSince(window.start) == 23 * 3600)
+        #expect(window.includes(start: day(2026, 3, 7, 23), end: day(2026, 3, 8, 1)))
+        #expect(!window.includes(start: window.end, end: day(2026, 3, 9, 1)))
+        #expect(CalendarReadWindow(now: window.start, calendar: calendar, days: 0) == nil)
+        #expect(CalendarReadWindow(now: window.start, calendar: calendar, days: 9) == nil)
+    }
+
     @Test func onlyOverlappingEventsSortedAndTitlesBounded() throws {
         let window = try #require(CalendarReadWindow(now: day(2026, 3, 5, 12), calendar: calendar))
         let early = CalendarReadRow(title: nil, start: day(2026, 3, 4), end: day(2026, 3, 6), allDay: true)

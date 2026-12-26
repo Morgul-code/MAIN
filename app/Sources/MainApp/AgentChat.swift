@@ -39,7 +39,10 @@ extension Client {
                                         options: .regularExpression) != nil
         let readMemory = explicitMemory && space.agentMemoryStanding && space.grants.memory
         let auto = space.agentAutoLocalCreation
-        let requested = command.requestedServices
+        let previousDayCommand = previousGoal.flatMap { AgentChatCommand.parse($0, armed: true) }
+        let dayCommand = command.wantsDayContext ? command :
+            (previousDayCommand?.wantsDayContext == true && !command.executeRequested ? previousDayCommand : nil)
+        let requested = dayCommand?.requestedServices ?? command.requestedServices
         let allServiceGrants = space.agentChatServiceAnalysisGrants
         let services: [(String, AgentServiceSource, AgentLoopTool)] = [
             ("gmail", .gmail, .readGmail), ("todoist", .todoist, .readTodoist), ("calendar", .calendar, .readCalendar)
@@ -49,7 +52,7 @@ extension Client {
             chat.localReply("Поручение MAIN", "Для записи во внешнем сервисе используй «Действия с сервисами» или точную команду «Добавь задачу в Todoist: название». Если нужна задача именно на Mac, укажи это явно.")
             return
         }
-        let requestedReads = command.wantsServiceRead ? services.filter { requested.contains($0.0) } : []
+        let requestedReads = (dayCommand != nil || command.wantsServiceRead) ? services.filter { requested.contains($0.0) } : []
         let missingServices = requestedReads.filter { item in !allServiceGrants.contains(where: { $0.source == item.1 }) }
         if !missingServices.isEmpty {
             chat.localReply("Поручение MAIN", "В «Сервисы агента» включи чтение и локальный анализ для: " + missingServices.map { $0.1.rawValue }.joined(separator: ", ") + ". Ничего не отправлено.")
@@ -67,6 +70,15 @@ extension Client {
         }
         if writeLocal && AgentMissionDraft.explicitlyRequestsProject(ownerGoal) { tools.insert(.createProject) }
         tools.formUnion(requestedReads.map { $0.2 })
+        // A read-only daily plan is one bounded combined observation, so the
+        // local model can see both appointments and task priorities together.
+        // Never allow this restricted route to mutate data.
+        let combinedDay = dayCommand != nil && (readTasks || !requestedReads.isEmpty) && !writeLocal
+        if dayCommand != nil && !combinedDay {
+            chat.localReply(ownerGoal, "Для плана дня включи доступ к локальным задачам или явно назови подключённый Todoist/календарь. Ничего не отправлено.")
+            return
+        }
+        if combinedDay { tools = [.readDayContext, .finish] }
         if explicitMemory && !readMemory {
             chat.localReply("Поручение MAIN", "Для работы с памятью включи постоянное локальное разрешение в настройках агента. Запрос модели не отправлен.")
             return
@@ -89,7 +101,9 @@ extension Client {
         }
         guard let request = try? AgentLoopRequest(scope: profile, goal: goal, tools: tools,
                                                   exactStandingWrites: exact,
-                                                  allowStandingMemory: readMemory) else {
+                                                  allowStandingMemory: readMemory,
+                                                  maxSteps: combinedDay ? 2 : 6,
+                                                  requiredFirstRead: combinedDay ? .readDayContext : nil) else {
             chat.localReply("Поручение MAIN", "Цель или параметры поручения недопустимы. Ничего не отправлено."); return
         }
         voice.willSubmit(ownerGoal)
@@ -99,7 +113,8 @@ extension Client {
         agentChatTask = Task { @MainActor in
             var snapshot: (AgentLoopKey, Workspace.AgentChatReadSnapshot)?
             var memory: (AgentLoopKey, Workspace.AgentMemoryRead)?
-            var service: (AgentLoopKey, AgentServiceStoredGrant)?
+            var service: (AgentLoopKey, [AgentServiceStoredGrant])?
+            let planningDay = Date()
             var existing: (AgentLoopKey, Workspace.AgentExistingReview)?
             var mutatedTaskIDs = Set<UUID>()
             let adapter = AgentServiceReadAdapter(main: self, space: space, agentChat: true)
@@ -117,7 +132,8 @@ extension Client {
                     space.grants == startingGrants && space.agentUseLocalContext == useLocalContext &&
                     space.agentLoopProjectRead == readProjects && space.agentAutoLocalCreation == auto &&
                     space.agentChatServiceAnalysisGrants == allServiceGrants &&
-                    (!readMemory || space.agentMemoryStanding)
+                    (!readMemory || space.agentMemoryStanding) &&
+                    (!combinedDay || Calendar.current.isDate(Date(), inSameDayAs: planningDay))
             }
             do {
                 try await connectLocal()
@@ -155,7 +171,9 @@ extension Client {
                     current() && (read.map { space.isAgentChatReadCurrent($0.1, confidential: false) } ?? true) &&
                     (memoryRead.map { space.isAgentMemoryReadCurrent($0.1, requestID: request.id, goal: goal, confidential: false) } ?? true) &&
                     (serviceRead.map { value in
-                        space.agentChatServiceAnalysisGrants.contains(value.1) && (try? adapter.binding(value.1.source)) == value.1.binding
+                        value.1.allSatisfy { grant in
+                            space.agentChatServiceAnalysisGrants.contains(grant) && (try? adapter.binding(grant.source)) == grant.binding
+                        }
                     } ?? true)
                 }, authorizeDispatch: {
                     memoryRead.map { space.consumeAgentMemoryDispatch($0.1, requestID: request.id, goal: goal, confidential: false) } ?? true
@@ -164,6 +182,14 @@ extension Client {
                 guard current() else { return .cancelled }
                 agentChatStatus = "Локальный агент · " + step.action.tool.label
                 switch step.action {
+                case .readDayContext:
+                    guard combinedDay, (readTasks || !requestedReads.isEmpty), requestedReads.allSatisfy({ entry in
+                        allServiceGrants.contains { grant in
+                            grant.source == entry.1 && space.agentChatServiceAnalysisGrants.contains(grant) &&
+                            (try? adapter.binding(grant.source)) == grant.binding
+                        }
+                    }) else { return .denied }
+                    return .permit(.init(step: step, basis: .standingRead))
                 case .readToday, .readTasks:
                     guard readTasks, space.agentUseLocalContext else { return .denied }
                     return .permit(.init(step: step, basis: .standingRead))
@@ -206,6 +232,38 @@ extension Client {
             }, execute: { [self] step, permit in
                 guard current(), !Task.isCancelled else { return .notExecuted }
                 switch step.action {
+                case .readDayContext:
+                    guard combinedDay, readTasks || !requestedReads.isEmpty else { return .notExecuted }
+                    var sections: [AgentDayContext.Section] = []
+                    var bindings: [AgentServiceStoredGrant] = []
+                    if readTasks {
+                        let read = try space.agentChatRead(.today, confidential: false, now: planningDay)
+                        snapshot = (step.key, read)
+                        let lines = Array(read.lines.dropFirst())
+                        sections.append(.init(source: .local, rows: lines.map { .init(text: $0) },
+                                              omitted: max(0, read.eligibleCount - lines.count)))
+                    }
+                    for entry in requestedReads {
+                        guard current(), !Task.isCancelled,
+                              let grant = allServiceGrants.first(where: { $0.source == entry.1 }),
+                              space.agentChatServiceAnalysisGrants.contains(grant),
+                              try adapter.binding(entry.1) == grant.binding,
+                              entry.1 == .todoist || entry.1 == .calendar else { return .notExecuted }
+                        let data = try await adapter.read(entry.1, binding: grant.binding, calendarDays: 1)
+                        guard current(), space.agentChatServiceAnalysisGrants.contains(grant),
+                              try adapter.binding(entry.1) == grant.binding, data.source == entry.1,
+                              abs(Date().timeIntervalSince(data.fetched)) <= 300 else { return .notExecuted }
+                        let rows = data.rows.map { AgentLoopDataRow(text: $0.title, detail: $0.detail) }
+                        sections.append(.init(source: entry.1 == .todoist ? .todoist : .calendar,
+                                              rows: rows, omitted: data.omitted))
+                        bindings.append(grant)
+                    }
+                    guard current(), bindings.count == requestedReads.count,
+                          bindings.allSatisfy({ (try? adapter.binding($0.source)) == $0.binding }),
+                          snapshot.map({ space.isAgentChatReadCurrent($0.1, confidential: false, now: planningDay) }) ?? true
+                    else { return .notExecuted }
+                    if !bindings.isEmpty { service = (step.key, bindings) }
+                    return .read(try AgentDayContext.combine(sections, key: step.key))
                 case .readToday, .readTasks, .readProjects:
                     let kind: Workspace.AgentChatReadScope = step.action == .readToday ? .today : step.action == .readTasks ? .tasks : .projects
                     let read = try space.agentChatRead(kind, confidential: false)
@@ -228,7 +286,7 @@ extension Client {
                     let count = result.count
                     result.insert(.init(text: data.source.rawValue + " · " + data.origin.rawValue + " · " + Intent.dateText(data.fetched),
                                         detail: "Показано " + String(count) + " строк; только разрешённая область."), at: 0)
-                    service = (step.key, grant)
+                    service = (step.key, [grant])
                     return .read(.init(key: step.key, tool: step.action.tool, rows: result,
                                        omitted: data.omitted + max(0, data.rows.count - count), completenessUnknown: true))
                 case .readMemory(let words):

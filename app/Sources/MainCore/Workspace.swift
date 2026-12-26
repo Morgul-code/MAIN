@@ -578,6 +578,7 @@ private struct Replica: Codable {
     package struct AgentChatReadSnapshot: Equatable, Sendable {
         package let kind: AgentChatReadScope
         package let lines: [String]
+        package let eligibleCount: Int
         fileprivate let scope: UUID
         fileprivate let generation: Int
         fileprivate let grants: Grants
@@ -587,6 +588,7 @@ private struct Replica: Codable {
                                now: Date = Date()) throws -> AgentChatReadSnapshot {
         guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
         var lines: [String] = []
+        let eligibleCount: Int
         switch kind {
         case .today, .tasks:
             guard agentUseLocalContext, grants.tasks else { throw DomainError.forbidden }
@@ -597,6 +599,7 @@ private struct Replica: Codable {
             let review = taskTriage(confidential: false, now: now)
             guard review.available else { throw DomainError.unavailable }
             let eligible = review.items.filter { permitted.contains($0.id) && (kind == .tasks || $0.today || $0.overdue) }
+            eligibleCount = eligible.count
             lines = eligible.prefix(6).compactMap { item in
                 guard let draft = item.record.current else { return nil }
                 let description = String(draft.text.prefix(140))
@@ -608,6 +611,7 @@ private struct Replica: Codable {
         case .projects:
             guard agentLoopProjectRead else { throw DomainError.forbidden }
             let available = projects(confidential: false).filter { !AgentMissionModelContract.suspect($0.title) }
+            eligibleCount = available.count
             lines = available.prefix(6).map { project in
                 project.title + " · " + project.status.rawValue + " · шаги " + String(project.steps.filter(\.done).count) + "/" + String(project.steps.count)
             }
@@ -615,7 +619,7 @@ private struct Replica: Codable {
         }
         guard lines.allSatisfy({ !$0.isEmpty && $0.count <= 260 && !AgentMissionModelContract.suspect($0) })
         else { throw DomainError.invalid }
-        return .init(kind: kind, lines: lines, scope: navigationIdentity, generation: generation, grants: grants)
+        return .init(kind: kind, lines: lines, eligibleCount: eligibleCount, scope: navigationIdentity, generation: generation, grants: grants)
     }
 
     package func isAgentChatReadCurrent(_ snapshot: AgentChatReadSnapshot,

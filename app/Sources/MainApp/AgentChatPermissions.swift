@@ -10,6 +10,7 @@ struct AgentChatPermissions: View {
         VStack(alignment: .leading, spacing: 9) {
             Label("Агент в чате · локальная Qwen", systemImage: "bolt.horizontal.circle").font(.headline)
             Text("«Спланируй мой день» или «Автопилот: посмотри задачи и составь план». Агент выбирает до шести инструментальных шагов. Даже если выбран Gemini или GPT, личные данные обрабатываются на Mac, без облачного запроса.").font(.caption).foregroundStyle(Theme.secondary)
+            Text("«Спланируй мой день с календарём и Todoist» объединит разрешённые источники в один план. Внешние подключения настраиваются в «Сервисы агента».").font(.caption).foregroundStyle(Theme.secondary)
             Toggle("Читать разрешённые локальные задачи", isOn: Binding(get: { space.agentUseLocalContext }, set: { value in
                 change { try space.setAgentPreferences(autoCreate: space.agentAutoLocalCreation, localContext: value) }
             }))

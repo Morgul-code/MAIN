@@ -14,7 +14,7 @@ package struct AgentChatCommand: Equatable, Sendable {
         let sources = [
             ("gmail", #"(?i)\b(?:gmail|почт[ауеы]|входящ\w* письм\w*)\b"#),
             ("todoist", #"(?i)\b(?:todoist|to-doist|тудуист|тодоист)\b"#),
-            ("calendar", #"(?i)\b(?:calendar|календар[ьяеюём])\b"#)
+            ("calendar", #"(?i)\b(?:calendar|календар(?:ь|я|е|ю|[её]м))\b"#)
         ]
         for (name, pattern) in sources where goal.range(of: pattern, options: .regularExpression) != nil { result.insert(name) }
         return result
@@ -22,6 +22,16 @@ package struct AgentChatCommand: Equatable, Sendable {
 
     package var wantsServiceRead: Bool {
         goal.range(of: #"(?i)\b(?:покажи|прочитай|проверь|посмотри|разбери|проанализируй|спланируй|составь|учти|используй|найди|узнай|что|какие|сколько)\b"#, options: .regularExpression) != nil
+    }
+
+    /// A one-day, read-only plan may combine the explicitly named schedules.
+    /// Never silently extend a generic request to an external service.
+    package var wantsDayContext: Bool {
+        guard !executeRequested, wantsServiceRead,
+              requestedServices.isSubset(of: ["todoist", "calendar"]),
+              goal.range(of: #"(?i)\b(?:памят\w*|недел\w*|завтра|послезавтра)\b"#, options: .regularExpression) == nil else { return false }
+        return goal.range(of: #"(?i)\b(?:спланируй(?:\s+мне)?\s+(?:мой\s+)?день|(?:план|планирование)\s+(?:на\s+)?сегодня|план\s+(?:моего\s+)?дня)\b"#,
+                          options: .regularExpression) != nil
     }
 
     package var explicitlyLocalWrite: Bool {
