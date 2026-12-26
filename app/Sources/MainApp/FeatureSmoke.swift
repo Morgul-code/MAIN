@@ -97,8 +97,15 @@ import MainDomain
 
     static func offline(_ client: Client, _ ws: Workspace) throws {
         try check(!ws.connected)
-        for command in ["/неделя", "/карьера", "/тренировки", "/цели", "/приоритеты"] {
-            try local(client, ws, command: command, contains: ["недоступна"], excludes: ["Проверить макет","Север","45 мин"])
+        let commands = [
+            ("/неделя", "Недельная сводка недоступна: нет подтверждённого снимка."),
+            ("/карьера", "Сводка карьеры недоступна: нет подтверждённого доступного снимка."),
+            ("/тренировки", "Сводка тренировок недоступна: нет подтверждённого доступного снимка."),
+            ("/цели", "Сводка целей недоступна: нет подтверждённого доступного снимка."),
+            ("/приоритеты", "Разбор задач недоступен: нет подтверждённого доступного снимка.")
+        ]
+        for (command, refusal) in commands {
+            try local(client, ws, command: command, contains: [refusal], excludes: ["Проверить макет","Север","45 мин"])
         }
         print("PASS FEATURE_OFFLINE · no cached personal rows in local summaries")
     }
