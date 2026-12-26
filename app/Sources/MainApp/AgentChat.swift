@@ -70,6 +70,15 @@ extension Client {
         }
         if writeLocal && AgentMissionDraft.explicitlyRequestsProject(ownerGoal) { tools.insert(.createProject) }
         tools.formUnion(requestedReads.map { $0.2 })
+        if command.wantsProjectStepCompletion {
+            guard writeLocal, requested.isEmpty, space.grants.tasks else {
+                chat.localReply(ownerGoal, "Завершение шага доступно только в локальном проекте с разрешением на задачи. Ничего не изменено.")
+                return
+            }
+            // Narrow owner intent: the model cannot accidentally finish a
+            // similarly named task or create another project.
+            tools = [.completeProjectStep, .finish]
+        }
         // A read-only daily plan is one bounded combined observation, so the
         // local model can see both appointments and task priorities together.
         // Never allow this restricted route to mutate data.
@@ -117,6 +126,7 @@ extension Client {
             let planningDay = Date()
             var existing: (AgentLoopKey, Workspace.AgentExistingReview)?
             var mutatedTaskIDs = Set<UUID>()
+            var existingIssue: String?
             let adapter = AgentServiceReadAdapter(main: self, space: space, agentChat: true)
             defer {
                 if let memory { space.finishAgentMemoryRead(memory.1) }
@@ -151,6 +161,7 @@ extension Client {
                 case .completeTask(let title): .completeTask(title: title)
                 case .renameTask(let title, let next): .renameTask(title: title, newTitle: next)
                 case .addProjectStep(let title, let step): .addProjectStep(projectTitle: title, stepTitle: step)
+                case .completeProjectStep(let title, let step): .completeProjectStep(projectTitle: title, stepTitle: step)
                 default: nil
                 }
             }
@@ -205,12 +216,14 @@ extension Client {
                 case .readMemory:
                     guard readMemory, space.agentMemoryStanding else { return .denied }
                     return .permit(.init(step: step, basis: .standingMemoryRead))
-                case .completeTask, .renameTask, .addProjectStep:
+                case .completeTask, .renameTask, .addProjectStep, .completeProjectStep:
                     guard writeLocal, let action = existingAction(step.action) else { return .denied }
                     let snapshot = try space.resolveAgentExistingAction(action, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
                     let choices = snapshot.resolution.candidates.filter { $0.selection.target != .task || !mutatedTaskIDs.contains($0.id) }
                     guard choices.contains(where: { $0.status == .selectable }) else {
-                        agentChatStatus = snapshot.resolution.explanation
+                        let reason = choices.compactMap { $0.status.explanation }.first ?? snapshot.resolution.explanation
+                        existingIssue = reason
+                        agentChatStatus = reason
                         return .unavailable
                     }
                     guard let selection = await agentExistingReview.ask(step, candidates: choices), current(),
@@ -304,7 +317,7 @@ extension Client {
                     memory = (step.key, read)
                     return .read(.init(key: step.key, tool: .readMemory, rows: read.lines.map { .init(text: $0) },
                                        omitted: max(0, preview.results.matchedCount - read.lines.count), completenessUnknown: true))
-                case .completeTask, .renameTask, .addProjectStep:
+                case .completeTask, .renameTask, .addProjectStep, .completeProjectStep:
                     guard permit.basis == .ownerReview, let prepared = existing, prepared.0 == step.key,
                           let title = step.action.argument else { return .notExecuted }
                     defer { space.cancelAgentExistingAction(prepared.1); existing = nil }
@@ -323,6 +336,10 @@ extension Client {
                         guard case .addProjectStep(_, let intended) = step.action, intended == actual,
                               space.projects(confidential: false).contains(where: { $0.id == projectID && $0.revision == revision && $0.steps.contains(where: { $0.id == stepID && $0.title == actual }) }) else { return .uncertain }
                         return .committed(.init(key: step.key, tool: .addProjectStep, target: stepID, operation: stepID, title: title))
+                    case .projectStepCompleted(let projectID, let revision, let stepID, let actual):
+                        guard case .completeProjectStep(_, let intended) = step.action, intended.normalized == actual.normalized,
+                              space.projects(confidential: false).contains(where: { $0.id == projectID && $0.revision == revision && $0.steps.contains(where: { $0.id == stepID && $0.title == actual && $0.done }) }) else { return .uncertain }
+                        return .committed(.init(key: step.key, tool: .completeProjectStep, target: stepID, operation: stepID, title: title))
                     }
                 case .createTask(let title), .createProject(let title):
                     let isProject = step.action.tool == .createProject
@@ -354,7 +371,7 @@ extension Client {
             guard self.workspace === space, chat.conversationID == chatID, !confidential else { return }
             // Do not surface stale private results if permissions switched
             // while a request was in flight. Real local mutations remain in DB.
-            let reply = current() ? result.text : "Поручение остановлено: разрешения изменились. Проверь журнал локальных операций. Подтверждённых записей: \(result.receipts.count)."
+            let reply = current() ? result.text + (existingIssue.map { "\nПричина: " + $0 } ?? "") : "Поручение остановлено: разрешения изменились. Проверь журнал локальных операций. Подтверждённых записей: \(result.receipts.count)."
             if current() {
                 agentChatContinuation = .init(sourceGoal: previousGoal ?? ownerGoal, profile: profile, dialogue: chatID, expires: Date().addingTimeInterval(900))
             }

@@ -41,6 +41,16 @@ struct AgentChatCommandTests {
         #expect(natural.wantsDayContext)
     }
 
+    @Test func explicitProjectStepCompletionStaysOnMac() throws {
+        let phrase = "Заверши шаг Эскиз в проекте Керамика"
+        let command = try #require(AgentChatCommand.parse(phrase))
+        #expect(command.wantsProjectStepCompletion && command.executeRequested)
+        #expect(Conversation.blocksRemote(phrase))
+        #expect(AgentChatCommand.parse("Как завершить шаг проекта?") == nil)
+        #expect(AgentChatCommand.parse("Не заверши шаг Эскиз в проекте Керамика") == nil)
+        #expect(AgentChatCommand.parse("Заверши задачу Эскиз", armed: true)?.wantsProjectStepCompletion == false)
+    }
+
     @Test func armedOrdinaryConversationHasNoWriteAuthority() throws {
         let q = "Что мне лучше сделать сначала?"
         #expect(AgentChatCommand.parse(q) == nil)

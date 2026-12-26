@@ -9,6 +9,12 @@ package struct AgentChatCommand: Equatable, Sendable {
     private static let explicit = #"(?i)^\s*(?:/автопилот|/agentloop|автопилот|агент\s+мэйн)(?:\b|$)[\s:,-]*"#
     private static let natural = #"(?i)^\s*(?:(?:мэйн|main)[, ]+)?(?:спланируй(?:\s+мне)?\s+(?:мой\s+)?(?:день|неделю)(?:\b|$)|(?:проверь|посмотри|разбери|проанализируй)\s+(?:(?:мои|мой|текущие|текущий)\s+)?(?:задачи|дела|проекты|план|память|почту|входящие|gmail|todoist|календарь)\b[^\n]{0,180}\b(?:и|затем)\s+(?:составь|предложи|спланируй|объясни|выдели|расставь|создай|добавь|заверши|переименуй|отметь)\b|(?:учти|используй)\s+(?:мою\s+)?память\b[^\n]{0,180}\b(?:и|затем)\s+(?:составь|предложи|спланируй|создай|добавь)\b)"#
 
+    private static let completeProjectStep = #"(?i)^\s*(?:(?:мэйн|main)[, ]+)?(?:заверши|закрой|отметь|выполни)\s+шаг\s+[^\n]{2,240}\bпроект(?:а|е)\b\s+[^\n]{2,120}$"#
+
+    package var wantsProjectStepCompletion: Bool {
+        executeRequested && goal.range(of: Self.completeProjectStep, options: .regularExpression) != nil
+    }
+
     package var requestedServices: Set<String> {
         var result = Set<String>()
         let sources = [
@@ -44,7 +50,8 @@ package struct AgentChatCommand: Equatable, Sendable {
 
     package static func matches(_ text: String) -> Bool {
         text.range(of: explicit, options: .regularExpression) != nil ||
-        text.range(of: natural, options: .regularExpression) != nil
+        text.range(of: natural, options: .regularExpression) != nil ||
+        text.range(of: completeProjectStep, options: .regularExpression) != nil
     }
 
     package static func parse(_ text: String, armed: Bool = false) -> Self? {

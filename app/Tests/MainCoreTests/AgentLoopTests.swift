@@ -164,6 +164,26 @@ import Testing
         #expect(denied.end == .permissionDenied && noConsent.executed.isEmpty)
     }
 
+    @Test func completingAProjectStepRequiresExactSchemaAndOwnerReview() async throws {
+        let request = try AgentLoopRequest(scope: UUID(), goal: "Заверши шаг Эскиз в проекте Керамика", tools: [.completeProjectStep])
+        let raw = #"{"tool":"complete_project_step","title":"Керамика","value":"Эскиз"}"#
+        #expect(try AgentLoopContract.parse(raw, request: request) == .completeProjectStep(projectTitle: "Керамика", stepTitle: "Эскиз"))
+        #expect(throws: AgentLoopIssue.self) {
+            _ = try AgentLoopContract.parse(#"{"tool":"complete_task","title":"Эскиз"}"#, request: request)
+        }
+        let mock = ScriptedLoop([raw])
+        mock.authorizeAction = { .permit(.init(step: $0, basis: .exactOwnerStandingWrite)) }
+        let denied = await AgentLoop().run(request, environment: mock.environment())
+        #expect(denied.end == .permissionDenied && mock.executed.isEmpty)
+        let approved = ScriptedLoop([raw, #"{"tool":"finish"}"#])
+        approved.executeAction = { step, _ in
+            .committed(.init(key: step.key, tool: .completeProjectStep, target: UUID(), operation: UUID(),
+                             title: step.action.argument ?? ""))
+        }
+        let outcome = await AgentLoop().run(request, environment: approved.environment())
+        #expect(outcome.end == .finished && outcome.receipts.count == 1)
+    }
+
     @Test func malformedAndOutOfScopeModelActionsCannotDispatch() async throws {
         let r = try request(allowMemory: true)
         let bad = [

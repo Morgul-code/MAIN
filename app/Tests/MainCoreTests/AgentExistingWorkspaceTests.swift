@@ -163,5 +163,19 @@ private actor ExistingActionOfflineServer: ServerConnection {
         #expect(throws: AgentExistingAction.Issue.stale) {
             _ = try space.confirmAgentExistingAction(card, requestID: request, confidential: false, now: now.addingTimeInterval(3))
         }
+        let complete = try review(.completeProjectStep(projectTitle: "Керамика", stepTitle: title),
+                                  space: space, request: request, ordinal: 2, now: now.addingTimeInterval(4))
+        #expect(space.projects(confidential: false).first?.steps.first?.done == false)
+        let actual = try space.confirmAgentExistingAction(complete, requestID: request, ordinal: 2,
+                                                           confidential: false, now: now.addingTimeInterval(5))
+        guard case .projectStepCompleted(let completedProject, let completedRevision, let completedStep, let completedTitle) = actual else {
+            Issue.record("Expected verified completion receipt"); return
+        }
+        #expect(completedProject == id && completedRevision == revision + 1 && completedStep == stepID && completedTitle == title)
+        let reopened = try Workspace(directory: root, keys: keys, server: server)
+        let finished = try #require(reopened.projects(confidential: false).first)
+        var expected = saved.steps
+        expected[0].done = true
+        #expect(finished.steps == expected && finished.status == saved.status && finished.goal == saved.goal)
     }
 }

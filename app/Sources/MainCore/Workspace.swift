@@ -661,6 +661,7 @@ private struct Replica: Codable {
     package enum AgentExistingOutcome: Sendable {
         case task(ActionReceipt)
         case projectStep(projectID: UUID, revision: Int, stepID: UUID, title: String)
+        case projectStepCompleted(projectID: UUID, revision: Int, stepID: UUID, title: String)
     }
 
     private func existingActionResolution(_ action: AgentExistingAction, confidential: Bool,
@@ -841,13 +842,32 @@ private struct Replica: Codable {
                   var board = copy.projectBoard,
                   board.projects.first(where: { $0.id == prior.id }) == prior else { throw AgentExistingAction.Issue.stale }
             let edit = try review.action.projectEdit(prior, selected: candidate.selection)
+            let otherProjects = board.projects.filter { $0.id != prior.id }
             try board.change(prior.id, revision: prior.revision, edit: edit, now: now)
             guard let changed = board.projects.first(where: { $0.id == prior.id }),
-                  changed.revision == prior.revision + 1, changed.steps.count == prior.steps.count + 1,
-                  Array(changed.steps.dropLast()) == prior.steps, let added = changed.steps.last,
-                  added.title == review.action.newValue, !added.done else { throw AgentExistingAction.Issue.stale }
+                  changed.revision == prior.revision + 1,
+                  changed.title == prior.title, changed.goal == prior.goal, changed.status == prior.status,
+                  changed.created == prior.created, changed.decisions == prior.decisions, changed.files == prior.files,
+                  changed.recordIDs == prior.recordIDs, changed.chatIDs == prior.chatIDs,
+                  board.projects.filter({ $0.id != prior.id }) == otherProjects
+                  else { throw AgentExistingAction.Issue.stale }
+            switch review.action {
+            case .addProjectStep:
+                guard changed.steps.count == prior.steps.count + 1, Array(changed.steps.dropLast()) == prior.steps,
+                      let added = changed.steps.last, added.title == review.action.newValue, !added.done
+                else { throw AgentExistingAction.Issue.stale }
+                result = .projectStep(projectID: prior.id, revision: changed.revision, stepID: added.id, title: added.title)
+            case .completeProjectStep(_, let stepTitle):
+                var expected = prior.steps
+                let matches = expected.indices.filter { expected[$0].title.normalized == stepTitle.normalized }
+                guard matches.count == 1, let index = matches.first, !expected[index].done else { throw AgentExistingAction.Issue.stale }
+                expected[index].done = true
+                guard changed.steps == expected else { throw AgentExistingAction.Issue.stale }
+                let completed = expected[index]
+                result = .projectStepCompleted(projectID: prior.id, revision: changed.revision, stepID: completed.id, title: completed.title)
+            default: throw AgentExistingAction.Issue.invalid
+            }
             copy.projectBoard = board
-            result = .projectStep(projectID: prior.id, revision: changed.revision, stepID: added.id, title: added.title)
         } else { throw AgentExistingAction.Issue.invalid }
         try persist(copy) // the only actual write, no queue or server call
         generation += 1

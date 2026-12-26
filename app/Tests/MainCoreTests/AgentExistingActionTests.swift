@@ -113,6 +113,30 @@ struct AgentExistingActionTests {
         #expect(resolve(next, rows: [], projects: board.projects).candidates.first?.status == .completedProject)
     }
 
+    @Test func projectCompletionUsesExactStepAndChangesOnlyDone() throws {
+        var board = ProjectBoard()
+        let id = try board.create(title: "Керамика", goal: "Проверить материалы", now: now.addingTimeInterval(-120))
+        for title in ["Эскиз", "Эскиз обложки", "Обжиг"] {
+            let previous = try #require(board.projects.first)
+            try board.change(id, revision: previous.revision, edit: .addStep(title), now: now.addingTimeInterval(-60))
+        }
+        let prior = try #require(board.projects.first)
+        let action = AgentExistingAction.completeProjectStep(projectTitle: "керамика", stepTitle: "эскиз")
+        let selected = try #require(resolve(action, rows: [], projects: board.projects).candidates.first)
+        #expect(selected.status == .selectable)
+        let edit = try action.projectEdit(prior, selected: selected.selection)
+        try board.change(id, revision: prior.revision, edit: edit, now: now)
+        let next = try #require(board.projects.first)
+        var expected = prior.steps
+        expected[0].done = true
+        #expect(next.steps == expected && next.status == prior.status && next.goal == prior.goal)
+        #expect(resolve(action, rows: [], projects: board.projects).candidates.first?.status == .alreadyDone)
+        #expect(resolve(.completeProjectStep(projectTitle: "Керамика", stepTitle: "обложки"), rows: [], projects: board.projects).candidates.first?.status == .missingStep)
+        #expect(throws: AgentExistingAction.Issue.stale) { _ = try action.projectEdit(next, selected: selected.selection) }
+        var grants = Grants(); grants.blockedWrites = [.projects]
+        #expect(resolve(.completeProjectStep(projectTitle: "Керамика", stepTitle: "Обжиг"), rows: [], projects: board.projects, grants: grants).candidates.first?.status == .blocked)
+    }
+
     @Test func idsSecretsCommandsAndNoChangesDoNotCreateMutations() throws {
         let source = try row(task("Эскиз"))
         let invalid: [AgentExistingAction] = [

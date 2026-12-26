@@ -7,6 +7,7 @@ package enum AgentExistingAction: Hashable, Sendable {
     case completeTask(title: String)
     case renameTask(title: String, newTitle: String)
     case addProjectStep(projectTitle: String, stepTitle: String)
+    case completeProjectStep(projectTitle: String, stepTitle: String)
 
     package enum Target: String, Hashable, Sendable { case task, project }
     package enum Issue: String, Error, LocalizedError, Sendable {
@@ -21,17 +22,17 @@ package enum AgentExistingAction: Hashable, Sendable {
     }
 
     package var target: Target {
-        switch self { case .completeTask, .renameTask: .task; case .addProjectStep: .project }
+        switch self { case .completeTask, .renameTask: .task; case .addProjectStep, .completeProjectStep: .project }
     }
     package var title: String {
         switch self {
-        case .completeTask(let title), .renameTask(let title, _), .addProjectStep(let title, _): title
+        case .completeTask(let title), .renameTask(let title, _), .addProjectStep(let title, _), .completeProjectStep(let title, _): title
         }
     }
     package var newValue: String? {
         switch self {
         case .completeTask: nil
-        case .renameTask(_, let value), .addProjectStep(_, let value): value
+        case .renameTask(_, let value), .addProjectStep(_, let value), .completeProjectStep(_, let value): value
         }
     }
     package var label: String {
@@ -39,6 +40,7 @@ package enum AgentExistingAction: Hashable, Sendable {
         case .completeTask: "Завершить задачу"
         case .renameTask: "Переименовать задачу"
         case .addProjectStep: "Добавить шаг проекта"
+        case .completeProjectStep: "Завершить шаг проекта"
         }
     }
 
@@ -79,16 +81,18 @@ package enum AgentExistingAction: Hashable, Sendable {
     }
 
     package enum CandidateStatus: Equatable, Sendable {
-        case selectable, notDevice, alreadyDone, noChange, blocked, duplicateStep, completedProject
+        case selectable, notDevice, alreadyDone, noChange, blocked, duplicateStep, completedProject, missingStep, ambiguousStep
         package var explanation: String? {
             switch self {
             case .selectable: nil
             case .notDevice: "Эта запись не хранится только на Mac. Используй обычный редактор задачи."
-            case .alreadyDone: "Задача уже отмечена выполненной."
+            case .alreadyDone: "Уже отмечено выполненным."
             case .noChange: "Новое название совпадает с текущим."
             case .blocked: "Изменение недоступно: права, очередь или связанные записи."
             case .duplicateStep: "Такой шаг уже существует."
             case .completedProject: "Проект завершён; его статус нужно изменить вручную."
+            case .missingStep: "В проекте нет шага с таким полным названием."
+            case .ambiguousStep: "Есть несколько совпадающих шагов; выбери нужный в редакторе проекта."
             }
         }
     }
@@ -166,14 +170,23 @@ package enum AgentExistingAction: Hashable, Sendable {
                 candidates.append(.init(selection: .init(id: row.id, revision: row.revision, target: .task),
                                         title: draft.text, status: status, detail: details, updated: row.updated))
             }
-        case .addProjectStep(_, let stepTitle):
+        case .addProjectStep(_, let stepTitle), .completeProjectStep(_, let stepTitle):
             guard !grants.blockedContext.contains(.projects) else { return unavailable() }
             for project in projects where matches(project.title) && project.updated <= now {
                 let status: CandidateStatus
                 if project.status == .completed { status = .completedProject }
                 else if grants.blockedWrites.contains(.projects) || blockedIDs.contains(project.id) { status = .blocked }
-                else if project.steps.contains(where: { $0.title.normalized == stepTitle.normalized }) { status = .duplicateStep }
-                else { status = .selectable }
+                else {
+                    let exact = project.steps.filter { $0.title.normalized == stepTitle.normalized }
+                    switch self {
+                    case .addProjectStep: status = exact.isEmpty ? .selectable : .duplicateStep
+                    case .completeProjectStep:
+                        if exact.isEmpty { status = .missingStep }
+                        else if exact.count > 1 { status = .ambiguousStep }
+                        else { status = exact[0].done ? .alreadyDone : .selectable }
+                    default: status = .blocked
+                    }
+                }
                 candidates.append(.init(selection: .init(id: project.id, revision: project.revision, target: .project),
                                         title: project.title, status: status,
                                         detail: project.status.rawValue + " · Шагов: " + String(project.steps.count),
@@ -208,10 +221,18 @@ package enum AgentExistingAction: Hashable, Sendable {
     }
 
     package func projectEdit(_ project: ProjectItem, selected: Selection) throws -> ProjectEdit {
-        guard valid, case .addProjectStep(_, let title) = self,
-              selected.target == .project, project.id == selected.id, project.revision == selected.revision,
+        guard valid, selected.target == .project, project.id == selected.id, project.revision == selected.revision,
               matches(project.title), project.status != .completed else { throw Issue.stale }
-        guard !project.steps.contains(where: { $0.title.normalized == title.normalized }) else { throw Issue.duplicate }
-        return .addStep(title)
+        switch self {
+        case .addProjectStep(_, let title):
+            guard !project.steps.contains(where: { $0.title.normalized == title.normalized }) else { throw Issue.duplicate }
+            return .addStep(title)
+        case .completeProjectStep(_, let title):
+            let exact = project.steps.filter { $0.title.normalized == title.normalized }
+            guard exact.count == 1, let step = exact.first else { throw Issue.selection }
+            guard !step.done else { throw Issue.duplicate }
+            return .stepDone(step.id, true)
+        default: throw Issue.invalid
+        }
     }
 }

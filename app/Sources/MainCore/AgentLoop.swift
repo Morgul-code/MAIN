@@ -9,9 +9,10 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
     case readGmail = "read_gmail", readTodoist = "read_todoist", readCalendar = "read_calendar"
     case readMemory = "read_memory", createTask = "create_task", createProject = "create_project"
     case completeTask = "complete_task", renameTask = "rename_task", addProjectStep = "add_project_step"
+    case completeProjectStep = "complete_project_step"
     case finish
 
-    package var writes: Bool { [.createTask, .createProject, .completeTask, .renameTask, .addProjectStep].contains(self) }
+    package var writes: Bool { [.createTask, .createProject, .completeTask, .renameTask, .addProjectStep, .completeProjectStep].contains(self) }
     package var creates: Bool { self == .createTask || self == .createProject }
     package var reads: Bool { self != .finish && !writes }
     package var label: String {
@@ -29,6 +30,7 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
         case .completeTask: "Завершение задачи"
         case .renameTask: "Переименование задачи"
         case .addProjectStep: "Добавление шага проекта"
+        case .completeProjectStep: "Завершение шага проекта"
         case .finish: "Окончание"
         }
     }
@@ -39,6 +41,7 @@ package enum AgentLoopAction: Hashable, Sendable {
     case readMemory(query: String)
     case createTask(title: String), createProject(title: String)
     case completeTask(title: String), renameTask(title: String, newTitle: String), addProjectStep(projectTitle: String, stepTitle: String)
+    case completeProjectStep(projectTitle: String, stepTitle: String)
     case finish(answer: String? = nil)
 
     package var tool: AgentLoopTool {
@@ -56,6 +59,7 @@ package enum AgentLoopAction: Hashable, Sendable {
         case .completeTask: .completeTask
         case .renameTask: .renameTask
         case .addProjectStep: .addProjectStep
+        case .completeProjectStep: .completeProjectStep
         case .finish: .finish
         }
     }
@@ -64,7 +68,7 @@ package enum AgentLoopAction: Hashable, Sendable {
         switch self {
         case .readMemory(let query): query
         case .createTask(let title), .createProject(let title), .completeTask(let title): title
-        case .renameTask(let title, let next), .addProjectStep(let title, let next): title + " → " + next
+        case .renameTask(let title, let next), .addProjectStep(let title, let next), .completeProjectStep(let title, let next): title + " → " + next
         default: nil
         }
     }
@@ -420,7 +424,7 @@ package enum AgentLoopContract {
             return safeTitle(title, maximum: action.tool == .createProject ? 80 : 180) && title.count >= 2
         case .renameTask(let title, let newTitle):
             return safeTitle(title, maximum: 180) && safeTitle(newTitle, maximum: 180) && title.count >= 2 && newTitle.count >= 2
-        case .addProjectStep(let title, let step):
+        case .addProjectStep(let title, let step), .completeProjectStep(let title, let step):
             return safeTitle(title, maximum: 80) && safeTitle(step, maximum: 180) && title.count >= 2 && step.count >= 2
         default: return true
         }
@@ -483,12 +487,13 @@ package enum AgentLoopContract {
         case .renameTask:
             guard let title = fields["title"], let next = fields["value"] else { throw AgentLoopIssue.invalidAction }
             action = .renameTask(title: title, newTitle: next)
-        case .addProjectStep:
+        case .addProjectStep, .completeProjectStep:
             guard let title = fields["title"], let step = fields["value"] else { throw AgentLoopIssue.invalidAction }
-            action = .addProjectStep(projectTitle: title, stepTitle: step)
+            action = tool == .addProjectStep ? .addProjectStep(projectTitle: title, stepTitle: step) :
+                .completeProjectStep(projectTitle: title, stepTitle: step)
         }
         let expected: Set<String> = tool == .readMemory ? ["tool", "query"] :
-            ([.renameTask, .addProjectStep].contains(tool) ? ["tool", "title", "value"] : tool.writes ? ["tool", "title"] :
+            ([.renameTask, .addProjectStep, .completeProjectStep].contains(tool) ? ["tool", "title", "value"] : tool.writes ? ["tool", "title"] :
             tool == .finish && fields["answer"] != nil ? ["tool", "answer"] : ["tool"])
         guard Set(fields.keys) == expected, valid(action, request: request) else { throw AgentLoopIssue.invalidAction }
         return action
@@ -537,6 +542,7 @@ package enum AgentLoopContract {
         create_task, create_project, complete_task: {"tool":"...","title":"точное краткое название"}.
         rename_task: {"tool":"rename_task","title":"точное старое название","value":"новое название"}.
         add_project_step: {"tool":"add_project_step","title":"точное название проекта","value":"название шага"}.
+        complete_project_step: {"tool":"complete_project_step","title":"точное название проекта","value":"полное название существующего шага"}.
         Изменение существующего требует точного полного названия и подтверждения владельца.
         finish: {"tool":"finish"} или {"tool":"finish","answer":"краткая рекомендация до 1000 символов"}.
         Никаких других ключей, ID, команд, URL, файлов, паролей, дат.
