@@ -28,10 +28,10 @@ import MainCore
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("OpenRouter · бесплатные модели", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
-            Label(provider.connected ? "Подключение проверено" :
+            Label(provider.catalogNeedsRefresh ? "Каталог устарел — обновите список" : provider.connected ? "Подключение проверено" :
                 provider.hasKey ? "Ключ введён, подключение не подтверждено" : "Нет ключа в текущем сеансе",
-                systemImage: provider.connected ? "checkmark.circle" : "exclamationmark.circle")
-                .foregroundStyle(provider.connected ? Theme.accent : Theme.secondary)
+                systemImage: provider.connected && !provider.catalogNeedsRefresh ? "checkmark.circle" : "exclamationmark.circle")
+                .foregroundStyle(provider.catalogNeedsRefresh ? Theme.warning : provider.connected ? Theme.accent : Theme.secondary)
             Text("При запуске запросы не выполняются. MAIN показывает бесплатные варианты из проверенного каталога; платный маршрут автоматически не выбирается.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             SecureField("API-ключ OpenRouter", text: $key)
@@ -71,7 +71,7 @@ import MainCore
                     ForEach(visibleModels) { model in
                         Text(model.name + " · " + model.id).tag(model.id)
                     }
-                }.disabled(!provider.connected || visibleModels.isEmpty)
+                }.disabled(!provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
                 if let model = provider.models.first(where: { $0.id == provider.selectedModelID }) {
                     Text("Контекст: " + (model.contextLength > 0 ? String(model.contextLength) + " токенов" : "не указан") +
                         " · инструменты: " + (model.supportsTools ? "указаны в каталоге" : "не подтверждены"))

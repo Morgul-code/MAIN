@@ -5,6 +5,8 @@ import MainCore
 struct ProviderSettings: View {
     @Bindable var main: Client
     @State private var voiceOpen = false
+    @State private var observationOpen = false
+    @State private var budgetsOpen = false
     @State private var diagnostics = false
     @State private var geminiOpen = false
     @State private var geminiKey = ""
@@ -22,7 +24,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.9")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.10")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -89,6 +91,10 @@ struct ProviderSettings: View {
                 }.buttonStyle(PlanActionStyle()).disabled(main.locked)
             }
             if !main.inLab && !main.confidential && main.mode != .demo, let space = main.workspace, !space.networked {
+                HStack {
+                    Button { budgetsOpen = true } label: { Label("Лимиты моделей", systemImage: "gauge.with.dots.needle.67percent") }
+                    Button { observationOpen = true } label: { Label("Наблюдение", systemImage: "waveform.path.ecg") }
+                }.buttonStyle(PlanActionStyle()).disabled(main.locked)
                 AgentChatPermissions(space: space, main: main)
             }
             Text("Поиск по смыслу выполняется на Mac. Если доступна EmbeddingGemma, она обрабатывает запрос и записи с разрешением на локальный контекст. Для ChatGPT дополнительно требуется доступ текущей регистрации.")
@@ -121,6 +127,33 @@ struct ProviderSettings: View {
         .interactiveDismissDisabled(main.busy)
         .onChange(of: main.local.model) { localCommandCopied = false }
         .sheet(isPresented: $voiceOpen) { VoiceSettings(voice: main.voice) }
+        .sheet(isPresented: $budgetsOpen) {
+            VStack(alignment: .leading) {
+                HStack {
+                    Text("Бюджеты интеллекта").font(.title2.bold())
+                    Spacer()
+                    Button("Готово") { budgetsOpen = false }.keyboardShortcut(.cancelAction)
+                }.padding()
+                if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
+                    ScrollView { ModelBudgetSettingsView(workspace: space).padding().disabled(main.locked) }
+                }
+            }.frame(width: 720, height: 620).background(Theme.background)
+        }
+        .sheet(isPresented: $observationOpen) {
+            VStack(alignment: .leading) {
+                HStack {
+                    Spacer()
+                    Button("Готово") { observationOpen = false }.keyboardShortcut(.cancelAction)
+                }.padding()
+                if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
+                    ObservationDashboardView(space: space, confidential: main.confidential, openTasks: {
+                        observationOpen = false
+                        main.settings = false
+                        main.openLibrary(.tasks)
+                    })
+                }
+            }.frame(width: 760, height: 620).background(Theme.background)
+        }
         .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
         .alert("Очистить текущий диалог?", isPresented: Binding(
             get: { main.pendingMode != nil }, set: { if !$0 { main.pendingMode = nil } }

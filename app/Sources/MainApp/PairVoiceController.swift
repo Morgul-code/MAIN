@@ -98,7 +98,7 @@ import MainCore
     /// A disconnected cloud lane cannot enter a sending loop.
     func startConversation(in lane: DualChatLane) {
         guard referenceVoice.microphoneEnabled, !referenceVoice.muted, !lane.dialogue.hasDraft,
-              lane.dialogue.provider.capabilities.ready,
+              lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || lane.openRouterDispatchBound),
               referenceVoice.engine != .piper || referenceVoice.speaker.installed,
               adopt(lane) else {
             notice = "Разговор недоступен. Проверьте голос, подключение модели и пустой черновик."; return
@@ -107,7 +107,7 @@ import MainCore
     }
 
     func finishAndSend(in lane: DualChatLane) {
-        guard current === lane, voice.phase == .recording, lane.dialogue.provider.capabilities.ready,
+        guard current === lane, voice.phase == .recording, lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || lane.openRouterDispatchBound),
               foreground(), referenceVoice.microphoneEnabled else { return }
         voice.finish(send: true)
     }
@@ -121,7 +121,7 @@ import MainCore
     }
 
     private func submitActive(_ lane: DualChatLane) throws -> Task<Void, Never>? {
-        guard current === lane, foreground(), !lane.busy, lane.dialogue.canSend,
+        guard current === lane, foreground(), !lane.busy, lane.canDispatch,
               lane.dialogue.attachments.isEmpty else { throw Failure.denied }
         voice.willSubmit(lane.dialogue.draft.trimmingCharacters(in: .whitespacesAndNewlines))
         // Voice settings are local app operations, never provider prompts.
@@ -148,7 +148,7 @@ import MainCore
 
     private func listenAgain() {
         guard let lane = current, foreground(), referenceVoice.microphoneEnabled, !referenceVoice.muted,
-              !lane.busy, !lane.dialogue.hasDraft, lane.dialogue.provider.capabilities.ready else {
+              !lane.busy, !lane.dialogue.hasDraft, lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || lane.openRouterDispatchBound) else {
             if current == nil || !foreground() || !referenceVoice.microphoneEnabled || referenceVoice.muted { stop() }
             else { voice.pauseConversation("Разговор на паузе. Проверьте модель и черновик.") }
             return

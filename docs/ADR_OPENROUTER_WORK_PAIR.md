@@ -1,0 +1,9 @@
+# ADR — bounded OpenRouter work-pair lanes
+
+Each panel owns its own OpenRouter provider instance, credential session, verified free-model catalog, selected model and ordinary dialogue. The owner explicitly activates a saved profile-specific Keychain key for each panel; catalog verification is explicit. Nothing is sent on a model selection or when a completed answer is copied to the other panel's editable draft. Both typed and voice sends use the same lane dispatch gate.
+
+A work-pair cloud send is denied by default until the engineering budget bridge is bound. On integration, each lane's `bindOpenRouterDispatch` closure must validate that the current unlocked, ordinary local profile is still the one assigned to the pair and call `router.bindBudget(to:workspace, contour:.engineering, module:.engineering)` before allowing the dispatch. The provider then enforces reserve/settle in the authoritative budget layer. Never bind to the personal contour or skip the guard if the workspace is unavailable.
+
+The existing encrypted archive format has a single Gemini credential proof. OpenRouter content is therefore deliberately RAM-only in this bounded version, displayed as such in the panel. Local and eligible Gemini histories remain protected and unchanged. OpenRouter histories and draft stay with their own lane when switching to another provider and back; a concrete model change requires explicit chat clearing to eliminate cross-model replay. The future archive version needs a distinct OpenRouter credential proof and per-model identity metadata rather than reusing the Gmail/Gemini key or archiving unbound content.
+
+No paid route, fallback to another credential, memory access, attachment upload, Tool Calling or external operation is implemented by work-pair Chat. Production verification with a live key remains owner action; tests use synthetic transport only.

@@ -27,16 +27,35 @@ import Testing
     }
 }
 
+@MainActor private final class OpenRouterBudgetFixture: ModelBudgetAuthority {
+    var state = ModelBudgetState()
+    var refuseStorage = false
+    var reserveCount = 0
+    var settleCount = 0
+    func reserveModelCall(estimate: ModelUsageEstimate, module: ModelUsageModule,
+                          contour: IntelligenceContour) throws -> ModelBudgetTicket {
+        if refuseStorage { throw Failure.storage }
+        reserveCount += 1
+        return try state.reserve(estimate: estimate, module: module, contour: contour)
+    }
+    func finishModelCall(ticket: ModelBudgetTicket, usage: ModelUsageActual,
+                         unexpectedBilling: Bool) throws {
+        settleCount += 1
+        try state.finish(ticket: ticket, usage: usage, unexpectedBilling: unexpectedBilling)
+    }
+}
+
 @MainActor struct OpenRouterProviderTests {
     private let key = "fixture-test-key-not-real"
     private let chosen = "lab/model:free"
     private func entry(_ id: String, prices: [String: Any] = ["prompt": "0", "completion": "0"],
                        tools: Bool = true) -> [String: Any] {
-        ["id": id, "name": id, "pricing": prices, "context_length": 8192,
+        ["id": id, "name": id, "pricing": prices, "context_length": 32768,
          "supported_parameters": tools ? ["tools", "tool_choice"] : []]
     }
     private func prepare(_ models: [[String: Any]]? = nil) async throws -> (OpenRouterProvider, OpenRouterMock) {
         let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
+        provider.bindBudget(to: OpenRouterBudgetFixture())
         try provider.configure(key: key)
         try mock.enqueue(["data": ["label": "synthetic"]])
         try mock.enqueue(["data": models ?? [entry("openrouter/free"), entry(chosen)]])
@@ -213,4 +232,59 @@ import Testing
         }
         #expect(provider.usage.completed == 1 && provider.usage.failed == 4 && provider.usage.unknownUsageRequests == 5)
     }
+    @Test func budgetDenialPreventsChatAndToolNetwork() async throws {
+        let (provider, mock) = try await prepare()
+        try provider.choose(chosen)
+        let authority = OpenRouterBudgetFixture()
+        provider.bindBudget(to: authority, contour: .engineering, module: .engineering)
+        let messages = [Turn(role: .user, content: "fixture")]
+        let tool = OpenRouterToolDefinition(name: "main_action", description: "fixture",
+            parameters: ["type": "object", "properties": ["title": ["type": "string"]],
+                         "required": ["title"], "additionalProperties": false])
+        let count = mock.requests.count
+        await #expect(throws: Failure.budget) { try await provider.stream(messages) { _ in } }
+        await #expect(throws: Failure.budget) {
+            _ = try await provider.proposeTool(goal: "fixture", tool: tool,
+                valid: { true }, authorizeDispatch: { true })
+        }
+        #expect(mock.requests.count == count && authority.settleCount == 0)
+        provider.bindBudget(to: nil)
+        await #expect(throws: Failure.budget) { try await provider.stream(messages) { _ in } }
+        #expect(mock.requests.count == count)
+        authority.refuseStorage = true
+        provider.bindBudget(to: authority)
+        await #expect(throws: Failure.budget) { try await provider.stream(messages) { _ in } }
+        #expect(mock.requests.count == count)
+    }
+
+    @Test func independentContoursAndSettlementOnFailure() async throws {
+        let (provider, mock) = try await prepare()
+        try provider.choose(chosen)
+        let authority = OpenRouterBudgetFixture()
+        let cap = ModelBudgetCap(requests: 1, tokens: 100_000, costMicros: 0)
+        let enabled = ModelBudgetPolicy(cloudEnabled: true, limits: .init(daily: cap, monthly: cap))
+        try authority.state.setPolicy(enabled, contour: .engineering)
+        try authority.state.setPolicy(enabled, contour: .personal)
+        provider.bindBudget(to: authority, contour: .engineering, module: .engineering)
+        mock.failure = .offline
+        await #expect(throws: Failure.offline) {
+            try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+        }
+        let count = mock.requests.count
+        await #expect(throws: Failure.budget) {
+            try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+        }
+        #expect(mock.requests.count == count && authority.settleCount == 1)
+        let engineering = authority.state.ledger.totals(contour: .engineering, at: Date())
+        #expect(engineering.requests == 1 && engineering.unknownTokenRequests == 1 &&
+            engineering.unknownCostRequests == 1 && engineering.pendingRequests == 0 &&
+            engineering.chargedTokens > 2048)
+        provider.bindBudget(to: authority)
+        mock.failure = nil; try stream(mock)
+        try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+        let personal = authority.state.ledger.totals(contour: .personal, at: Date())
+        #expect(personal.requests == 1 && personal.chargedTokens == 6 && personal.unknownCostRequests == 0)
+        #expect(authority.settleCount == 2 && mock.requests.count == count + 1)
+    }
+
 }
