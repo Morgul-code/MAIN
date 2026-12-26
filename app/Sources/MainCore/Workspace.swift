@@ -57,6 +57,15 @@ private struct Replica: Codable {
     var autoRememberOrdinary: Bool?
     // nil = disconnected; [] = connected but no calendar selected. Encrypted per profile.
     var calendarSelection: [String]?
+    // Device-specific encrypted automation configuration and committed slots.
+    // Older replicas have no schedule; every preset defaults to disabled.
+    var automationSchedule: LocalAutomationSchedule?
+    // Project metadata and explicit text copies are device-local, sealed with this replica.
+    var projectBoard: ProjectBoard?
+    // Separate locally encrypted read cursors: a device-only/limited view
+    // must not mark the ordinary connected profile's records as reviewed.
+    var morningBriefingFull: MorningBriefing.Checkpoint?
+    var morningBriefingDevice: MorningBriefing.Checkpoint?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -82,6 +91,7 @@ private struct Replica: Codable {
     // Never persist a source navigation capability across workspace instances.
     private let sourceScope = UUID()
     package var navigationIdentity: UUID { sourceScope }
+    package private(set) var automationIssue: DomainError?
     package var usedSemanticSearch: Bool { search.usedVectors }
     package private(set) var generation = 0 {
         didSet { search.invalidate(usableRecords) }
@@ -165,6 +175,7 @@ private struct Replica: Codable {
             let copy = try cipher.open(Replica.self, Data(contentsOf: cache), context: keys.owner.uuidString)
             guard copy.format == 1, copy.canonical.owner == keys.owner, copy.personal.owner == keys.owner
             else { throw DomainError.damaged }
+            try copy.projectBoard?.validate()
             replica = copy
             if copy.history?.contains(where: { $0.expires <= Date() }) == true {
                 var trimmed = copy
@@ -174,6 +185,58 @@ private struct Replica: Codable {
         } else {
             replica = Replica(canonical: Snapshot(owner: keys.owner), personal: Snapshot(owner: keys.owner))
         }
+    }
+
+    /// Projects are UI-only local state. Not Snapshot records, model
+    /// context, synchronized rows, queue entries, profile exports or actions.
+    package func projects(confidential: Bool) -> [ProjectItem] {
+        guard !confidential else { return [] }
+        return (replica.projectBoard?.projects ?? []).sorted {
+            if $0.updated != $1.updated { return $0.updated > $1.updated }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    package func createProject(title: String, goal: String, confidential: Bool, now: Date = Date()) throws -> UUID {
+        guard !confidential, !busy, approval == nil else { throw DomainError.forbidden }
+        var copy = replica
+        var board = copy.projectBoard ?? ProjectBoard()
+        let id = try board.create(title: title, goal: goal, now: now)
+        copy.projectBoard = board
+        try persist(copy)
+        return id
+    }
+
+    package func editProject(_ id: UUID, revision: Int, edit: ProjectEdit, chat: Dialogue,
+                             confidential: Bool, now: Date = Date()) throws {
+        guard !confidential, !busy, approval == nil else { throw DomainError.forbidden }
+        guard var board = replica.projectBoard else { throw DomainError.missing }
+        // Authorize link targets from the same existing local-view policy;
+        // never copy their data or fabricate a permission from a project.
+        let recordIDs: Set<UUID>
+        if case .linkRecord = edit { recordIDs = Set(operationalRecords(confidential: false, now: now).map(\.id)) }
+        else { recordIDs = [] }
+        var chatIDs: Set<UUID> = []
+        if case .linkChat = edit {
+            guard chat.provider.capabilities.mode != .demo, !chat.streaming else { throw DomainError.forbidden }
+            chatIDs = Set(history(for: chat, confidential: false, now: now).map(\.id))
+            // A newly created current chat can be linked before the first
+            // completed reply. Standard archive rules still decide persistence.
+            chatIDs.insert(chat.conversationID)
+        }
+        try board.change(id, revision: revision, edit: edit, allowedRecords: recordIDs, allowedChats: chatIDs, now: now)
+        var copy = replica
+        copy.projectBoard = board
+        try persist(copy)
+    }
+
+    package func removeProject(_ id: UUID, revision: Int, confidential: Bool) throws {
+        guard !confidential, !busy, approval == nil else { throw DomainError.forbidden }
+        guard var board = replica.projectBoard else { throw DomainError.missing }
+        try board.remove(id, revision: revision)
+        var copy = replica
+        copy.projectBoard = board
+        try persist(copy)
     }
 
     package var preferred: Mode { Mode(rawValue: replica.preferred) ?? .cloud }
@@ -484,6 +547,57 @@ private struct Replica: Codable {
         return active + done
     }
 
+    /// Snapshot bound to this live Workspace, permission state and generation.
+    /// No source-navigation capability or external mail is persisted.
+    package struct MorningBriefingPage: Sendable {
+        package let brief: MorningBriefing
+        package let profile: UUID
+        package let confidential: Bool
+        fileprivate let deviceOnly: Bool
+        fileprivate let generation: Int
+        fileprivate let grants: Grants
+    }
+
+    package func morningBriefing(confidential: Bool, now: Date = Date()) -> MorningBriefingPage {
+        let deviceOnly = confidential || !connected
+        let selectable = !busy && approval == nil
+        let visible = selectable ? operationalRecords(confidential: confidential, now: now) : []
+        let checkpoint = deviceOnly ? replica.morningBriefingDevice : replica.morningBriefingFull
+        let hasTasks = selectable && grants.tasks &&
+            (connected || visible.contains { $0.current?.isTask == true })
+        let hasMemory = selectable && grants.memory &&
+            (connected || visible.contains { $0.current?.isTask == false })
+        return .init(brief: MorningBriefing.make(visible, taskDataAvailable: hasTasks,
+            memoryDataAvailable: hasMemory, deviceOnly: deviceOnly,
+            previous: checkpoint?.date(for: grants, now: now), now: now),
+            profile: navigationIdentity, confidential: confidential, deviceOnly: deviceOnly,
+            generation: generation, grants: grants)
+    }
+
+    package func isMorningBriefingCurrent(_ page: MorningBriefingPage, confidential: Bool) -> Bool {
+        !busy && approval == nil && page.profile == navigationIdentity &&
+            page.confidential == confidential && page.deviceOnly == (confidential || !connected) &&
+            page.generation == generation && page.grants == grants
+    }
+
+    /// Mark only the version of the page the owner actually opened. A stale
+    /// profile, revoked scope or overlapping clock cannot advance the cursor.
+    package func markMorningBriefingViewed(_ page: MorningBriefingPage, confidential: Bool,
+                                          now: Date = Date()) throws {
+        guard isMorningBriefingCurrent(page, confidential: confidential), page.brief.available,
+              page.brief.date <= now, page.brief.date.timeIntervalSince1970.isFinite else {
+            throw DomainError.unavailable
+        }
+        let current = page.deviceOnly ? replica.morningBriefingDevice : replica.morningBriefingFull
+        if let prior = current, prior.grants == grants,
+           prior.viewedAt >= page.brief.date { return }
+        let checkpoint = MorningBriefing.Checkpoint(viewedAt: page.brief.date, grants: grants)
+        var copy = replica
+        if page.deviceOnly { copy.morningBriefingDevice = checkpoint }
+        else { copy.morningBriefingFull = checkpoint }
+        try persist(copy)
+    }
+
     package func dayBrief(confidential: Bool, now: Date = Date()) -> DayBrief {
         let visible = operationalRecords(confidential: confidential, now: now)
         return DayBrief.make(visible, available: connected || !visible.isEmpty, now: now)
@@ -511,6 +625,45 @@ private struct Replica: Codable {
         WeekReview.make(records, owner: keys.owner, grants: grants,
                         queued: Set(queue.map { $0.operation.target }), connected: connected,
                         confidential: confidential, now: now)
+    }
+
+    package var automationRules: [LocalAutomationRule] {
+        (replica.automationSchedule ?? LocalAutomationSchedule()).rules
+    }
+
+    package func configureAutomation(_ kind: LocalAutomationKind, settings: LocalAutomationSettings,
+                                     now: Date = Date()) throws {
+        guard !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        var state = replica.automationSchedule ?? LocalAutomationSchedule()
+        let previous = state
+        try state.configure(kind, settings, now: now)
+        guard previous != state else { return }
+        var copy = replica
+        copy.automationSchedule = state
+        do { try persist(copy); automationIssue = nil }
+        catch { automationIssue = .storage; throw error }
+    }
+
+    /// The heartbeat performs synchronous, deterministic local reads only.
+    /// No server refresh, mutation, model, notification, or external connector.
+    /// The slot record and result become visible together after persistence.
+    @discardableResult package func runDueAutomations(confidential: Bool, now: Date = Date()) throws -> Int {
+        guard !confidential, !networked, !busy, approval == nil else { return 0 }
+        guard var state = replica.automationSchedule else { return 0 }
+        let due = state.due(now: now)
+        guard !due.isEmpty else { return 0 }
+        let rows = records, visible = operationalRecords(confidential: false, now: now)
+        let queued = Set(queue.map(\.operation.target)), permissions = grants
+        for (kind, slot) in due {
+            let result = LocalAutomationReports.calculate(kind, visible: visible, allRows: rows, owner: keys.owner,
+                grants: permissions, queued: queued, connected: connected, now: now)
+            try state.record(kind, result: result, slot: slot, now: now)
+        }
+        var copy = replica
+        copy.automationSchedule = state
+        do { try persist(copy); automationIssue = nil }
+        catch { automationIssue = .storage; throw error }
+        return due.count
     }
 
     private func state(for op: Mutation) -> Snapshot {

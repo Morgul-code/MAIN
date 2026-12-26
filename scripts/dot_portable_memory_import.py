@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix="main-memory-import-") as name:
     prepare(work)
     support = work / "core" / "Support.swift"
     support.write_text(support.read_text().split("package enum Intent {", 1)[0])
-    for name in ("Commands", "Conversation", "Planner", "Modules", "ActivityLanguage", "ReadOnlyChecks", "ActionRequest", "ActionResolver", "DayBrief", "AppointmentDraft", "ReceiptGuard", "SimpleTaskCommand", "VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest", "MemoryImport"):
+    for name in ("Commands", "Conversation", "ThoughtInbox", "MainRouteCommand", "Planner", "Modules", "ActivityLanguage", "ReadOnlyChecks", "ActionRequest", "ActionResolver", "DayBrief", "AppointmentDraft", "ReceiptGuard", "SimpleTaskCommand", "VoiceRateCommand", "ChatHistoryCommand", "TodoistCommand", "CalendarRead", "CalendarChatRequest", "MemoryImport"):
         shutil.copyfile(CORE / (name + ".swift"), work / "core" / (name + ".swift"))
     candidates = (CORE / "Candidates.swift").read_text()
     dialogue = (CORE / "Dialogue.swift").read_text()

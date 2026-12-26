@@ -47,6 +47,14 @@ struct Content: View {
         .sheet(item: $main.calendarChatDraft) { request in
             if let space = main.workspace { CalendarReadView(main: main, space: space, chatRequest: request) }
         }
+        .sheet(isPresented: $main.gmailDirectOpen) { GmailView(main: main) }
+        .sheet(isPresented: $main.calendarDirectOpen) {
+            if let space = main.workspace { CalendarReadView(main: main, space: space) }
+        }
+        .sheet(item: $main.thoughtInboxRequest) { request in
+            if let space = main.workspace { ThoughtInboxView(main: main, space: space, request: request) }
+        }
+        .modifier(AutomationHeartbeat(main: main))
         .sheet(isPresented: $main.voiceSettings) { VoiceSettings(voice: main.voice) }
         .sheet(isPresented: $main.historyOpen) {
             if let space = main.workspace { ArchiveView(main: main, space: space) }
@@ -322,8 +330,10 @@ struct Content: View {
                                         }.font(.caption).textSelection(.enabled)
                                     }
                                     if !item.answer.isEmpty {
-                                        Text(item.localOperation ? AttributedString(item.answer) : Self.answerText(item.answer)).textSelection(.enabled).lineSpacing(4)
-                                            .fixedSize(horizontal: false, vertical: true)
+                                        if item.localOperation {
+                                            Text(verbatim: item.answer).textSelection(.enabled).lineSpacing(4)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        } else { ReadableAnswer(source: item.answer) }
                                     }
                                     switch item.state {
                                     case .streaming:

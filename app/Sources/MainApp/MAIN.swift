@@ -82,13 +82,19 @@ import MainDomain
     var commandPaletteOpen = false
     var workPairOpen = false
     var calendarChatDraft: CalendarChatRequest?
+    var gmailDirectOpen = false
+    var calendarDirectOpen = false
+    var thoughtInboxRequest: ThoughtCaptureRequest?
     var historyOpen = false
     var selectedDialogue: UUID?
     var archiveMessage: String?
     var savingHistory = false
     var deletingHistory = false
     var pendingPrompt: String?
-    var confidential = false
+    let gmailSession = GmailSession()
+    var confidential = false {
+        didSet { if confidential { gmailSession.clear() } }
+    }
     var fallback: String?
     var memoryIssue: String?
     var confirming = false

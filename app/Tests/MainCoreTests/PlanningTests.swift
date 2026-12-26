@@ -15,12 +15,13 @@ struct Examples {
     }
     func snapshot(_ entries: [Draft]) throws -> Snapshot {
         var state = Snapshot(owner: keys.owner)
-        for draft in entries {
-            let mutation = Mutation(draft.isTask ? .createTask : .remember, data: draft)
-            let approval = try PolicyEngine.review(mutation, snapshot: state, grants: Grants(), now: now)
-            try PolicyEngine.apply(Approved(approval, key: keys.service), to: &state, grants: Grants(), key: keys.service, now: now)
-        }
+        for draft in entries { try append(draft, to: &state) }
         return state
+    }
+    func append(_ draft: Draft, to state: inout Snapshot) throws {
+        let mutation = Mutation(draft.isTask ? .createTask : .remember, data: draft)
+        let approval = try PolicyEngine.review(mutation, snapshot: state, grants: Grants(), now: now)
+        try PolicyEngine.apply(Approved(approval, key: keys.service), to: &state, grants: Grants(), key: keys.service, now: now)
     }
 }
 

@@ -64,11 +64,12 @@ struct Examples {
     }
     func snapshot(_ entries: [Draft]) throws -> Snapshot {
         var state = Snapshot(owner: owner)
-        state.records = try entries.enumerated().map { i,d in
-            try d.validate()
-            return Record.portableFixture(owner: owner, now: now, index: i, draft: d)
-        }
+        for draft in entries { try append(draft, to: &state) }
         return state
+    }
+    func append(_ draft: Draft, to state: inout Snapshot) throws {
+        try draft.validate()
+        state.records.append(Record.portableFixture(owner: owner, now: now, index: state.records.count, draft: draft))
     }
 }
 ''')

@@ -145,6 +145,7 @@ struct GmailReply {
 package struct GmailHeader: Identifiable, Equatable, Sendable {
     package let id, sender, subject, date: String
     package let unread: Bool
+    package var important: Bool = false
 }
 
 package struct GmailInbox: Equatable, Sendable {
@@ -324,8 +325,11 @@ package struct GmailPreview: Equatable, Sendable {
         guard let row = try? JSONDecoder().decode(Message.self, from: data), row.id == id else { throw GmailIssue.invalid }
         let parts = row.payload.map { Self.plain($0, depth: 0) } ?? []
         let plain = parts.joined(separator: "\n\n")
-        let isExcerpt = plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let result = isExcerpt ? row.snippet ?? "" : plain
+        let hasPlain = !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let html = hasPlain ? [] : (row.payload.map { Self.plain($0, depth: 0, mime: "text/html") } ?? [])
+        let extracted = html.compactMap(GmailDisplay.htmlText).joined(separator: "\n\n")
+        let isExcerpt = !hasPlain && extracted.isEmpty
+        let result = hasPlain ? plain : (isExcerpt ? row.snippet ?? "" : extracted)
         return .init(header: Self.header(row), text: Self.display(result, limit: 12_000), isExcerpt: isExcerpt, truncated: result.count > 12_000)
     }
 
@@ -336,7 +340,8 @@ package struct GmailPreview: Equatable, Sendable {
         }
         return .init(id: row.id, sender: value("from", default: "Отправитель не указан"),
                      subject: value("subject", default: "Без темы"), date: value("date", default: "Дата не указана"),
-                     unread: row.labelIds?.contains("UNREAD") == true)
+                     unread: row.labelIds?.contains("UNREAD") == true,
+                     important: row.labelIds?.contains(where: { $0 == "IMPORTANT" || $0 == "STARRED" }) == true)
     }
 
     private static func display(_ value: String, limit: Int) -> String {
@@ -347,14 +352,14 @@ package struct GmailPreview: Equatable, Sendable {
         })).prefix(limit).description
     }
 
-    private static func plain(_ part: Part, depth: Int) -> [String] {
+    private static func plain(_ part: Part, depth: Int, mime wanted: String = "text/plain") -> [String] {
         guard depth < 8, (part.filename ?? "").isEmpty,
               part.body?.attachmentId == nil,
               part.headers?.contains(where: {
                   $0.name.lowercased() == "content-disposition" && $0.value.lowercased().contains("attachment")
               }) != true else { return [] }
         let mime = part.mimeType?.lowercased() ?? ""
-        if mime == "text/plain", let encoded = part.body?.data, encoded.utf8.count <= 800_000 {
+        if mime == wanted, let encoded = part.body?.data, encoded.utf8.count <= 800_000 {
             guard encoded.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 95, 61].contains($0) }) else { return [] }
             let normalized = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
             let padded = normalized + String(repeating: "=", count: (4 - normalized.utf8.count % 4) % 4)
@@ -363,7 +368,7 @@ package struct GmailPreview: Equatable, Sendable {
         }
         guard mime.hasPrefix("multipart/") else { return [] }
         let children = Array((part.parts ?? []).prefix(40))
-        let found = children.flatMap { plain($0, depth: depth + 1) }
+        let found = children.flatMap { plain($0, depth: depth + 1, mime: wanted) }
         if mime == "multipart/alternative" { return Array(found.prefix(1)) }
         return found
     }

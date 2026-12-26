@@ -98,6 +98,29 @@ struct LibraryView: View {
                         } else {
                             list
                         }
+                    case .today:
+                        MorningBriefingView(space: space, confidential: main.confidential,
+                            gmail: !main.confidential && !main.inLab && main.gmailSession.hasFreshInbox() ? main.gmailSession.inbox : nil,
+                            mailEnabled: !main.confidential && !main.inLab && main.mode != .demo,
+                            openRecord: { id, revision in
+                                guard main.workspace === space,
+                                      let record = space.operationalRecords(confidential: main.confidential)
+                                        .first(where: { $0.id == id && $0.revision == revision }),
+                                      let data = record.current else {
+                                    panel.message = "Запись изменилась или недоступна."; return
+                                }
+                                let section: LibraryModel.Section = data.isTask ? .tasks :
+                                    data.course != nil ? .study : data.vacancy != nil ? .jobs :
+                                    data.training != nil ? .sport : .memories
+                                panel.switchTo(section); panel.select(record)
+                            }, openTasks: { panel.switchTo(.tasks) },
+                            openPlan: { panel.switchTo(.plan); panel.date = .now; panel.days = 1 },
+                            openMail: {
+                                guard !main.confidential, !main.inLab, main.mode != .demo else { return }
+                                main.gmailDirectOpen = true
+                            })
+                    case .projects: ProjectCenterView(main: main, space: space)
+                    case .automations: AutomationView(main: main, space: space, embedded: true)
                     case .plan: PlanView(main: main, panel: panel, space: space)
                     case .journal: journal
                     case .sync: SyncView(main: main, space: space, panel: panel)

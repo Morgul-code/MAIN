@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="main-pair-voice-") as name:
     for path in (work/'tests').glob('*.swift'):
         path.unlink()
     (work/'core/Support.swift').write_text('import Foundation\nimport MainDomain\n')
-    for name in ('Commands', 'Conversation', 'Planner', 'Modules', 'ActivityLanguage',
+    for name in ('Commands', 'Conversation', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History',
                  'DualChatPair', 'TemporaryDialogue', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):

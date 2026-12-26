@@ -307,7 +307,10 @@ enum VoiceError: String, Error {
         generation = id
         notice = nil
         let spoken = SpokenText.prepare(text)
-        guard !spoken.isEmpty else { return }
+        guard spoken.contains(where: { $0.isLetter || $0.isNumber }) else {
+            if conversational { playbackEnded() }
+            return
+        }
         phase = .speaking
         if engine == .piper && speaker.installed {
             rendering = true

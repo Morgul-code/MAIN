@@ -318,10 +318,10 @@ private struct DualChatLaneView: View {
                 }
             }
             if !item.answer.isEmpty {
-                // Same bounded bold formatting as the main chat; links and HTML remain inert.
-                Text(Content.answerText(item.answer))
-                    .textSelection(.enabled).font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
+                if item.localOperation {
+                    Text(verbatim: item.answer).textSelection(.enabled).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else { ReadableAnswer(source: item.answer).font(.callout) }
             }
             switch item.state {
             case .streaming:

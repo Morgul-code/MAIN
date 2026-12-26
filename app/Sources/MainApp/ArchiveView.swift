@@ -28,28 +28,32 @@ struct ChatRail: View {
                     .foregroundStyle(Theme.background).background(Theme.signal, in: RoundedRectangle(cornerRadius: 10))
             }.keyboardShortcut("n")
             VStack(spacing: 1) {
+                link(.today, "sun.max")
                 link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
                 link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
-                link(.memories, "books.vertical").keyboardShortcut("m", modifiers: [.command, .shift])
+                link(.projects, "folder")
+                Button { main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest() } label: {
+                    row("Инбокс мыслей", "tray.and.arrow.down", active: false)
+                }
                 if !main.confidential && !main.inLab {
                     Button { main.openWorkPair() } label: { row("Два чата", "rectangle.split.2x1", active: main.workPairOpen && !main.libraryOpen) }
                 }
                 Button { modules = true } label: {
-                    row("Модули", "square.grid.2x2", active: main.libraryOpen && [.study,.jobs,.sport].contains(main.panel.section))
+                    row("Модули", "square.grid.2x2", active: main.libraryOpen && ![.today,.plan,.tasks,.projects].contains(main.panel.section))
                 }.popover(isPresented: $modules, arrowEdge: .trailing) {
+                    let entries: [(LibraryModel.Section, String)] = [
+                        (.memories, "books.vertical"), (.study, "graduationcap"), (.jobs, "briefcase"),
+                        (.sport, "figure.wrestling"), (.automations, "clock.badge.checkmark"), (.journal, "clock.arrow.circlepath")
+                    ]
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach([LibraryModel.Section.study, .jobs, .sport], id: \.self) { section in
+                        ForEach(entries, id: \.0) { section, icon in
                             Button {
                                 modules = false
                                 main.openLibrary(section)
-                            } label: {
-                                row(section.rawValue, section == .study ? "graduationcap" :
-                                    section == .jobs ? "briefcase" : "figure.wrestling", active: main.panel.section == section)
-                            }
+                            } label: { row(section.rawValue, icon, active: main.panel.section == section) }
                         }
-                    }.frame(width: 155).padding(10).onExitCommand { modules = false }
+                    }.frame(width: 185).padding(10).onExitCommand { modules = false }
                 }
-                link(.journal, "clock.arrow.circlepath").keyboardShortcut("j", modifiers: [.command, .shift])
                 if !main.confidential && !main.inLab { link(.integrations, "link") }
             }.disabled(main.workspace == nil)
             Divider()

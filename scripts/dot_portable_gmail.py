@@ -13,7 +13,8 @@ with tempfile.TemporaryDirectory(prefix="main-gmail-") as name:
     work = Path(name)
     (work / "core").mkdir()
     (work / "tests").mkdir()
-    shutil.copyfile(root / "app/Sources/MainCore/GmailReader.swift", work / "core/GmailReader.swift")
+    for source in ("GmailReader.swift", "GmailDisplay.swift"):
+        shutil.copyfile(root / "app/Sources/MainCore" / source, work / "core" / source)
     shutil.copyfile(root / "app/Tests/MainCoreTests/GmailReaderTests.swift", work / "tests/GmailReaderTests.swift")
     (work / "Package.swift").write_text('''// swift-tools-version: 6.2
 import PackageDescription

@@ -7,20 +7,22 @@ import MainCore
 struct GmailView: View {
     let main: Client
     @Environment(\.dismiss) private var dismiss
-    @State private var reader = GmailReader()
-    @State private var credential: GmailCredential?
+    private var session: GmailSession { main.gmailSession }
+    private var reader: GmailReader { session.reader }
+    private var credential: GmailCredential? { session.credential }
+    private var inbox: GmailInbox? { session.inbox }
     @State private var clientID = ""
     @State private var clientSecret = ""
-    @State private var saveConnection = false
-    @State private var savedSession = false
+    @State private var saveConnection = true
     @State private var setupOpen = true
-    @State private var inbox: GmailInbox?
     @State private var preview: GmailPreview?
     @State private var task: Task<Void, Never>?
     @State private var message: String?
     @State private var draft = ""
     @State private var closing = false
     @State private var eraseOpen = false
+    @State private var detailsOpen = false
+    @State private var draftOpen = false
 
     private var allowed: Bool { !main.inLab && !main.confidential }
     private var busy: Bool { task != nil }
@@ -43,17 +45,24 @@ struct GmailView: View {
                     Image(systemName: "xmark.circle.fill").font(.title2)
                 }.buttonStyle(.plain).accessibilityLabel("Закрыть Gmail").keyboardShortcut(.cancelAction)
             }
-            Text("MAIN запрашивает только gmail.readonly. Письма не загружаются в память MAIN или ИИ, не синхронизируются и не меняют статус прочтения. Данные и черновик исчезают при закрытии окна.")
-                .font(.caption).foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup("Только чтение · как хранятся данные", isExpanded: $detailsOpen) {
+                Text("Письма не передаются модели или памяти MAIN и не меняют статус прочтения. Список входящих временно остаётся в текущем сеансе Mac; текст письма и черновик исчезают при закрытии окна.")
+                    .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            }.font(.caption).foregroundStyle(Theme.secondary)
             if credential == nil { setup }
             HStack {
-                Button("Обновить входящие") { refresh() }.buttonStyle(.borderedProminent)
-                    .disabled(credential == nil || !allowed || busy || !draft.isEmpty)
-                Button("Отключить на Mac…") { eraseOpen = true }
-                    .buttonStyle(.bordered).disabled(busy || !draft.isEmpty)
+                Button { refresh() } label: { Label("Обновить", systemImage: "arrow.clockwise") }.buttonStyle(PlanActionStyle(primary: true))
+                    .disabled(credential == nil || session.needsReauth || !allowed || busy || !draft.isEmpty)
+                if session.needsReauth {
+                    Button("Войти заново") { reconnect() }.buttonStyle(PlanActionStyle(primary: true))
+                        .disabled(credential == nil || !allowed || busy || !draft.isEmpty)
+                }
                 Spacer()
-                Link("Управление доступом Google", destination: URL(string: "https://myaccount.google.com/connections")!).font(.caption)
+                Menu {
+                    Button("Отключить на Mac…") { eraseOpen = true }.disabled(busy || !draft.isEmpty)
+                    Link("Управление доступом Google", destination: URL(string: "https://myaccount.google.com/connections")!)
+                } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                    .menuStyle(.borderlessButton).frame(width: 34).accessibilityLabel("Подключение Gmail")
                 if busy {
                     ProgressView().controlSize(.small)
                     Button("Отмена") { task?.cancel() }.buttonStyle(.plain)
@@ -71,31 +80,37 @@ struct GmailView: View {
                 }.foregroundStyle(Theme.secondary).font(.caption)
                 HStack(spacing: 10) {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                        LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(inbox.messages) { item in
                                 Button { select(item.id) } label: {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        HStack {
-                                            if item.unread { Circle().fill(Theme.signal).frame(width: 7, height: 7) }
-                                            Text(verbatim: item.subject).font(.callout.weight(.semibold)).lineLimit(2)
-                                            Spacer(minLength: 0)
+                                        HStack(spacing: 6) {
+                                            Circle().fill(item.unread ? Theme.signal : .clear).frame(width: 6, height: 6)
+                                            Text(verbatim: GmailDisplay.senderName(item.sender)).font(.caption.weight(item.unread ? .semibold : .regular)).lineLimit(1)
+                                            Spacer(minLength: 4)
+                                            if item.important {
+                                                Image(systemName: "star.fill").font(.caption2).foregroundStyle(Theme.signal)
+                                                    .accessibilityLabel("Важное или отмеченное")
+                                            }
+                                            Text(verbatim: GmailDisplay.shortDate(item.date)).font(.caption2).lineLimit(1).foregroundStyle(Theme.secondary)
                                         }
-                                        Text(verbatim: item.sender).font(.caption).lineLimit(1).foregroundStyle(Theme.secondary)
-                                        Text(verbatim: item.date).font(.caption2).lineLimit(1).foregroundStyle(Theme.secondary)
+                                        Text(verbatim: item.subject).font(.callout.weight(item.unread ? .semibold : .regular))
+                                            .lineLimit(2).multilineTextAlignment(.leading).padding(.leading, 12)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(9).background(preview?.header.id == item.id ? Theme.control.opacity(0.45) : Theme.panel,
+                                        .padding(10).background(preview?.header.id == item.id ? Theme.control.opacity(0.30) : Theme.panel.opacity(0.45),
                                                                in: RoundedRectangle(cornerRadius: 8))
+                                        .contentShape(Rectangle())
                                 }.buttonStyle(.plain).disabled(busy || !draft.isEmpty || !allowed)
                             }
                             if inbox.messages.isEmpty { Text("Входящие пусты.").font(.caption) }
                         }
-                    }.frame(minWidth: 200, idealWidth: 280, maxWidth: 310)
+                    }.frame(minWidth: 185, idealWidth: 230, maxWidth: 260)
                     Divider()
                     selectedMessage
                 }.frame(maxHeight: .infinity)
             } else {
                 Spacer()
-                Text("Список появится после явного подключения и команды обновления.")
+                Text(busy ? "Загружаю входящие…" : "Подключите Gmail, чтобы увидеть входящие.")
                     .font(.callout).foregroundStyle(Theme.secondary)
             }
             if !draft.isEmpty {
@@ -106,9 +121,14 @@ struct GmailView: View {
         .padding(20).frame(minWidth: 700, idealWidth: 930, minHeight: 540, idealHeight: 700)
         .background(Theme.background)
         .interactiveDismissDisabled(!draft.isEmpty)
+        .onAppear { openMailbox() }
+        .onChange(of: allowed) { _, value in
+            if !value { task?.cancel(); session.clear(); preview = nil; draft = "" }
+        }
         .onDisappear {
-            task?.cancel(); task = nil; reader.reset(); credential = nil
-            clientSecret = ""; clientID = ""; inbox = nil; preview = nil; draft = ""
+            if task != nil { task?.cancel(); session.clearInbox() }
+            task = nil
+            clientSecret = ""; clientID = ""; preview = nil; draft = ""
         }
         .confirmationDialog("Удалить местное подключение Gmail?", isPresented: $eraseOpen, titleVisibility: .visible) {
             Button("Удалить только на Mac", role: .destructive) { erase() }
@@ -149,31 +169,44 @@ struct GmailView: View {
     }
 
     private var selectedMessage: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             if let preview {
-                Text(verbatim: preview.header.subject).font(.headline).textSelection(.enabled)
-                Text(verbatim: preview.header.sender + " · " + preview.header.date)
-                    .font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled)
-                Text(preview.isExcerpt ? "Краткий фрагмент Gmail · HTML или неподдерживаемый текст" : "Текст письма · вложения и HTML не отображаются")
-                    .font(.caption2).foregroundStyle(Theme.secondary)
-                if preview.truncated { Text("Предпросмотр ограничен 12 000 символов.").font(.caption).foregroundStyle(Theme.warning) }
-                ScrollView {
-                    Text(verbatim: preview.text.isEmpty ? "Текст недоступен." : preview.text)
-                        .font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: .infinity)
-                Divider()
-                Text("Локальная заметка для ответа · не отправляется").font(.caption.weight(.semibold))
-                TextEditor(text: $draft).scrollContentBackground(.hidden).font(.callout)
-                    .frame(minHeight: 70, idealHeight: 100, maxHeight: 130)
-                    .padding(4).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityLabel("Ручной локальный черновик ответа")
-                HStack {
-                    Button("Копировать текст") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(draft, forType: .string)
-                    }.disabled(draft.isEmpty)
-                    Button("Очистить черновик") { draft = "" }.disabled(draft.isEmpty)
-                }.font(.caption)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(verbatim: preview.header.subject).font(.title3.weight(.semibold))
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: "person.crop.circle.fill").font(.title2).foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: GmailDisplay.senderName(preview.header.sender)).font(.callout.weight(.medium))
+                            if GmailDisplay.senderName(preview.header.sender) != preview.header.sender {
+                                Text(verbatim: preview.header.sender).font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        Text(verbatim: GmailDisplay.shortDate(preview.header.date)).font(.caption).foregroundStyle(Theme.secondary)
+                            .help(preview.header.date)
+                    }
+                    Divider()
+                    Text(preview.isExcerpt ? "Фрагмент письма" : "Текст письма").font(.caption2).foregroundStyle(Theme.secondary)
+                    if preview.truncated { Text("Предпросмотр ограничен 12 000 символами.").font(.caption).foregroundStyle(Theme.warning) }
+                    ScrollView {
+                        Text(verbatim: preview.text.isEmpty ? "Текст недоступен." : preview.text)
+                            .font(.system(size: 14)).lineSpacing(6).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: .infinity)
+                }.padding(16).background(Theme.rail, in: RoundedRectangle(cornerRadius: 13))
+                DisclosureGroup("Локальная заметка для ответа", isExpanded: $draftOpen) {
+                    TextEditor(text: $draft).scrollContentBackground(.hidden).font(.callout)
+                        .frame(minHeight: 65, idealHeight: 85, maxHeight: 110)
+                        .padding(4).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("Ручной локальный черновик ответа")
+                    HStack {
+                        Button("Копировать текст") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(draft, forType: .string)
+                        }.disabled(draft.isEmpty)
+                        Button("Очистить черновик") { draft = "" }.disabled(draft.isEmpty)
+                    }.font(.caption)
+                }.font(.callout)
             } else {
                 Spacer()
                 Text("Выберите письмо для просмотра.").font(.callout).foregroundStyle(Theme.secondary)
@@ -182,55 +215,94 @@ struct GmailView: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private func openMailbox() {
+        guard allowed, !busy else { return }
+        if credential != nil {
+            setupOpen = false
+            if session.needsReauth { message = "Доступ Google истёк. Нажмите «Войти заново»." }
+            else if !session.hasFreshInbox() { refresh() }
+        } else { restore(quiet: true) }
+    }
+
     private func connect() {
         guard allowed, !busy, let config else { return }
         let persist = saveConnection
+        let activeReader = reader
+        authorize(persist: persist, reader: activeReader) {
+            try await activeReader.connect(config: config) { NSWorkspace.shared.open($0) }
+        }
+    }
+
+    private func reconnect() {
+        guard allowed, !busy, draft.isEmpty, let credential else { return }
+        let activeReader = reader
+        authorize(persist: session.saved, reader: activeReader) {
+            try await activeReader.reconnect(credential) { NSWorkspace.shared.open($0) }
+        }
+    }
+
+    private func authorize(persist: Bool, reader activeReader: GmailReader,
+                           login: @escaping @MainActor () async throws -> GmailCredential) {
         message = "Ожидаю разрешение Google в системном браузере."
         clientID = ""; clientSecret = ""
+        session.inbox = nil; preview = nil
         task = Task { @MainActor in
             defer { task = nil }
             do {
-                let current = try await reader.connect(config: config) { NSWorkspace.shared.open($0) }
+                let current = try await login()
                 try Task.checkCancellation()
-                guard allowed else { reader.reset(); return }
+                guard allowed, reader === activeReader else { return }
                 if persist { try vault.save(current) }
-                credential = current; savedSession = persist
+                session.credential = current; session.saved = persist; session.needsReauth = false
                 setupOpen = false
-                message = "Подключено. Нажмите «Обновить входящие»."
+                message = nil
+                let page = try await activeReader.inbox(current, update: update)
+                try Task.checkCancellation()
+                guard allowed, reader === activeReader else { return }
+                session.inbox = page
             } catch {
-                reader.reset()
-                if !Task.isCancelled { message = GmailIssue.safe(error) }
+                if reader === activeReader, !Task.isCancelled {
+                    session.clearInbox()
+                    showError(error)
+                }
             }
         }
     }
 
-    private func restore() {
+    private func restore(quiet: Bool = false) {
         guard allowed, !busy else { return }
         do {
-            guard let current = try vault.load() else { message = "Нет сохранённого подключения Gmail."; return }
-            credential = current; savedSession = true; reader.reset()
+            guard let current = try vault.load() else {
+                if !quiet { message = "Нет сохранённого подключения Gmail." }
+                return
+            }
+            session.clearInbox()
+            session.credential = current; session.saved = true; session.needsReauth = false
             setupOpen = false; clientID = ""; clientSecret = ""
-            message = "Локальное подключение загружено. Срок доступа проверится при обновлении входящих."
+            refresh()
         } catch { message = GmailIssue.safe(error) }
     }
 
     private func update(_ current: GmailCredential) throws {
-        if savedSession { try vault.save(current) }
-        credential = current
+        try Task.checkCancellation()
+        guard allowed else { throw GmailIssue.denied }
+        if session.saved { try vault.save(current) }
+        session.credential = current
     }
 
     private func refresh() {
-        guard allowed, !busy, draft.isEmpty, let credential else { return }
-        preview = nil; inbox = nil; message = nil
+        guard allowed, !busy, !session.needsReauth, draft.isEmpty, let credential else { return }
+        preview = nil; session.inbox = nil; message = nil
+        let activeReader = reader
         task = Task { @MainActor in
             defer { task = nil }
             do {
-                let page = try await reader.inbox(credential, update: update)
+                let page = try await activeReader.inbox(credential, update: update)
                 try Task.checkCancellation()
-                guard allowed else { reader.reset(); return }
-                inbox = page
+                guard allowed, reader === activeReader else { return }
+                session.inbox = page
             } catch {
-                if !Task.isCancelled { message = GmailIssue.safe(error) }
+                if !Task.isCancelled, reader === activeReader { showError(error) }
             }
         }
     }
@@ -238,25 +310,37 @@ struct GmailView: View {
     private func select(_ id: String) {
         guard allowed, !busy, draft.isEmpty, let credential else { return }
         preview = nil; message = nil
+        let activeReader = reader
         task = Task { @MainActor in
             defer { task = nil }
             do {
-                let item = try await reader.preview(id, credential: credential, update: update)
+                let item = try await activeReader.preview(id, credential: credential, update: update)
                 try Task.checkCancellation()
-                guard allowed else { reader.reset(); return }
+                guard allowed, reader === activeReader else { return }
                 preview = item
             } catch {
-                if !Task.isCancelled { message = GmailIssue.safe(error) }
+                if !Task.isCancelled, reader === activeReader { showError(error) }
             }
         }
+    }
+
+    private func showError(_ error: Error) {
+        if error as? GmailIssue == .expired, credential != nil {
+            session.needsReauth = true
+            session.clearInbox(); preview = nil
+            message = "Доступ Google истёк. Нажмите «Войти заново»; ID и секрет вводить повторно не нужно."
+        } else if error as? GmailIssue == .denied {
+            session.clearInbox(); preview = nil
+            message = GmailIssue.safe(error)
+        } else { message = GmailIssue.safe(error) }
     }
 
     private func erase() {
         guard !busy, draft.isEmpty else { return }
         do {
             try vault.erase()
-            reader.reset(); credential = nil; inbox = nil; preview = nil
-            savedSession = false; setupOpen = true; clientID = ""; clientSecret = ""
+            session.clear(); preview = nil
+            setupOpen = true; clientID = ""; clientSecret = ""
             message = "Локальное подключение удалено. Почта и аккаунт Google не изменены."
         } catch { message = GmailIssue.safe(error) }
     }

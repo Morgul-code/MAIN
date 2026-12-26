@@ -27,6 +27,36 @@ private actor DailyGeminiOfflineServer: ServerConnection {
 }
 
 @MainActor struct DailyGeminiSendTests {
+    @Test func workspaceNavigationAndThoughtCaptureNeverSendRemote() async throws {
+        let transport = DailyGeminiTransport()
+        let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-navigation-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "/сегодня"
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        #expect(main.libraryOpen && main.panel.section == .today && main.chat.draft.isEmpty)
+        main.chat.draft = "Открой почту"
+        main.submit()
+        #expect(main.gmailDirectOpen && main.chat.exchanges.isEmpty)
+        main.gmailDirectOpen = false
+        main.chat.draft = "Запиши в инбокс мыслей: подготовить синтетический макет"
+        main.submit()
+        #expect(main.thoughtInboxRequest?.text == "подготовить синтетический макет")
+        #expect(space.records.isEmpty && space.approval == nil && transport.requests.isEmpty)
+        #expect(main.chat.exchanges.isEmpty && main.chat.draft.isEmpty)
+        main.thoughtInboxRequest = nil
+        main.confidential = true
+        main.chat.draft = "/почта"
+        main.submit()
+        #expect(!main.gmailDirectOpen && main.chat.draft == "/почта" && transport.requests.isEmpty)
+    }
+
     @Test func ordinarySendNeverRequestsLegacyPerMessageReview() async throws {
         let transport = DailyGeminiTransport()
         let provider = GeminiChatProvider(probe: GeminiProbe(http: transport))

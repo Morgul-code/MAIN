@@ -30,9 +30,14 @@ struct CommandPaletteView: View {
         }
         if main.workspace != nil {
             result.insert(.init(title: "Сегодня", detail: "План текущего дня и ближайшие дела", icon: "sun.max") {
-                main.openLibrary(.plan); main.panel.date = .now; main.panel.days = 1
+                main.openLibrary(.today)
             }, at: 0)
+            result.append(.init(title: "Инбокс мыслей", detail: "Записать идею, дело или событие", icon: "tray.and.arrow.down") {
+                main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest()
+            })
             let modules: [(LibraryModel.Section, String, String)] = [
+                (.projects, "Чаты, решения и задачи проекта", "folder"), (.automations, "Расписания локальных проверок", "clock.badge.checkmark"),
+                (.plan, "Дневное и недельное расписание", "calendar"),
                 (.tasks, "Задачи и сроки", "checklist"), (.memories, "Локальная память", "books.vertical"),
                 (.study, "Учёба и оценки", "graduationcap"), (.jobs, "Карьера и отклики", "briefcase"),
                 (.sport, "Спорт и тренировки", "figure.martial.arts"), (.journal, "История операций", "clock.arrow.circlepath"),
@@ -42,6 +47,8 @@ struct CommandPaletteView: View {
                 Entry(title: section.rawValue, detail: detail, icon: icon) { main.openLibrary(section) }
             })
             if !main.confidential && !main.inLab {
+                result.append(.init(title: "Gmail", detail: "Открыть входящие", icon: "envelope") { main.gmailDirectOpen = true })
+                result.append(.init(title: "Календарь", detail: "Просмотр календарей macOS", icon: "calendar.badge.clock") { main.calendarDirectOpen = true })
                 result.append(.init(title: "Сервисы", detail: "Todoist, календарь и Gmail", icon: "link") { main.openLibrary(.integrations) })
             }
         }

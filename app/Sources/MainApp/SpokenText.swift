@@ -14,7 +14,7 @@ enum SpokenText {
     ]
 
     static func prepare(_ original: String) -> String {
-        var text = original.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\u{60}", with: "")
+        var text = original
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
         formatter.numberStyle = .spellOut
@@ -35,6 +35,30 @@ enum SpokenText {
             }
             text = String(output)
         }
+        // Treat formatting as a separate presentation layer. Technical blocks
+        // remain available verbatim in the written reply, never read character-by-character.
+        replace(#"(?ms)^\h*(?:`{3,}|~{3,})[^\n]*\n.*?^\h*(?:`{3,}|~{3,})\h*(?:$|\n)"#) { _ in "Пример кода есть в тексте.\n" }
+        replace(#"(?ms)^\h*(?:`{3,}|~{3,})[^\n]*\n.*$"#) { _ in "Пример кода есть в тексте." }
+        replace(#"!\[([^\]]*)\]\([^\n)]*\)"#) { $0[1].isEmpty ? "Изображение в тексте." : $0[1] }
+        replace(#"\[([^\]]+)\]\([^\n)]*\)"#) { $0[1] }
+        replace(#"https?://[^\s<>]+"#) { _ in "ссылка в тексте" }
+        replace(#"(?s)\\\[.*?\\\]|\\\(.*?\\\)|\$\$.*?\$\$"#) { _ in "Формула в тексте." }
+        replace(#"(?m)^\h*\|?[\h|:\-]{3,}\|?\h*$"#) { _ in "" }
+        replace(#"(?m)^\h*(?:#+\h+|[-•>]\h+|\d+[.)]\h+)"#) { _ in "" }
+        replace(#"\*\*|__|~~|`+"#) { _ in "" }
+        replace(#"(?<!\w)[*_]([^\n*_]+)[*_](?!\w)"#) { $0[1] }
+        replace(#"(?<=\s|[0-9])\+(?=\s|[0-9])"#) { _ in " плюс " }
+        replace(#"(?<=\s|[0-9])=(?=\s|[0-9])"#) { _ in " равно " }
+        replace(#"(?<=\w|\s)(?:<=|≤)(?=\w|\s)"#) { _ in " меньше или равно " }
+        replace(#"(?<=\w|\s)(?:>=|≥)(?=\w|\s)"#) { _ in " больше или равно " }
+        replace(#"(?<=\w|\s)<(?=\w|\s)"#) { _ in " меньше " }
+        replace(#"(?<=\w|\s)>(?=\w|\s)"#) { _ in " больше " }
+        replace(#"(?<=\d)[*×](?=\d)"#) { _ in " умножить на " }
+        replace(#"(?<=\d)/(?=\d)"#) { _ in " разделить на " }
+
+        replace(#"[{}\[\]()]|\\|[<>]"#) { _ in " " }
+        replace(#"\h*\|\h*"#) { _ in ", " }
+        replace(#"\h{2,}"#) { _ in " " }
         func form(_ n: Int, _ forms: [String]) -> String {
             if (11...14).contains(n % 100) { return forms[2] }
             switch n % 10 { case 1: return forms[0]; case 2...4: return forms[1]; default: return forms[2] }
@@ -70,7 +94,9 @@ enum SpokenText {
             words[$0[0].lowercased().replacingOccurrences(of: " ", with: "")] ?? $0[0]
         }
         replace(#"(?m)^\h*(?:#+\h+|[-•]\h+)"#) { _ in "" }
-        text = text.replacingOccurrences(of: "[[", with: "").replacingOccurrences(of: "]]", with: "")
+        text = text.replacingOccurrences(of: " · ", with: ", ")
+        text = text.replacingOccurrences(of: " ,", with: ",")
+        text = text.replacingOccurrences(of: " .", with: ".")
         if !text.contains(where: \.isNewline) { return text.trimmingCharacters(in: .whitespaces) }
         return text.split(whereSeparator: \.isNewline).map { line in
             let value = line.trimmingCharacters(in: .whitespaces)

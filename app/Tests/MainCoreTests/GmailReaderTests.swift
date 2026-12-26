@@ -177,6 +177,42 @@ import Testing
         await #expect(throws: GmailIssue.limit) { try await reader.preview("msg_a", credential: c) { _ in } }
     }
 
+    @Test func HTMLOnlyReadsInertParagraphsWithoutExternalRequests() async throws {
+        let mock = GmailMock(), reader = GmailReader(http: mock), c = try credential()
+        try token(mock)
+        try mock.enqueue(["messages":[["id":"msg_a"]]])
+        try mock.enqueue(headers("msg_a"))
+        _ = try await reader.inbox(c) { _ in }
+        let html = """
+        <html><head><style>.tracking{display:none}</style></head>
+        <body><h2>План &amp; задачи</h2><p>Первый абзац.</p>
+        <ul><li>Второй шаг</li><li>Третий шаг</li></ul>
+        <script>trackingSecret</script><img src="https://example.org/pixel">
+        <a href="https://example.org/tracking" onclick="trackingSecret">Открыть</a>
+        </body></html>
+        """
+        try mock.enqueue(["id":"msg_a","snippet":"Краткий текст","payload":["mimeType":"text/html","body":["data":Data(html.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")]]])
+        let item = try await reader.preview("msg_a", credential: c) { _ in }
+        #expect(!item.isExcerpt && item.text.contains("План & задачи"))
+        #expect(item.text.contains("Первый абзац.") && item.text.contains("• Второй шаг") && item.text.contains("• Третий шаг"))
+        #expect(item.text.contains("Открыть") && !item.text.contains("tracking") && !item.text.contains("https://"))
+        #expect(mock.recorded.count == 4 && mock.recorded.dropFirst().allSatisfy { $0.0.httpMethod == "GET" })
+        #expect(GmailDisplay.htmlText("<p>Незакрытый<script>private") == nil)
+        #expect(GmailDisplay.htmlText("<p>&lt;test&gt; &#x1F600; &amp;") == "<test> 😀 &")
+    }
+
+    @Test func displayShortensHeadersWithoutChangingStoredValues() throws {
+        let address = ["team", "example.test"].joined(separator: "@")
+        #expect(GmailDisplay.senderName("Команда <" + address + ">") == "Команда")
+        #expect(GmailDisplay.senderName("<" + address + ">") == address)
+        #expect(GmailDisplay.senderName(address) == address)
+        let zone = try #require(TimeZone(secondsFromGMT: 3 * 3600))
+        let iso = ISO8601DateFormatter()
+        let now = try #require(iso.date(from: "2026-12-26T14:00:00Z"))
+        #expect(GmailDisplay.shortDate("Sat, 26 Dec 2026 10:00:00 +0000", now: now, zone: zone) == "13:00")
+        #expect(GmailDisplay.shortDate("unknown", now: now, zone: zone) == "unknown")
+    }
+
     @Test func refreshRotationBeforeReadAndNoRetryOnDenied() async throws {
         let mock = GmailMock(), reader = GmailReader(http: mock), c = try credential()
         try token(mock, refresh: "rotated-fixture")

@@ -72,17 +72,21 @@ struct LocalTaskFollowupTests {
     @Test func doesNotRecommendBlockedOrFutureFixedTask() throws {
         let f = Examples()
         let blocker = f.task("Синтетическая подготовка", 20)
-        let base = try f.snapshot([blocker]).records
+        var state = try f.snapshot([blocker])
+        let base = state.records
         var blocked = f.task("Синтетическая зависимая задача", 20)
         blocked.booking?.after = base[0].id; blocked.due = f.now.addingTimeInterval(-3600)
         let fixed = f.task("Синтетическая будущая встреча", 20, at: f.at(15), type: .fixed)
-        let more = try f.snapshot([blocked, fixed]).records
-        let rows = base + more
+        // The native policy must see the actual predecessor while saving the
+        // dependent task; a fresh unrelated snapshot correctly rejects it.
+        try f.append(blocked, to: &state)
+        try f.append(fixed, to: &state)
+        let rows = state.records
         let review = try review(rows, now: f.now)
         var context = LocalTaskFollowup(review.items, now: f.now)
         let answer = context.reply(.recommend, review: review, records: rows, now: f.now)
         #expect(answer.contains(blocker.text) && !answer.contains(blocked.text) && !answer.contains(fixed.text))
-        let explicit = context.reply(.choose(Intent.reference(more[0])), review: review, records: rows, now: f.now)
+        let explicit = context.reply(.choose(Intent.reference(rows[1])), review: review, records: rows, now: f.now)
         #expect(explicit.contains("не начинай") && explicit.contains("зависимость"))
     }
     @Test func writeStatusLanguageIsNarrow() {

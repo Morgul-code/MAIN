@@ -60,6 +60,12 @@ package extension GmailReader {
         let (attempt, code) = try await GmailLoopback().signIn(config: config, open: open)
         return try await authorize(attempt, code: code)
     }
+
+    /// Explicit reauthorization uses the existing Desktop client configuration;
+    /// no key or secret needs to be revealed or pasted again.
+    func reconnect(_ credential: GmailCredential, open: @escaping @MainActor (URL) -> Bool) async throws -> GmailCredential {
+        try await connect(config: credential.config, open: open)
+    }
 }
 
 @MainActor private final class GmailLoopback {
