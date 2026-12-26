@@ -112,7 +112,7 @@ struct VoiceStatus: View {
                         .buttonStyle(.plain).accessibilityLabel("Скрыть сообщение")
                 } else if voice.preview {
                     Label("Проверьте текст · отправка вручную", systemImage: "pencil")
-                    if main.mode == .cloud || main.mode == .gemini {
+                    if main.mode.isCloud {
                         Text("· в облако " + main.mode.rawValue).foregroundStyle(Theme.warning)
                     }
                 } else if main.extraction != nil || main.chat.streaming {

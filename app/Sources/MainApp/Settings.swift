@@ -13,7 +13,7 @@ struct ProviderSettings: View {
     private var plan: PlanProvider { main.plan }
 
     private var modes: [Mode] {
-        let options: [Mode] = main.inLab || main.confidential ? [.local] : [.local, .cloud, .gemini]
+        let options: [Mode] = main.inLab || main.confidential ? [.local] : [.local, .cloud, .gemini, .openrouter]
         return main.mode == .demo ? options + [.demo] : options
     }
 
@@ -22,7 +22,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.8")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.9")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -78,6 +78,10 @@ struct ProviderSettings: View {
                 Text("Ответы берутся из встроенных сценариев. Введите /ошибка для имитации потери сети или /лимит для проверки отказа по квоте.")
             case .cloud: cloud
             case .gemini: geminiSettings
+            case .openrouter:
+                OpenRouterSettingsView(provider: main.openRouter, vault: main.openRouterVault,
+                                       onSessionChanged: main.openRouterSessionChanged)
+                    .disabled(main.locked || main.confidential || main.inLab || main.chat.hasDraft)
             }
             if !main.inLab && !main.confidential && main.mode != .demo {
                 Button { main.settings = false; main.cloudflarePreviewOpen = true } label: {

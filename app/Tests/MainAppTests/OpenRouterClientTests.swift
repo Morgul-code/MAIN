@@ -1,0 +1,138 @@
+import Foundation
+import MainDomain
+import Testing
+@testable import MainApp
+@testable import MainCore
+
+@MainActor private final class OpenRouterAppTransport: Transport {
+    var requests: [URLRequest] = []
+    var streamFailure: Failure?
+    var toolArguments = #"{"tool":"create_task","title":"Подготовить синтетический макет"}"#
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        requests.append(request)
+        let object: [String: Any]
+        switch request.url?.path {
+        case "/api/v1/key": object = ["data": ["label": "synthetic"]]
+        case "/api/v1/models":
+            object = ["data": [["id": "openrouter/free", "name": "Synthetic free router",
+                               "pricing": ["prompt": "0", "completion": "0"], "context_length": 8192,
+                               "supported_parameters": ["tools", "tool_choice"]]]]
+        case "/api/v1/chat/completions":
+            object = ["model": "openrouter/free", "choices": [[
+                "index": 0, "finish_reason": "tool_calls", "message": [
+                    "tool_calls": [["type": "function", "function": [
+                        "name": "main_action", "arguments": toolArguments]]]]
+            ]], "usage": ["prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "cost": 0]]
+        default: throw Failure.denied
+        }
+        return .init(status: 200, body: try JSONSerialization.data(withJSONObject: object))
+    }
+    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws {
+        requests.append(request)
+        if let streamFailure { throw streamFailure }
+        for line in [
+            #"data: {"model":"openrouter/free","choices":[{"index":0,"delta":{"content":"Проверенный синтетический ответ."}}]}"#,
+            #"data: {"model":"openrouter/free","choices":[{"index":0,"finish_reason":"stop","delta":{}}]}"#,
+            #"data: {"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6,"cost":0}}"#,
+            "data: [DONE]"
+        ] { if try read(line) { return } }
+    }
+}
+
+@MainActor private final class OpenRouterFallbackLocalTransport: Transport {
+    var requests: [URLRequest] = []
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        requests.append(request)
+        guard request.url?.path == "/api/tags" else { throw Failure.denied }
+        return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+            "models": [["name": LocalProvider.Model.compact.rawValue, "digest": LocalProvider.Model.compact.digest]]
+        ]))
+    }
+    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws {
+        requests.append(request); throw Failure.denied
+    }
+}
+
+private actor OpenRouterAppOfflineServer: ServerConnection {
+    func configure(_ grants: Grants) {}
+    func disconnect() {}
+    func call(_ route: Request.Route) async throws -> Response { throw DomainError.unavailable }
+}
+
+@MainActor struct OpenRouterClientTests {
+    private func ready(_ http: OpenRouterAppTransport) async throws -> OpenRouterProvider {
+        let provider = OpenRouterProvider(http: http)
+        try provider.configure(key: "fixture-" + UUID().uuidString)
+        try await provider.refreshCatalog()
+        return provider
+    }
+    private func wait(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(condition())
+    }
+    @Test func ordinaryComposerUsesSelectedOpenRouterAndNeverIncludesPrivateMemory() async throws {
+        let http = OpenRouterAppTransport(), provider = try await ready(http)
+        let main = Client(openRouter: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-openrouter-chat-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: OpenRouterAppOfflineServer())
+        main.workspace = space
+        var secret = Draft("Синтетическая скрытая запись проекта", kind: .fact)
+        secret.sensitivity = .device; secret.localContext = true
+        let card = try space.propose(.init(.remember, data: secret))
+        _ = try await space.confirm(card)
+        main.chat.reset(to: provider)
+        main.chat.draft = "Расскажи про макет."
+        #expect(main.canSubmit && main.mode == .openrouter)
+        main.submit()
+        try await wait { !main.chat.streaming }
+        let actual = try #require(main.chat.exchanges.last)
+        #expect(actual.state == .complete && !actual.localOperation && actual.contextCount == 0)
+        #expect(actual.answer == "Проверенный синтетический ответ.")
+        #expect(http.requests.count == 3 && provider.usage.totalTokens == 6)
+        let bytes = try #require(http.requests.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let messages = try #require(json["messages"] as? [[String: String]])
+        #expect(messages.last?["content"] == "Расскажи про макет.")
+        #expect(!String(decoding: bytes, as: UTF8.self).contains(secret.text))
+    }
+
+    @Test func reviewedOpenRouterToolProposalCommitsOneActualLocalTask() async throws {
+        let http = OpenRouterAppTransport(), provider = try await ready(http)
+        let main = Client(openRouter: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-openrouter-agent-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: OpenRouterAppOfflineServer())
+        main.workspace = space
+        main.chat.reset(to: provider)
+        main.chat.draft = "Облачный агент: создай задачу Подготовить синтетический макет"
+        main.submit()
+        let preview = try #require(main.remoteAgentPreview)
+        #expect(http.requests.count == 2 && space.records.isEmpty)
+        main.approveRemoteAgentGoal(preview)
+        let work = try #require(main.agentChatTask)
+        try await wait { main.agentChatReview.pending != nil }
+        #expect(http.requests.count == 3 && space.records.isEmpty)
+        main.agentChatReview.resolve(true)
+        await work.value
+        #expect(space.records.count == 1 && space.records.first?.current?.text == "Подготовить синтетический макет")
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 1") == true)
+        #expect(provider.usage.requests == 1 && http.requests.count == 3)
+    }
+
+    @Test func cloudQuotaSwitchesToLocalWithoutResendingTheDraft() async throws {
+        let http = OpenRouterAppTransport(), provider = try await ready(http)
+        let localHTTP = OpenRouterFallbackLocalTransport()
+        let main = Client(local: LocalProvider(endpoint: LocalProvider.origin, http: localHTTP), openRouter: provider)
+        main.chat.reset(to: provider)
+        http.streamFailure = .quota
+        let original = "Синтетический вопрос для fallback"
+        main.chat.draft = original
+        main.submit()
+        try await wait { main.mode == .local && !main.busy }
+        #expect(main.chat.draft == original && http.requests.count == 3)
+        #expect(localHTTP.requests.allSatisfy { $0.url?.path == "/api/tags" })
+        #expect(main.local.capabilities.ready && main.chat.exchanges.isEmpty)
+    }
+}

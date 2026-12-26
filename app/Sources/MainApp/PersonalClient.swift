@@ -88,7 +88,7 @@ struct LocalTaskNavigation {
         return state.conversationID == chat.conversationID && state.profile == space.navigationIdentity &&
             state.provider == ObjectIdentifier(chat.provider) && state.mode == mode &&
             state.model == chat.provider.capabilities.model && state.registration == account?.audience &&
-            state.session == (account?.sessionID ?? gemini?.sessionID) && state.generation == space.generation &&
+            state.session == (account?.sessionID ?? gemini?.sessionID ?? chat.provider.isolatedSessionID) && state.generation == space.generation &&
             state.grants == space.grants && state.confidential == confidential && state.flow.expires > Date()
     }
 
@@ -97,7 +97,7 @@ struct LocalTaskNavigation {
         localTaskNavigation = .init(flow: .init(rows, now: now), conversationID: chat.conversationID,
             profile: space.navigationIdentity, provider: ObjectIdentifier(chat.provider), mode: mode,
             model: chat.provider.capabilities.model, registration: account?.audience,
-            session: account?.sessionID ?? gemini?.sessionID, generation: space.generation,
+            session: account?.sessionID ?? gemini?.sessionID ?? chat.provider.isolatedSessionID, generation: space.generation,
             grants: space.grants, confidential: confidential)
     }
 
@@ -188,6 +188,7 @@ struct LocalTaskNavigation {
             return (["Выбранная модель MAIN: " + selected,
                      "Gemini: " + GeminiProbe.Model.allCases.map(\.title).joined(separator: ", ") + " (доступ зависит от аккаунта и тарифа).",
                      "ChatGPT: модели доступной регистрации.",
+                     "OpenRouter: только бесплатные модели из проверенного каталога; выбранная " + openRouter.selectedModelID + ".",
                      "Локальные модели:"] + localStates + ["Это каталог MAIN, а не актуальный мировой рейтинг моделей."]).joined(separator: "\n")
         }
         let taskAccess = workspace?.grants.tasks == true
@@ -527,7 +528,7 @@ struct LocalTaskNavigation {
         let records = workspace?.operationalRecords(confidential: confidential) ?? []
         let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
         if chat.attachments.isEmpty, !conversation.hasAppointmentDraft, !autoEligible, !SimpleTaskCommand.matches(question), Intent.spokenPlan(question, deviceOnly: confidential) == nil,
-           CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
+           CandidateReader.likely(question), mode != .demo, !mode.isolatedCloud, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
@@ -554,6 +555,13 @@ struct LocalTaskNavigation {
                     sendQuestion(.empty)
                 }
                 catch { problem = .safe(error); actionMessage = Failure.safe(error).message }
+                return
+            }
+            if mode == .openrouter {
+                guard chat.attachments.isEmpty else { return }
+                // Owner's explicit Send in a selected, connected free mode.
+                // No retrieval or extraction of personal memory to OpenRouter.
+                sendQuestion(.empty)
                 return
             }
             if !chat.attachments.isEmpty { sendQuestion(.empty); return }
@@ -658,6 +666,10 @@ struct LocalTaskNavigation {
         guard !confidential || mode == .local else {
             chat.localReply(prompt, "Конфиденциальное поручение не отправлено. Уточни его локально."); return
         }
+        if mode == .openrouter {
+            chat.localReply(prompt, "Для поручения с данными MAIN используй «Автопилот: …». Облачное предложение доступно по отдельной команде «Облачный агент: …» с проверкой цели. Запрос не отправлен.")
+            return
+        }
         guard chat.canSend else {
             chat.localReply(prompt, "Для свободной формулировки поручения нужна подключённая модель. Можно использовать точную местную команду из /помощь."); return
         }
@@ -704,7 +716,7 @@ struct LocalTaskNavigation {
         guard !AgentRemoteChatCommand.matches(chat.draft), !AgentImageChatCommand.matches(chat.draft), !usesAgentChat(chat.draft), !AgentServiceWriteIngress.matchesCompletion(chat.draft), !localTaskWriteStatus(chat.draft), localTaskFollowupRequest(chat.draft) == nil, !SimpleTaskCommand.matches(chat.draft) else {
             actionMessage = "Это локальная команда MAIN; используй обычную отправку."; return
         }
-        guard chat.attachments.isEmpty, chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
+        guard chat.attachments.isEmpty, chat.canSend, !locked, mode != .demo, !mode.isolatedCloud, !CandidateReader.readOnly(chat.draft), let workspace else { return }
         let prompt = chat.draft
         localTaskNavigation = nil
         let provider = chat.provider, route = mode, shield = confidential
@@ -781,6 +793,15 @@ struct LocalTaskNavigation {
                   let completed = chat.exchanges.first(where: { $0.id == sentID }) else { return }
             if mode == .cloud, chat.exchanges.last?.id == sentID, case let .failed(failure) = completed.state,
                [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) { fallback = failure.message }
+            if mode == .openrouter, chat.exchanges.last?.id == sentID, case let .failed(failure) = completed.state,
+               [.offline, .quota, .expired, .restricted, .provider, .interrupted, .scope, .budget, .unsupported].contains(failure) {
+                if completed.answer.isEmpty, chat.draft == completed.prompt, chat.attachments.isEmpty {
+                    switchFromOpenRouterToLocal(reason: failure.message)
+                } else {
+                    notice = "OpenRouter: " + failure.message + " Выбери локальную модель для продолжения."
+                }
+                return
+            }
             if completed.state == .complete, let space, workspace === space {
                 if mode != .demo && !completed.localOperation && completed.attachments.isEmpty {
                     do {

@@ -361,7 +361,7 @@ package struct PersonalContext: Equatable, Sendable {
     }
 
     static func authorizedRows(_ records: [Record], mode: Mode, audience: String?, now: Date) -> [(Record, Draft)] {
-        guard mode != .demo, mode != .gemini, Set(records.map(\.owner)).count == 1,
+        guard mode != .demo, !mode.isolatedCloud, Set(records.map(\.owner)).count == 1,
               Set(records.map(\.id)).count == records.count else { return [] }
         return records.compactMap { record in
             guard let d = record.current, d.active, (try? d.validate()) != nil, d.review.map({ $0 > now }) ?? true else { return nil }

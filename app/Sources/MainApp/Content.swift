@@ -172,6 +172,7 @@ struct Content: View {
                 }
                 if !main.inLab && !main.confidential {
                     Button("ChatGPT") { main.change(to: .cloud); main.openSettings() }
+                    Button("OpenRouter · бесплатные") { main.change(to: .openrouter); main.openSettings() }
                     Divider()
                     ForEach(GeminiProbe.Model.allCases) { model in
                         Button {
@@ -258,6 +259,7 @@ struct Content: View {
         case .demo: return "Демо без ИИ. Ответы подготовлены заранее."
         case .cloud: return "Запросы отправляются в OpenAI и используют лимит ChatGPT."
         case .gemini: return "Gemini получит вопрос, выбранные вложения и до 24 предыдущих доступных пар реплик (в пределах бюджета запроса). Личная память не передаётся."
+        case .openrouter: return "OpenRouter: только текст текущего сообщения и до четырёх обычных пар этого чата. Личная память, файлы и результаты инструментов не передаются. Только бесплатные модели."
         }
     }
 
@@ -521,7 +523,7 @@ struct Content: View {
                     .help("Остановить и отменить (Esc)").accessibilityLabel("Остановить и отменить")
                 }
                 if main.extraction == nil && !chat.streaming && (!main.voice.capturing || main.voice.phase == .recording) {
-                    if !main.voice.capturing && chat.attachments.isEmpty && main.mode != .demo && main.mode != .gemini && chat.hasDraft && !CandidateReader.readOnly(chat.draft) {
+                    if !main.voice.capturing && chat.attachments.isEmpty && main.mode != .demo && !main.mode.isolatedCloud && chat.hasDraft && !CandidateReader.readOnly(chat.draft) {
                         Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
                             .buttonStyle(.plain).foregroundStyle(Theme.accent)
                             .disabled(!chat.canSend || main.locked || main.workspace == nil)
@@ -548,7 +550,7 @@ struct Content: View {
                     Text("Сократите сообщение до 4 000 символов").foregroundStyle(Theme.warning)
                 } else if PersonalContext.candidateQuery(chat.draft) != nil {
                     Text("Поиск карточек · без модели")
-                } else if chat.attachments.isEmpty && main.mode != .demo && main.mode != .gemini && chat.canSend && CandidateReader.likely(chat.draft) {
+                } else if chat.attachments.isEmpty && main.mode != .demo && !main.mode.isolatedCloud && chat.canSend && CandidateReader.likely(chat.draft) {
                     Text(main.mode == .cloud ? "Предложение записи · один запрос ChatGPT" : "Предложение записи · локальная модель")
                 } else if main.mode == .cloud {
                     Text(main.plan.confirmed ? "План ChatGPT" : "ChatGPT · требуется настройка")
@@ -560,6 +562,9 @@ struct Content: View {
                     }
                     Text("Gemini Free tier · память только на Mac")
                     if let usage = main.gemini.usage { Text("· последний запрос: \(usage) токенов") }
+                } else if main.mode == .openrouter {
+                    Text("OpenRouter Free · память только на Mac")
+                    if !main.openRouter.capabilities.ready { Button("Настроить…") { main.openSettings() }.buttonStyle(.link) }
                 } else if main.mode == .demo {
                     Text("Диагностика · без модели")
                 } else {

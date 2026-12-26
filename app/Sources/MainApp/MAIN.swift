@@ -53,9 +53,11 @@ import MainDomain
     let mock = MockProvider()
     let local: LocalProvider
     let gemini: GeminiChatProvider
+    let openRouter: OpenRouterProvider
     let plan: PlanProvider
     let profileNamespace: ProfileNamespace
     var geminiVault: GeminiKeychain { GeminiKeychain(namespace: profileNamespace) }
+    var openRouterVault: OpenRouterKeychain { OpenRouterKeychain(namespace: profileNamespace) }
     var mode: Mode { chat.provider.capabilities.mode }
     var settings = false
     var notice: String?
@@ -66,7 +68,7 @@ import MainDomain
         importing?.cancel()
         importing = nil
     }
-    var locked: Bool { remoteAgentPreview != nil || agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { openRouter.busy || remoteAgentPreview != nil || agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace?
     var labDevice: String?
     var inLab: Bool { labDevice != nil }
@@ -212,10 +214,11 @@ import MainDomain
     private var launched = false
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
-    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider(), local: LocalProvider = LocalProvider()) {
+    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider(), local: LocalProvider = LocalProvider(), openRouter: OpenRouterProvider = OpenRouterProvider()) {
         self.local = local
         self.voice = voice
         self.gemini = gemini
+        self.openRouter = openRouter
         let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/daily-v1")
         let namespace = ProfileNamespace(directory: root)
         profileNamespace = namespace
@@ -371,6 +374,10 @@ import MainDomain
                 chat.reset(to: gemini)
                 restoreGeminiIfAllowed()
             }
+            if workspace.preferred == .openrouter {
+                chat.reset(to: openRouter)
+                restoreOpenRouterIfSaved()
+            }
             if workspace.preferred == .cloud {
                 busy = true
                 if workspace.autoConnect {
@@ -510,6 +517,36 @@ import MainDomain
         } catch { notice = GeminiProbe.Issue.keychain.message }
     }
 
+    /// Saving a key was an explicit choice. Restore only the local credential;
+    /// never perform a catalog/API request during app launch or mode switching.
+    private func restoreOpenRouterIfSaved() {
+        guard mode == .openrouter, !inLab, !confidential, !openRouter.hasKey else { return }
+        do {
+            if let key = try openRouterVault.load() { try openRouter.configure(key: key) }
+        } catch { notice = "Не удалось восстановить ключ OpenRouter. Открой настройки." }
+    }
+
+    func openRouterSessionChanged() {
+        guard mode == .openrouter, !chat.streaming else { return }
+        chat.clearTemporaryChats()
+        chat.reset(to: openRouter)
+        localTaskNavigation = nil
+        conversation = Conversation()
+        workspace?.search.clear()
+    }
+
+    /// The cloud request is not automatically repeated. If there is no
+    /// partial answer and no new input, switch to local and preserve the
+    /// exact draft; the owner may resend locally. Partial replies stay visible.
+    func switchFromOpenRouterToLocal(reason: String) {
+        guard mode == .openrouter, !locked, !confidential else { return }
+        let draft = chat.draft
+        guard chat.attachments.isEmpty else { return }
+        apply(.local, remember: false)
+        chat.draft = draft
+        notice = "OpenRouter: " + reason + " Переключено на локальную модель. Черновик сохранён; автоматически не отправлен."
+    }
+
     func change(to chosen: Mode) { change(to: chosen, temporary: false) }
 
     func change(to chosen: Mode, temporary: Bool) {
@@ -521,7 +558,7 @@ import MainDomain
     }
 
     func apply(_ chosen: Mode, remember: Bool = true) {
-        guard !(inLab && [.cloud, .gemini].contains(chosen)), !(confidential && [.cloud, .gemini].contains(chosen)) else {
+        guard !(inLab && chosen.isCloud), !(confidential && chosen.isCloud) else {
             pendingMode = nil
             notice = "В сетевом стенде доступны только демо и локальная модель."
             return
@@ -552,6 +589,9 @@ import MainDomain
         case .gemini:
             chat.reset(to: gemini)
             restoreGeminiIfAllowed()
+        case .openrouter:
+            chat.reset(to: openRouter)
+            restoreOpenRouterIfSaved()
         case .cloud:
             chat.reset(to: plan)
             restore()

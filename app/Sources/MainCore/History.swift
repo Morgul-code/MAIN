@@ -68,7 +68,8 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     package var expires: Date { saved.addingTimeInterval(30 * 86400) }
 
     @MainActor package static func eligible(_ dialogue: Dialogue, confidential: Bool) -> [Pair] {
-        guard !confidential, dialogue.provider.capabilities.mode != .demo, !dialogue.streaming else { return [] }
+        guard !confidential, dialogue.provider.capabilities.mode != .demo, !dialogue.streaming,
+              dialogue.provider.capabilities.mode != .openrouter || (dialogue.registration != nil && dialogue.session != nil) else { return [] }
         let pairs: [Pair] = dialogue.exchanges.compactMap { exchange in
             guard exchange.state == .complete, exchange.contextCount == 0, !exchange.localOperation,
                   exchange.registration == dialogue.registration, exchange.session == dialogue.session,
@@ -83,7 +84,8 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     // but as display-only history. Memory/retrieval answers and private turns
     // are still excluded; no forged receipt or hidden context is replayed.
     @MainActor package static func stored(_ dialogue: Dialogue, confidential: Bool) -> [Pair] {
-        guard !confidential, dialogue.provider.capabilities.mode != .demo, !dialogue.streaming else { return [] }
+        guard !confidential, dialogue.provider.capabilities.mode != .demo, !dialogue.streaming,
+              dialogue.provider.capabilities.mode != .openrouter || (dialogue.registration != nil && dialogue.session != nil) else { return [] }
         let ordinary = Dictionary(uniqueKeysWithValues: eligible(dialogue, confidential: false).map { ($0.id, $0) })
         let pairs: [Pair] = dialogue.exchanges.compactMap { exchange in
             if let pair = ordinary[exchange.id] { return pair }
@@ -101,8 +103,8 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     @MainActor init(dialogue: Dialogue, confidential: Bool, now: Date, id: UUID = UUID(), title: String? = nil) throws {
         let eligible = Self.stored(dialogue, confidential: confidential)
         let route = dialogue.provider.capabilities.mode
-        let identity = (dialogue.provider as? PlanProvider)?.audience
-        guard !eligible.isEmpty, route != .cloud || identity != nil else { throw DomainError.forbidden }
+        let identity = dialogue.registration
+        guard !eligible.isEmpty, (route != .cloud && route != .openrouter) || identity != nil else { throw DomainError.forbidden }
         self.id = id
         saved = now
         messages = eligible

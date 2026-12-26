@@ -6,6 +6,10 @@ package enum Mode: String, Sendable, CaseIterable {
     case local = "Локально"
     case cloud = "ChatGPT"
     case gemini = "Gemini"
+    case openrouter = "OpenRouter"
+    package var isCloud: Bool { self == .cloud || self == .gemini || self == .openrouter }
+    /// Providers without a personal-memory authorization channel.
+    package var isolatedCloud: Bool { self == .gemini || self == .openrouter }
 }
 
 package enum Failure: Error, Equatable, Sendable, LocalizedError {
@@ -99,11 +103,17 @@ package typealias Emit = @MainActor (String) -> Void
 // The caller owns the task. Cancellation propagates to sleep, URLSession and the response stream.
 @MainActor package protocol AIProvider: AnyObject {
     var capabilities: Capabilities { get }
+    /// Optional per-credential/session isolation for a new external provider.
+    /// No local memory authorization is implied by these identities.
+    var isolatedSessionID: UUID? { get }
+    var isolatedArchiveAudience: String? { get }
     func stream(_ messages: [Turn], emit: @escaping Emit) async throws
     func proposeAction(_ request: ActionRequest) async throws -> String
 }
 
 package extension AIProvider {
+    var isolatedSessionID: UUID? { nil }
+    var isolatedArchiveAudience: String? { nil }
     func proposeAction(_ request: ActionRequest) async throws -> String { throw Failure.unsupported }
 }
 
@@ -197,10 +207,13 @@ enum Persona {
     @ObservationIgnored private var request: Task<Void, Never>?
 
     package init(_ provider: any AIProvider) { self.provider = provider }
-    var registration: String? { (provider as? PlanProvider)?.audience }
+    var registration: String? { Self.providerRegistration(provider) }
     var session: UUID? { Self.providerSession(provider) }
+    private static func providerRegistration(_ provider: any AIProvider) -> String? {
+        (provider as? PlanProvider)?.audience ?? provider.isolatedArchiveAudience
+    }
     private static func providerSession(_ provider: any AIProvider) -> UUID? {
-        (provider as? PlanProvider)?.sessionID ?? (provider as? GeminiChatProvider)?.sessionID
+        (provider as? PlanProvider)?.sessionID ?? (provider as? GeminiChatProvider)?.sessionID ?? provider.isolatedSessionID
     }
     package private(set) var restoredTitle: String?
     package var streaming: Bool { exchanges.last?.state == .streaming }
@@ -217,7 +230,8 @@ enum Persona {
         let capabilities = provider.capabilities
         guard capabilities.mode != .demo,
               capabilities.mode != .cloud || (registration != nil && session != nil),
-              capabilities.mode != .gemini || (session != nil && (provider as? GeminiChatProvider)?.hasKey == true)
+              capabilities.mode != .gemini || (session != nil && (provider as? GeminiChatProvider)?.hasKey == true),
+              capabilities.mode != .openrouter || (session != nil && registration != nil)
         else { return nil }
         return .init(profile: profile, provider: ObjectIdentifier(provider), mode: capabilities.mode,
                      model: capabilities.model, registration: registration, session: session)
@@ -338,7 +352,9 @@ enum Persona {
     func resume(_ entry: SavedDialogue, now: Date) throws {
         guard !streaming, provider.capabilities.ready, provider.capabilities.mode != .demo,
               entry.expires > now, entry.mode == provider.capabilities.mode.rawValue,
-              entry.audience == registration, (1...40).contains(entry.messages.count),
+              entry.audience == registration,
+              provider.capabilities.mode != .openrouter || (registration != nil && session != nil),
+              (1...40).contains(entry.messages.count),
               entry.messages.allSatisfy({
                   !$0.question.isEmpty && !$0.answer.isEmpty &&
                   $0.question.utf8.count + $0.answer.utf8.count < 64_000 &&
@@ -453,6 +469,7 @@ enum Persona {
         let eligible = exchanges.filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 &&
             !$0.withheld && !$0.prompt.isEmpty && !$0.answer.isEmpty &&
+            (provider.capabilities.mode != .openrouter || ($0.attachments.isEmpty && !Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             (attachments.isEmpty || (!Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             $0.registration == owner && $0.session == currentSession
         }
@@ -460,6 +477,18 @@ enum Persona {
         switch provider.capabilities.mode {
         case .gemini:
             pairs = recalledOrdinaryHistory(eligible, limit: limit, recentFloor: 4, reminderLimit: 4, byteBudget: 24_000)
+        case .openrouter:
+            // Free models may have smaller context windows. Keep only the
+            // current provider session's ordinary text, never tool results.
+            let budget = 12_000
+            var remaining = max(0, budget - trimmed.utf8.count)
+            var fitting: [Exchange] = []
+            for item in eligible.suffix(limit).reversed() {
+                let size = item.prompt.utf8.count + item.answer.utf8.count + 128
+                guard size <= remaining else { continue }
+                fitting.append(item); remaining -= size
+            }
+            pairs = Array(fitting.reversed())
         case .local:
             // Qwen's pinned context remains small. An explicit older topic can
             // reclaim up to two of the four ordinary slots; always prefer
@@ -559,7 +588,7 @@ enum Persona {
             localReply(trimmed, "Сверь номер квитанции MAIN с записью в разделе «Журнал». Текст модели не подтверждает выполнение.")
             return nil
         }
-        if [.cloud, .gemini].contains(provider.capabilities.mode) && Conversation.blocksRemote(trimmed) {
+        if provider.capabilities.mode.isCloud && Conversation.blocksRemote(trimmed) {
             localReply(trimmed, "Облачный запрос заблокирован. Используй локальный режим или карточку операции.")
             return nil
         }
@@ -576,6 +605,12 @@ enum Persona {
             // cannot invent a personal fact or be archived/replayed as one.
             localReply(trimmed, PersonalContext.unconfirmedRecall)
             return nil
+        }
+        if provider.capabilities.mode == .openrouter {
+            guard personal == .empty, attachments.isEmpty, session != nil, !Attachment.suspect(trimmed) else {
+                localReply(trimmed, "OpenRouter принимает обычный текст без ключей и личной памяти. Запрос не отправлен.")
+                return nil
+            }
         }
         if let gemini = provider as? GeminiChatProvider {
             guard personal == .empty, let prepared = try? prepareGemini(), gemini.isApproved(prepared) else {
@@ -624,7 +659,7 @@ enum Persona {
             var state = Exchange.State.complete
             do {
                 try Task.checkCancellation()
-                guard (provider as? PlanProvider)?.audience == owner, Self.providerSession(provider) == currentSession,
+                guard Self.providerRegistration(provider) == owner, Self.providerSession(provider) == currentSession,
                       personal.permits(provider) else {
                     throw Failure.identity
                 }

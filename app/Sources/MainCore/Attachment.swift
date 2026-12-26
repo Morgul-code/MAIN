@@ -16,6 +16,7 @@ package enum AttachmentIssue: String, Error {
     case limit = "На сообщение доступно 4 вложения, до 6 МБ изображений и 16 000 байт текста."
     case images = "Эта модель не принимает изображения. Выберите Gemini или уберите изображения."
     case demo = "В демо нет анализа файлов. Выберите модель."
+    case openrouter = "OpenRouter пока принимает только обычный текст. Для вложений выберите локальную модель или Gemini."
     case local = "Для локальной модели сократите документы и вопрос до 4 000 байт."
     case command = "Вложения доступны для обычного вопроса модели. Для команды уберите вложения."
 }
@@ -50,6 +51,7 @@ package struct Attachment: Identifiable, Equatable, Sendable, Codable {
               files.reduce(0, { $0 + ($1.image?.count ?? 0) }) <= 6_000_000,
               files.reduce(0, { $0 + ($1.text?.utf8.count ?? 0) }) <= textLimit else { return .limit }
         if mode == .demo { return .demo }
+        if mode == .openrouter { return .openrouter }
         if let mode, mode != .gemini, files.contains(where: { $0.image != nil }) { return .images }
         if mode == .local && files.reduce(question.utf8.count, { $0 + ($1.text?.utf8.count ?? 0) }) > 4000 {
             return .local

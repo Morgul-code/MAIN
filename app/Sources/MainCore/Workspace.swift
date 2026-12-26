@@ -1722,7 +1722,8 @@ private struct Replica: Codable {
 
     package func history(for chat: Dialogue, confidential: Bool, now: Date = Date()) -> [SavedDialogue] {
         guard !confidential else { return [] }
-        let audience = (chat.provider as? PlanProvider)?.audience
+        let audience = chat.registration
+        guard chat.provider.capabilities.mode != .openrouter || audience != nil else { return [] }
         return (replica.history ?? []).filter {
             $0.mode == chat.provider.capabilities.mode.rawValue && $0.audience == audience && $0.expires > now
         }

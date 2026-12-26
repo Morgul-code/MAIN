@@ -11,6 +11,7 @@ struct RemoteAgentGoalPreview: Equatable, Sendable {
     let scope: UUID
     let dialogue: UUID
     let provider: ObjectIdentifier
+    let isolatedSession: UUID?
     let tools: Set<AgentLoopTool>
 }
 
@@ -39,7 +40,7 @@ extension Client {
     /// personal tool data. The owner sees the exact goal before dispatch.
     func prepareRemoteAgentChat(_ raw: String) {
         guard !locked, let space = workspace, !space.networked, !confidential, !inLab,
-              mode == .gemini || mode == .cloud,
+              mode.isCloud,
               let goal = AgentRemoteChatCommand.goal(raw), chat.provider.capabilities.ready else {
             chat.localReply("Облачный агент", "Нужна подключённая облачная модель и одна обезличенная цель. Запрос не отправлен."); return
         }
@@ -59,7 +60,8 @@ extension Client {
         voice.stop(); voice.clearPreview()
         remoteAgentPreview = .init(goal: goal, original: raw, mode: mode, model: chat.provider.capabilities.model,
                                   scope: space.navigationIdentity, dialogue: chat.conversationID,
-                                  provider: ObjectIdentifier(chat.provider), tools: tools)
+                                  provider: ObjectIdentifier(chat.provider),
+                                  isolatedSession: chat.provider.isolatedSessionID, tools: tools)
     }
 
     func cancelRemoteAgentGoal() { remoteAgentPreview = nil }
@@ -68,6 +70,7 @@ extension Client {
         guard remoteAgentPreview == preview, let space = workspace, space.navigationIdentity == preview.scope,
               chat.conversationID == preview.dialogue, ObjectIdentifier(chat.provider) == preview.provider,
               mode == preview.mode, chat.provider.capabilities.model == preview.model,
+              chat.provider.isolatedSessionID == preview.isolatedSession,
               !confidential, !inLab, !space.networked,
               (preview.tools.isSubset(of: [.createProject, .finish]) || space.grants.tasks),
               chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == preview.original
@@ -80,6 +83,7 @@ extension Client {
             request = try .init(scope: preview.scope, goal: preview.goal, route: .remoteProposalOnly,
                                 tools: preview.tools, remoteGoalReviewed: true)
             if preview.mode == .gemini { proposal = try gemini.prepareAgentLoop(request) }
+            else if preview.mode == .openrouter { proposal = try openRouter.prepareAgentLoop(request) }
             else { proposal = try plan.prepareAgentLoop(request) }
         } catch { chat.localReply(preview.goal, "Облачное предложение недоступно. Запрос не отправлен."); return }
         chat.draft = ""
@@ -97,6 +101,7 @@ extension Client {
                 workspace === space && space.navigationIdentity == preview.scope &&
                     chat.conversationID == preview.dialogue && ObjectIdentifier(chat.provider) == preview.provider &&
                     mode == preview.mode && chat.provider.capabilities.model == preview.model &&
+                    chat.provider.isolatedSessionID == preview.isolatedSession &&
                     !confidential && !inLab && !space.networked && space.grants == grants
             }
             let env = AgentLoopEnvironment(propose: { [self] _ in
@@ -104,6 +109,9 @@ extension Client {
                 let once: @MainActor @Sendable () -> Bool = { current() }
                 if preview.mode == .gemini {
                     return try await gemini.proposeAgentLoop(proposal, valid: current, authorizeDispatch: once)
+                }
+                if preview.mode == .openrouter {
+                    return try await openRouter.proposeAgentLoop(proposal, valid: current, authorizeDispatch: once)
                 }
                 return try await plan.proposeAgentLoop(proposal, valid: current, authorizeDispatch: once)
             }, authorize: { [self] step in

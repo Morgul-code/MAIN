@@ -26,7 +26,7 @@ import Foundation
         guard request.route == .remoteProposalOnly, request.maxSteps == 1,
               request.exactStandingWrites.isEmpty, !request.allowStandingMemory, allowed,
               AgentMissionModelContract.remoteInput(request.goal) == request.goal,
-              providerMode == .cloud || providerMode == .gemini else { throw Failure.denied }
+              providerMode.isCloud else { throw Failure.denied }
         existingIntent = existing
         self.request = request; self.providerMode = providerMode; self.session = session
         self.model = model; expires = now.addingTimeInterval(60)
