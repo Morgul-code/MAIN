@@ -27,14 +27,15 @@ import MainCore
     private var vault: GeminiKeychain { main.geminiVault }
 
     var body: some View {
-        ScrollView {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Gemini · эксперимент", systemImage: "testtube.2").font(.title2.bold())
                 Spacer()
                 if running { ProgressView().controlSize(.small) }
-                Button("Закрыть") { stop(clear: true); dismiss() }
+                Button("Закрыть") { stop(clear: true); dismiss() }.keyboardShortcut(.cancelAction)
             }
+            ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
             Text("Только вымышленные данные. История ChatGPT, память MAIN и личные задачи недоступны этому окну. Диалог хранится лишь до закрытия.")
                 .foregroundStyle(Theme.secondary)
             SecureField("Ключ Gemini API", text: $key)
@@ -78,8 +79,8 @@ import MainCore
                     .frame(maxHeight: 160)
             }
         }
-        .padding(24)
-        }.frame(width: 720, height: 680).background(Theme.background)
+            }
+        }.padding(18).frame(width: 610, height: 470).background(Theme.background)
         .onDisappear { stop(clear: true) }
         .onChange(of: available) { _, value in if !value { stop(clear: true); dismiss() } }
         .onChange(of: model) { _, _ in resetLab(); confirmed = false; answer = nil }

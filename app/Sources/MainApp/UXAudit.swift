@@ -1,0 +1,122 @@
+import SwiftUI
+import AppKit
+import MainCore
+import MainDomain
+
+// Explicit window audit. Only captures MAIN's own views using a disposable encrypted profile.
+@MainActor enum UXAudit {
+    private final class Fixture: AIProvider {
+        let capabilities = Capabilities(mode: .local, model: "Qwen · локально", problem: nil)
+        func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
+            emit("Начни с главной мысли. Затем разбери один пример и оставь пару минут на вопросы.")
+        }
+    }
+
+    // The audit never creates a microphone capture session.
+    private final class SilentInput: DictationInput {
+        func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {
+            started()
+            try await Task.sleep(for: .seconds(30))
+            return ""
+        }
+        func finish() {}
+        func cancel() {}
+    }
+
+    static func run() async {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let client = Client(voice: VoiceSession(defaults: defaults, makeInput: { SilentInput() }))
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("artifacts/m5")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+            try await client.openWorkspace(at: root, keys: ProfileKeys())
+            guard let space = client.workspace else { throw Failure.storage }
+            client.chat.reset(to: Fixture())
+            try space.setAutoArchiveChat(true)
+            try await Task.sleep(for: .milliseconds(500))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent))
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            func shot(_ name: String) async throws {
+                try await Task.sleep(for: .milliseconds(550))
+                let target = window.attachedSheet ?? window
+                guard let view = target.contentView else { throw Failure.input }
+                view.layoutSubtreeIfNeeded()
+                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.input }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                guard let data = bitmap.representation(using: .png, properties: [:]) else { throw Failure.input }
+                try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
+                print(name, view.bounds.size)
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            window.setContentSize(NSSize(width: 1040, height: 720))
+            try await shot("normal")
+            window.setContentSize(NSSize(width: 660, height: 540))
+            try await shot("narrow")
+            if CommandLine.arguments.contains("--extended") {
+                for title in ["Как подготовиться к выступлению?", "Идеи для проекта", "План короткой презентации"] {
+                    client.chat.reset()
+                    client.chat.draft = title
+                    await client.chat.send()?.value
+                    try space.archive(client.chat, confidential: false)
+                }
+                try await shot("chat")
+                client.panel.start(nil, confidential: false)
+                client.panel.draft.text = "Предпочитаю короткие ответы"
+                client.panel.propose(in: space)
+                if let approval = space.approval { await client.commit(approval) }
+                for section in [LibraryModel.Section.plan, .memories, .journal, .tasks, .study, .jobs, .sport, .sync] {
+                    client.openLibrary(section)
+                    try await Task.sleep(for: .milliseconds(150))
+                    try await shot(String(describing: section))
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                        isARepeat: false, keyCode: 53) else { throw Failure.input }
+                    window.sendEvent(event)
+                    try await Task.sleep(for: .milliseconds(150))
+                    guard !client.libraryOpen else { print("Esc failed", section); throw Failure.input }
+                    print("Esc OK", section)
+                }
+                client.libraryOpen = false
+                try await Task.sleep(for: .milliseconds(450))
+                client.voiceConsent = true
+                try await shot("talk")
+                client.voiceConsent = false
+                client.toggleDictation()
+                try await shot("recording")
+                guard client.voice.phase == .recording else { throw Failure.input }
+                client.interrupt()
+                client.historyOpen = true
+                try await shot("archive")
+                client.historyOpen = false
+                try await Task.sleep(for: .milliseconds(500))
+                client.voice.engine = .piper
+                client.voiceSettings = true
+                try await shot("voice")
+                client.voiceSettings = false
+                try await Task.sleep(for: .milliseconds(500))
+                client.openSettings()
+                try await shot("settings")
+                client.settings = false
+                try await Task.sleep(for: .milliseconds(500))
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                client.openLibrary(.memories)
+                try await shot("memory-wide")
+                client.panel.start(nil, confidential: false)
+                try await shot("editor")
+                client.panel.select(nil)
+                client.libraryOpen = false
+                try await shot("chat-wide")
+            }
+        } catch { print("FAIL UX audit", error); exit(1) }
+        exit(0)
+    }
+}

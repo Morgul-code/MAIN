@@ -4,10 +4,16 @@ import MainCore
 struct ProviderSettings: View {
     @Bindable var main: Client
     @State private var voiceOpen = false
+    @State private var diagnostics = false
     @State private var geminiOpen = false
     @State private var geminiKey = ""
     @State private var geminiNotice: String?
     private var plan: PlanProvider { main.plan }
+
+    private var modes: [Mode] {
+        let options: [Mode] = main.inLab || main.confidential ? [.local] : [.local, .cloud, .gemini]
+        return main.mode == .demo ? options + [.demo] : options
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -16,17 +22,19 @@ struct ProviderSettings: View {
                 Spacer()
                 if main.busy { ProgressView().controlSize(.small) }
                 Button { voiceOpen = true } label: { Label("Голос…", systemImage: "waveform") }
-                Button("Готово") { main.settings = false }.keyboardShortcut(.defaultAction).disabled(main.busy)
+                Button("Готово") { main.settings = false }.keyboardShortcut(.cancelAction)
             }
+            ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
             Picker("Провайдер", selection: Binding(get: { main.mode }, set: main.change)) {
-                ForEach((main.inLab || main.confidential) ? [Mode.local, .demo] : [Mode.local, .cloud, .gemini, .demo], id: \.self) { mode in
+                ForEach(modes, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
-            }.labelsHidden().pickerStyle(.segmented).disabled(main.busy)
+            }.labelsHidden().pickerStyle(.segmented).tint(Theme.control).disabled(main.busy)
             switch main.mode {
             case .local:
                 Label("\(main.local.capabilities.model) · Ollama", systemImage: "desktopcomputer").font(.headline)
-                Text("Текст передаётся только на 127.0.0.1:11438. Облако Ollama отключено в сервере MAIN. Смена режима очищает диалог и останавливает запущенный приложением сервер.")
+                Text("Запросы остаются на Mac. Смена провайдера очищает текущий диалог.")
                     .foregroundStyle(Theme.secondary)
                 if main.local.capabilities.ready && !main.busy {
                     Label("Локальная модель найдена", systemImage: "checkmark.circle").foregroundStyle(Theme.accent)
@@ -46,19 +54,27 @@ struct ProviderSettings: View {
             }
             if let notice = main.notice { Text(notice).foregroundStyle(Theme.accent) }
             Divider()
-            #if DEBUG
-            if !main.inLab && !main.confidential {
-                Button("Gemini · диагностические тесты…") { geminiOpen = true }
-                    .disabled(main.locked)
-                Text("Необязательная диагностика. Для обычного общения выберите Gemini в меню моделей.")
-                    .font(.caption).foregroundStyle(Theme.secondary)
+            DisclosureGroup("Диагностика", isExpanded: $diagnostics) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Button("Демо без модели") { main.change(to: .demo, temporary: true) }
+                    if !main.confidential, main.workspace != nil {
+                        Button("Симуляторы сервисов") { main.settings = false; main.openLibrary(.integrations) }
+                        Button("Тестовая задача на Mac…") { main.settings = false; main.proposeTask() }
+                    }
+                    #if DEBUG
+                    if !main.inLab && !main.confidential {
+                        Button("Проверки Gemini…") { geminiOpen = true }
+                    }
+                    #endif
+                    if main.mode == .cloud && plan.capabilities.ready && !main.chat.hasDraft && main.chat.exchanges.isEmpty {
+                        Button("Отправить тест «Ответь словом Готово»") { main.checkPlan() }
+                    }
+                }.padding(.top, 8).disabled(main.locked)
             }
-            #endif
-            Text("Переписку можно сохранить в локальном зашифрованном архиве; автоматическое сохранение настраивается в истории.")
-                .font(.callout).foregroundStyle(Theme.secondary)
+            }.padding(.trailing, 8)
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(26).frame(width: 520).background(Theme.background)
+        .padding(22).frame(width: 570, height: 465).background(Theme.background)
         .interactiveDismissDisabled(main.busy)
         .sheet(isPresented: $voiceOpen) { VoiceSettings(voice: main.voice) }
         .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
@@ -81,7 +97,7 @@ struct ProviderSettings: View {
             Button("Отмена", role: .cancel) {}
             Button("Выйти", role: .destructive) { main.signOut() }
         } message: {
-            Text("MAIN очистит текущий диалог, запросит отзыв сеанса и удалит локальные токены. Регистрация сохранится для повторного входа.")
+            Text("MAIN удалит текущий черновик и диалог, запросит отзыв сеанса и удалит локальные токены. Регистрация сохранится для повторного входа.")
         }
     }
 
@@ -93,6 +109,8 @@ struct ProviderSettings: View {
             }
             Text(main.gemini.hasKey ? "Ключ готов к использованию" : "Введите ключ или загрузите сохранённый из Связки ключей.")
                 .font(.caption).foregroundStyle(Theme.secondary)
+            if main.chat.hasDraft { Text("Перед сменой ключа завершите черновик или откройте новый чат.").foregroundStyle(Theme.warning) }
+            Group {
             SecureField("API-ключ Gemini", text: $geminiKey)
                 .textFieldStyle(.roundedBorder)
             HStack {
@@ -123,6 +141,7 @@ struct ProviderSettings: View {
                 catch { geminiNotice = GeminiProbe.Issue.keychain.message }
                 geminiKey = ""
             }.font(.caption)
+            }.disabled(main.chat.hasDraft)
             if let space = main.workspace {
                 Toggle("При запуске загружать сохранённый ключ Gemini", isOn: Binding(
                     get: { space.geminiLoadSavedKey }, set: main.setGeminiLoadKey
@@ -169,7 +188,8 @@ struct ProviderSettings: View {
                         ForEach(plan.registrations, id: \.self) { i in Text("ChatGPT №\(i + 1)").tag(i) }
                         Text("Другой аккаунт").tag(-1)
                     }
-                    Text("Смена аккаунта очищает переписку и черновик.").font(.caption).foregroundStyle(Theme.secondary)
+                    .disabled(main.chat.hasDraft)
+                    Text("Смена аккаунта очищает переписку. Сначала завершите черновик.").font(.caption).foregroundStyle(Theme.secondary)
                 }
                 HStack {
                     Label(plan.loggedIn ? "Вход выполнен" : "Нет активного сеанса",
@@ -180,7 +200,7 @@ struct ProviderSettings: View {
                 if !plan.loggedIn || !plan.permitted {
                     Text("Для доступа к плану разрешите его использование в системном браузере. История и память ChatGPT не импортируются.")
                         .foregroundStyle(Theme.secondary)
-                    Button("Continue with ChatGPT") { main.signIn() }.controlSize(.large)
+                    Button("Continue with ChatGPT") { main.signIn() }.controlSize(.large).disabled(main.chat.hasDraft)
                 } else {
                     Text("Используется общий лимит ChatGPT. Проверьте, что расход кредитов для приложений отключён. MAIN не видит эту настройку.")
                         .foregroundStyle(Theme.secondary)
@@ -212,10 +232,6 @@ struct ProviderSettings: View {
                                     try await plan.loadModels()
                                     main.report("model catalog loaded")
                                 }
-                            }
-                            if plan.capabilities.ready && main.chat.exchanges.isEmpty && main.chat.draft.isEmpty {
-                                Button("Отправить тест «Ответь словом Готово»") { main.checkPlan() }
-                                    .help("Один запрос в пределах плана. Расход кредитов должен быть отключён.")
                             }
                         }
                     }

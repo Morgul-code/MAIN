@@ -14,6 +14,25 @@ struct VoiceControls: View {
             .buttonStyle(.plain)
             .help(voice.muted ? "Включить озвучивание" : "Отключить озвучивание")
             .accessibilityLabel(voice.muted ? "Включить озвучивание" : "Отключить озвучивание")
+            Button {
+                if voice.conversational { main.interrupt() }
+                else if voice.engine != .piper || !voice.speaker.installed || voice.muted || !voice.microphoneEnabled {
+                    voice.stop()
+                    voice.notice = "Для разговора включите микрофон, звук и установленный голос Piper."
+                    main.voiceSettings = true
+                } else if main.chat.hasDraft {
+                    voice.notice = "Сначала отправьте или уберите черновик и вложения."
+                } else if !main.chat.provider.capabilities.ready || main.mode == .demo {
+                    voice.notice = "Для разговора подключите модель."
+                } else { main.voiceConsent.toggle() }
+            } label: {
+                Image(systemName: voice.conversational ? "phone.down.fill" : "waveform")
+            }
+            .buttonStyle(RoundButton(highlighted: voice.conversational))
+            .disabled(!voice.conversational && main.locked)
+            .help(voice.conversational ? "Завершить разговор (Esc)" : "Разговор с MAIN · Piper (⇧⌘V)")
+            .keyboardShortcut("v", modifiers: [.command, .shift])
+            .accessibilityLabel(voice.conversational ? "Завершить разговор" : "Начать разговор")
             Button { main.toggleDictation() } label: {
                 Image(systemName: icon)
                     .foregroundStyle(voice.phase == .recording ? Color.red : Theme.accent)
@@ -24,14 +43,20 @@ struct VoiceControls: View {
             .accessibilityLabel(action)
             .help(action + " (⇧⌘R)")
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in voice.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in deactivate() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            if voice.phase != .idle { voice.stop() }
+            deactivate()
         }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in voice.stop() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in voice.stop() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in voice.stop() }
-        .onDisappear { voice.stop() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in deactivate() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in deactivate() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in deactivate() }
+        .onDisappear { deactivate() }
+    }
+
+    private func deactivate() {
+        main.voiceConsent = false
+        if voice.conversational { main.interrupt() }
+        else { voice.stop() }
     }
 
     private var icon: String {
@@ -58,8 +83,8 @@ struct VoiceStatus: View {
                 ProgressView().controlSize(.small)
                 Text(voice.phase == .preparing ? "Включаю микрофон…" : "Распознаю на Mac…")
             case .recording:
-                Label("Идёт запись · до 45 с", systemImage: "record.circle.fill").foregroundStyle(.red)
-                Button("Готово  ⇧⌘R") { voice.finish() }.buttonStyle(.link)
+                Label(voice.conversational ? "Слушаю · отправлю после паузы" : "Идёт запись · до 45 с", systemImage: "record.circle.fill").foregroundStyle(Theme.warning)
+                if !voice.conversational { Button("В черновик  ⇧⌘R") { voice.finish() }.buttonStyle(.link) }
             case .speaking:
                 Label(voice.rendering ? "Синтез речи на Mac…" : "MAIN говорит · Esc для остановки", systemImage: "waveform")
                 if let notice = voice.notice { Text(notice).foregroundStyle(Theme.warning) }
@@ -79,7 +104,8 @@ struct VoiceStatus: View {
                 } else if main.extraction != nil || main.chat.streaming {
                     Text(main.searching ? "Ищу в памяти…" : "Готовлю ответ…")
                 } else {
-                    Text(main.confidential ? "Конфиденциальный диалог · только Mac" : "M4.2 · синтетические данные")
+                    if main.confidential { Text("Приватный чат · только Mac") }
+                    else if voice.conversational { Text("Разговор · микрофон выключен") }
                 }
             }
         }
@@ -96,11 +122,13 @@ struct VoiceSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Голос").font(.title2.bold())
+                Text("Голос и микрофон").font(.title2.bold())
                 Spacer()
-                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Готово") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Toggle("Разрешить запись по нажатию", isOn: $voice.microphoneEnabled)
+            ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+            Toggle("Разрешить диктовку и разговор", isOn: $voice.microphoneEnabled)
             Picker("Микрофон", selection: $voice.device) {
                 Text("Системный").tag("")
                 ForEach(devices, id: \.uniqueID) { device in
@@ -110,22 +138,34 @@ struct VoiceSettings: View {
                     Text("Устройство отключено").tag(voice.device)
                 }
             }.disabled(!voice.microphoneEnabled)
-            Text("Нажмите микрофон или ⇧⌘R, чтобы начать и завершить запись в окне MAIN. Esc отменяет запись. Русская речь распознаётся на Mac. После проверки текст отправляется как обычное сообщение выбранной модели.")
+            Text("⇧⌘R — диктовка на Mac. Ещё раз — в черновик. Стрелка отправки завершает запись и отправляет текст. Для разговора выберите Piper и нажмите волну в чате. Esc выключает микрофон.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Divider()
             Picker("Движок", selection: $voice.engine) {
                 ForEach(VoiceSession.Engine.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.segmented).tint(Theme.control)
             if voice.engine == .piper {
-                Text(PiperRenderer.installed ? "Денис · 22 кГц · локально. Резервный голос macOS ниже." :
-                     "Piper не установлен. Пока используется голос macOS. Установка описана в M4.2.")
-                    .font(.caption).foregroundStyle(Theme.secondary)
+                Picker("Голос Piper", selection: $voice.speaker) {
+                    ForEach(PiperRenderer.Speaker.allCases, id: \.self) { speaker in
+                        Text(speaker.rawValue + (speaker.installed ? "" : " ↓")).tag(speaker)
+                    }
+                }.pickerStyle(.segmented).tint(Theme.control)
+                if voice.speaker == .ruslan {
+                    Text("Руслан · корпус CC BY-NC-SA 4.0 · только некоммерческое использование.")
+                        .foregroundStyle(Theme.warning).font(.callout)
+                }
+                if !voice.speaker.installed {
+                    Text("Голос не установлен. Для установки запустите scripts/install_piper.sh" +
+                         (voice.speaker == .ruslan ? " --ruslan-noncommercial" : "") +
+                         ". Для обычных ответов доступен резервный голос macOS.")
+                        .font(.callout).textSelection(.enabled).foregroundStyle(Theme.warning)
+                }
             }
             Picker("Автоозвучивание", selection: $voice.playback) {
                 ForEach(VoiceSession.Playback.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             Toggle("Без звука", isOn: $voice.muted)
-            Picker("Русский голос", selection: $voice.voice) {
+            Picker(voice.engine == .piper ? "Резервный голос" : "Русский голос", selection: $voice.voice) {
                 Text("Авто · лучшее доступное качество").tag("")
                 ForEach(voices, id: \.identifier) { item in
                     Text(item.name + quality(item)).tag(item.identifier)
@@ -142,14 +182,15 @@ struct VoiceSettings: View {
                 Button(voice.phase == .speaking ? "Остановить" : "Прослушать образец") {
                     if voice.phase == .speaking { voice.stopSpeaking() }
                     else { voice.speak(SpokenText.sample) }
-                }.disabled(voice.muted)
+                }.disabled(voice.muted || (voice.engine == .piper && !voice.speaker.installed))
                 if voice.rendering { ProgressView().controlSize(.small) }
                 if let message = voice.notice { Text(message).font(.caption).foregroundStyle(Theme.warning) }
             }
+            }.padding(.trailing, 8)
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .onDisappear { voice.stopSpeaking() }
-        .padding(22).frame(width: 510).background(Theme.background)
+        .padding(22).frame(width: 560, height: 465).background(Theme.background)
     }
 
     private func quality(_ item: AVSpeechSynthesisVoice) -> String {

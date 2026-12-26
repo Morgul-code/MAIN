@@ -8,49 +8,78 @@ struct LibraryView: View {
     let space: Workspace
     @State private var autoJournalOnly = false
 
+    @State private var leaveEditor = false
+    @State private var summary = false
+
+    private func back() {
+        if panel.editing { leaveEditor = true }
+        else if panel.current != nil || summary { panel.select(nil); summary = false }
+        else { main.libraryOpen = false }
+    }
+
     var body: some View {
-        Group {
+        GeometryReader { geo in
             if let approval = space.approval {
                 ReviewView(main: main, space: space, approval: approval)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
-                    HStack(spacing: 14) {
-                        Mark().frame(width: 24)
-                        Picker("Раздел", selection: Binding(get: { panel.section }, set: { panel.switchTo($0) })) {
-                            ForEach(LibraryModel.Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().pickerStyle(.segmented)
+                    HStack {
+                        Button { back() } label: {
+                            Label(panel.editing || panel.current != nil || summary ? "Назад" : "В чат", systemImage: "chevron.left")
+                        }.keyboardShortcut(.cancelAction).help("Назад · Esc")
+                        Text(panel.section == .integrations ? "Диагностика" : panel.section.rawValue)
+                            .font(.title2.bold()).padding(.leading, 6)
                         Spacer()
-                        Button("Готово") { main.libraryOpen = false }.keyboardShortcut(.cancelAction)
-                    }.padding(20)
+                        if panel.section != .sync {
+                            Button { panel.switchTo(.sync) } label: {
+                                Label(space.connected ? "На Mac" : "Офлайн", systemImage: "internaldrive")
+                            }.disabled(panel.editing).buttonStyle(.plain).foregroundStyle(Theme.secondary)
+                        }
+                    }.frame(height: 62).padding(.horizontal, 18)
                     Divider()
                     switch panel.section {
-                    case .memories, .tasks, .study, .jobs, .sport: split
+                    case .memories, .tasks, .study, .jobs, .sport:
+                        if panel.editing {
+                            EntryForm(main: main, panel: panel, space: space)
+                        } else if geo.size.width < 745 {
+                            if panel.current != nil || summary { detail }
+                            else { list.frame(maxWidth: .infinity) }
+                        } else {
+                            HStack(spacing: 0) {
+                                list.frame(width: 298)
+                                Divider()
+                                detail
+                            }
+                        }
                     case .plan: PlanView(main: main, panel: panel, space: space)
                     case .journal: journal
                     case .sync: SyncView(main: main, space: space, panel: panel)
                     case .integrations:
                         if main.confidential {
-                            Text("В конфиденциальном режиме сервисы отключены.").frame(maxHeight: .infinity)
+                            Text("В приватном режиме сервисы отключены.").frame(maxHeight: .infinity)
                         } else {
                             IntegrationView(main: main, space: space, hub: main.integrations)
                         }
                     }
-                    Divider()
-                    HStack {
-                        if space.busy { ProgressView().controlSize(.small) }
-                        Circle().fill(space.connected ? Theme.accent : Theme.warning).frame(width: 7, height: 7)
-                        Text(space.connected ? (space.networked ? "HTTPS · стенд" : "База на Mac") : "Офлайн")
-                        if let sync = space.lastSync { Text(sync, style: .time) }
-                        Spacer()
-                        if let message = panel.message {
-                            Text(verbatim: message).lineLimit(2).help(message)
-                        } else { Text("Тестовый профиль · синтетические данные") }
-                    }.font(.callout).foregroundStyle(Theme.secondary).padding(.horizontal, 20).frame(height: 48)
+                    if space.busy || panel.message != nil {
+                        HStack {
+                            if space.busy { ProgressView().controlSize(.small) }
+                            if let message = panel.message {
+                                Text(verbatim: message).lineLimit(3).help(message).textSelection(.enabled)
+                                Spacer()
+                                Button { panel.message = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Закрыть")
+                            }
+                        }.foregroundStyle(Theme.secondary).padding(10).background(Theme.rail)
+                    }
                 }.disabled(space.busy || main.integrations.busy)
             }
         }
-        .frame(width: 830, height: 550).background(Theme.background).tint(Theme.accent)
-        .interactiveDismissDisabled(space.approval != nil || space.busy || main.integrations.busy)
+        .onChange(of: panel.section) { summary = false }
+        .alert("Закрыть редактор?", isPresented: $leaveEditor) {
+            Button("Продолжить редактирование", role: .cancel) {}
+            Button("Удалить черновик", role: .destructive) { panel.select(panel.current) }
+        } message: { Text("Несохранённые изменения пропадут.") }
         .onDisappear { main.integrations.cancel() }
     }
 
@@ -68,8 +97,7 @@ struct LibraryView: View {
         }
     }
 
-    private var split: some View {
-        HStack(spacing: 0) {
+    private var list: some View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     TextField("Поиск по тексту и источнику", text: $panel.search)
@@ -108,11 +136,11 @@ struct LibraryView: View {
                     ForEach(Sensitivity.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }.labelsHidden()
                 if panel.section == .tasks {
-                    Button("Разбор задач") { panel.select(nil); panel.message = nil }
+                    Button("Разбор задач") { panel.select(nil); summary = true; panel.message = nil }
                         .buttonStyle(.bordered)
                 }
                 if panel.section == .jobs || panel.section == .sport {
-                    Button("Сводка") { panel.select(nil); panel.message = nil }
+                    Button("Сводка") { panel.select(nil); summary = true; panel.message = nil }
                         .buttonStyle(.bordered)
                 }
                 ScrollView {
@@ -137,20 +165,14 @@ struct LibraryView: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                        if results.isEmpty { Text("Здесь пока пусто").foregroundStyle(Theme.secondary).padding(.top, 12) }
+                        if results.isEmpty { Text(panel.search.isEmpty ? "Нет записей. Нажмите +, чтобы добавить первую." : "Ничего не найдено. Проверьте фильтры.").foregroundStyle(Theme.secondary).padding(.top, 12) }
                     }
                 }
-                if panel.section == .tasks {
-                    Button("Тестовая задача M0…") {
-                        main.libraryOpen = false
-                        main.proposeTask()
-                    }.buttonStyle(.link)
-                }
-            }.padding(16).frame(width: 298)
-            Divider()
-            if panel.editing {
-                EntryForm(main: main, panel: panel, space: space)
-            } else if let record = panel.current, let d = record.current {
+            }.padding(16)
+    }
+
+    @ViewBuilder private var detail: some View {
+            if let record = panel.current, let d = record.current {
                 details(record, d)
             } else if panel.section == .tasks {
                 TaskTriageView(main: main, panel: panel, space: space)
@@ -169,7 +191,6 @@ struct LibraryView: View {
                     }.controlSize(.large)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
     }
 
     private func subtitle(_ d: Draft) -> String {
@@ -255,25 +276,64 @@ struct LibraryView: View {
     }
 
     private var journal: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                Text("Журнал действий").font(.title2.bold())
-                Text("До 200 событий. Содержимое записей и переписки здесь не хранится.")
-                    .foregroundStyle(Theme.secondary)
+        let groups = JournalGroup.rows(space.journal, queue: Set(space.queue.map(\.id)))
+            .filter { !autoJournalOnly || $0.latest.origin == .automaticMemory }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 Toggle("Только автопамять", isOn: $autoJournalOnly)
-                ForEach(space.journal.filter { !autoJournalOnly || $0.origin == .automaticMemory }) { event in
-                    HStack {
-                        Text(Intent.dateText(event.timestamp)).font(.caption)
-                        Text(event.verb.rawValue).frame(width: 148, alignment: .leading)
-                        Text(event.origin.rawValue).foregroundStyle(Theme.secondary)
-                        Spacer()
-                        Text(event.result.rawValue).foregroundStyle(event.result == .committed ? Theme.accent : Theme.warning)
-                        Text(String(event.operation.uuidString.prefix(8))).monospaced().foregroundStyle(Theme.secondary).textSelection(.enabled)
-                    }.help(event.operation.uuidString)
-                    Divider()
+                Text("Последние 200 событий сгруппированы по операциям. Раскройте строку для сверки.")
+                    .foregroundStyle(Theme.secondary)
+                if groups.isEmpty { Text("Пока нет операций по этому фильтру.").font(.headline) }
+                ForEach(groups) { group in
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(group.id.uuidString).monospaced().textSelection(.enabled)
+                            ForEach(group.events) { event in
+                                HStack {
+                                    Text(event.timestamp, format: .dateTime.day().month().hour().minute().second())
+                                    Text(event.origin.rawValue)
+                                    Spacer()
+                                    Text(event.result.rawValue)
+                                }
+                            }
+                        }.font(.callout).padding(.top, 8).foregroundStyle(Theme.secondary)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(group.latest.verb.rawValue).font(.headline)
+                                Text(Intent.dateText(group.latest.timestamp) + " · " + group.id.uuidString.prefix(8))
+                                    .font(.caption).foregroundStyle(Theme.secondary)
+                            }
+                            Spacer()
+                            Text(group.title).foregroundStyle(group.outcome == .committed ? Theme.accent : Theme.signal)
+                        }
+                    }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                 }
-                if space.journal.isEmpty { Text("Операций пока нет.") }
-            }.padding(24)
+            }.padding(18)
         }
+    }
+}
+
+struct JournalGroup: Identifiable {
+    let events: [Audit]
+    let outcome: Outcome?
+    var latest: Audit { events[0] }
+    var id: UUID { latest.operation }
+    var title: String { outcome?.rawValue ?? "Нужна сверка" }
+
+    static func rows(_ journal: [Audit], queue: Set<UUID>) -> [Self] {
+        Dictionary(grouping: journal, by: \.operation).map { id, entries in
+            let events = entries.sorted { $0.timestamp > $1.timestamp }
+            let terminal = events.filter { $0.result != .pending }
+            let result: Outcome?
+            if queue.contains(id) { result = .pending }
+            else if terminal.contains(where: { $0.result == .committed }) &&
+                        terminal.contains(where: { $0.result != .committed }) { result = nil }
+            else if let last = terminal.first,
+                    !terminal.contains(where: { $0.timestamp == last.timestamp && $0.result != last.result }) {
+                result = last.result
+            } else { result = nil }
+            return Self(events: events, outcome: result)
+        }.sorted { $0.latest.timestamp > $1.latest.timestamp }
     }
 }

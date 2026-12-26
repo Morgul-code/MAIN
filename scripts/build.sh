@@ -5,8 +5,12 @@ swift build -c release
 bin="$(swift build -c release --show-bin-path)"
 swift scripts/icon.swift
 app="MAIN.app"
+identifier="local.main.prototype"
 if [[ "${1:-}" == "--m42-preview" ]]; then
     app=".build/m42-preview/MAIN.app"
+elif [[ "${1:-}" == "--ux-m5" ]]; then
+    app="MAIN UX.app"
+    identifier="local.main.uxm5"
 fi
 bundle="$app/Contents"
 # A persistent local Code Signing / Apple Development identity gives macOS a
@@ -26,6 +30,10 @@ fi
 mkdir -p "$bundle/MacOS" "$bundle/Resources" "$bundle/Helpers"
 iconutil -c icns .build/MAIN.iconset -o "$bundle/Resources/MAIN.icns"
 cp app/Info.plist "$bundle/Info.plist"
+if [[ "$identifier" == "local.main.uxm5" ]]; then
+    plutil -replace CFBundleIdentifier -string "$identifier" "$bundle/Info.plist"
+    plutil -replace CFBundleDisplayName -string "MAIN UX" "$bundle/Info.plist"
+fi
 install -m 755 "$bin/MAIN" "$bundle/MacOS/MAIN"
 install -m 755 "$bin/MAINServer" "$bundle/Helpers/MAINServer"
 plutil -lint "$bundle/Info.plist"
@@ -33,7 +41,7 @@ if [[ "$identity" == "-" ]]; then
     codesign --force --sign - --timestamp=none "$bundle/Helpers/MAINServer"
     codesign --force --sign - --timestamp=none "$app"
 else
-    app_req="identifier \"local.main.prototype\" and certificate leaf = H\"$identity\""
+    app_req="identifier \"$identifier\" and certificate leaf = H\"$identity\""
     helper_req="identifier \"local.main.server\" and certificate leaf = H\"$identity\""
     codesign --force --sign "$identity" --timestamp=none --identifier local.main.server -r="designated => $helper_req" "$bundle/Helpers/MAINServer"
     codesign --force --sign "$identity" --timestamp=none -r="designated => $app_req" "$app"

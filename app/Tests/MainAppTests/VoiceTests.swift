@@ -5,6 +5,7 @@ import Testing
 @testable import MainApp
 
 @MainActor private final class Input: DictationInput {
+    var detectsPauses = false
     var text = "Как начать?"
     var failure: VoiceError?
     var device: String?
@@ -356,4 +357,122 @@ private actor OfflineVoiceTestServer: ServerConnection {
         #expect(main.chat.attachments.isEmpty && main.chat.draft == "Текст" && !main.locked)
     }
 
+
+    @Test func sendWhileRecordingFinishesExactlyOnce() async throws {
+        let main = client()
+        main.foreground = { true }
+        main.chat.draft = "Привет!"
+        main.toggleDictation()
+        try await wait { main.voice.phase == .recording }
+        main.sendOrFinish()
+        main.sendOrFinish()
+        try await wait { main.voice.phase == .speaking }
+        #expect(input.finishCount == 1 && !input.detectsPauses)
+        #expect(main.chat.exchanges.map(\.prompt) == ["Привет! Как начать?"])
+        output.completions.first?()
+        #expect(!main.voice.conversational && main.voice.phase == .idle)
+    }
+
+    @Test(arguments: ["", "  \n", "...", "поздний результат"])
+    func silenceOrCancelledSendKeepsDraft(text: String) async throws {
+        let main = client()
+        main.foreground = { true }
+        input.text = text
+        input.completeOnFinish = false
+        main.chat.draft = "Не отправлять"
+        main.toggleDictation()
+        try await wait { main.voice.phase == .recording }
+        main.sendOrFinish()
+        if text.hasPrefix("поздний") { main.interrupt() }
+        input.deliver()
+        try await wait { main.voice.phase == .idle }
+        await Task.yield()
+        #expect(main.chat.draft == "Не отправлять" && main.chat.exchanges.isEmpty && output.words.isEmpty)
+    }
+
+    @Test func turnTakingStopsOnSilence() async throws {
+        let second = Input()
+        second.text = " "
+        let main = client(next: second)
+        let provider = LocalSpeechTestProvider()
+        main.chat.reset(to: provider)
+        main.foreground = { true }
+        main.voice.playback = .manual
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        main.listenAgain()
+        try await wait { main.voice.phase == .recording }
+        #expect(input.detectsPauses)
+        input.deliver()
+        try await wait { main.voice.phase == .speaking }
+        #expect(input.cancelled && second.device == nil && provider.requests == 1)
+        output.completions.first?()
+        try await wait { main.voice.phase == .recording }
+        second.deliver()
+        try await wait { !main.voice.conversational }
+        #expect(second.cancelled && provider.requests == 1 && main.voice.notice == VoiceError.silence.rawValue)
+    }
+
+    @Test(arguments: [true, false])
+    func interruptionAndBackgroundNeverReopenFromLatePlayback(interrupt: Bool) async throws {
+        let second = Input()
+        let main = client(next: second)
+        main.chat.reset(to: LocalSpeechTestProvider())
+        main.foreground = { true }
+        main.listenAgain()
+        try await wait { main.voice.phase == .recording }
+        input.deliver()
+        try await wait { main.voice.phase == .speaking }
+        if interrupt {
+            main.toggleDictation()
+            try await wait { main.voice.phase == .recording }
+            #expect(output.stops == 1)
+            main.interrupt()
+            second.deliver()
+        } else { main.foreground = { false } }
+        output.completions.first?()
+        await Task.yield()
+        #expect(!main.voice.conversational && main.voice.phase == .idle)
+        #expect(main.chat.exchanges.count == 1)
+        if !interrupt { #expect(second.device == nil) }
+    }
+
+    @Test func pauseDetectionAndJournalGrouping() {
+        var detector = PhraseEnd()
+        let start = detector.process(rms: 0.02, seconds: 0.25)
+        let short = detector.process(rms: 0.001, seconds: 0.7)
+        let long = detector.process(rms: 0.001, seconds: 0.5)
+        #expect(!start && !short && long)
+        let operation = Mutation(.remember, data: Draft("Синтетика"), origin: .editor)
+        let log = [Audit(operation, .pending), Audit(operation, .committed)]
+        let rows = JournalGroup.rows(log, queue: [])
+        #expect(rows.count == 1 && rows.first?.events.count == 2 && rows.first?.outcome == .committed)
+        #expect(JournalGroup.rows(log, queue: [operation.id]).first?.outcome == .pending)
+        #expect(JournalGroup.rows(log + [Audit(operation, .denied)], queue: []).first?.outcome == nil)
+    }
+
+    @Test func archiveIsLocalAndSwitchRequiresValidTarget() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let main = client()
+        let provider = LocalSpeechTestProvider()
+        main.chat.reset(to: provider)
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: OfflineVoiceTestServer())
+        main.workspace = space
+        main.chat.draft = "Сколько планет?"
+        await main.chat.send()?.value
+        main.chat.localReply("Секрет", "Личные сведения")
+        try space.setAutoArchiveChat(true)
+        try space.autoArchive(main.chat, confidential: false)
+        let id = main.chat.conversationID
+        try space.renameDialogue(id, name: "Астрономия", chat: main.chat, confidential: false)
+        #expect(main.archive.first?.matches("астро") == true && main.archive.first?.matches("Секрет") == false)
+        main.switchChat()
+        main.chat.draft = "Черновик"
+        main.switchChat(to: UUID())
+        #expect(main.chat.draft == "Черновик")
+        main.switchChat(to: id)
+        #expect(main.chat.exchanges.count == 1 && provider.requests == 1)
+        main.confidential = true
+        #expect(main.archive.isEmpty)
+    }
 }

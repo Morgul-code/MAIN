@@ -6,6 +6,7 @@ struct EntryForm: View {
     @Bindable var main: Client
     @Bindable var panel: LibraryModel
     let space: Workspace
+    @State private var discard = false
     private var allowCloud: Bool {
         !main.confidential && main.plan.permitted && main.plan.audience != nil && main.mode == .cloud &&
         panel.draft.sensitivity == .ordinary && !space.grants.blockedContext.contains(panel.draft.category) &&
@@ -42,11 +43,15 @@ struct EntryForm: View {
             }
             Divider()
             HStack {
-                Button("Отмена") { panel.select(panel.current) }
+                Button("Отмена") { discard = true }
+                    .alert("Удалить черновик?", isPresented: $discard) {
+                        Button("Продолжить", role: .cancel) {}
+                        Button("Удалить", role: .destructive) { panel.select(panel.current) }
+                    }
                 Spacer()
                 Button("Проверить изменения…") { panel.propose(in: space) }
                     .disabled(panel.draft.text.isEmpty || panel.draft.source.isEmpty)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(Theme.control)
             }.padding(16)
         }.environment(\.timeZone, Intent.zone)
         .onChange(of: panel.draft.sensitivity) { if !allowCloud { panel.draft.audience = nil } }
@@ -198,10 +203,10 @@ struct ReviewView: View {
                 Spacer()
                 Button(op.verb.deleting ? "Удалить" : "Подтвердить", role: op.verb.deleting ? .destructive : nil) {
                     Task { await main.commit(approval) }
-                }.buttonStyle(.borderedProminent).tint(op.verb.deleting ? .red : Theme.accent)
+                }.buttonStyle(.borderedProminent).tint(op.verb.deleting ? .red : Theme.control)
             }
         }
-        .padding(24).frame(width: 490, height: 480).background(Theme.background)
+        .padding(18).frame(width: 444, height: 455).background(Theme.background)
         .interactiveDismissDisabled().disabled(space.busy)
     }
 }

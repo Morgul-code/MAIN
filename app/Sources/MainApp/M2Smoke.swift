@@ -103,11 +103,17 @@ import MainDomain
             try await Task.sleep(for: .milliseconds(500))
             client.panel.date = Schedule.day(Date(), plus: 1)
             client.openLibrary(.plan)
-            try await shot("plan")
+            try await shot("plan", sheet: false)
+            if let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 600 && $0.sheetParent == nil }),
+               let original = window.contentView?.bounds.size {
+                window.setContentSize(NSSize(width: 660, height: 540))
+                try await shot("plan-narrow", sheet: false)
+                window.setContentSize(original)
+            }
             for (section, id, name) in [(LibraryModel.Section.study, course.id, "study"), (.jobs, job.id, "jobs"), (.sport, practice.id, "sport")] {
                 client.panel.switchTo(section)
                 client.panel.select(second.record(id))
-                try await shot(name)
+                try await shot(name, sheet: false)
             }
             client.libraryOpen = false
             try await Task.sleep(for: .milliseconds(400))
