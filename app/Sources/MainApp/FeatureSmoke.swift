@@ -93,6 +93,27 @@ import MainDomain
         try check(ws.grants == original && ws.records == before && ws.cursor == cursor &&
                   ws.journal.map(\.id) == saved && ws.approval == nil)
         print("PASS FEATURE_SCOPE · category denial, shield, restored synthetic grants")
+        client.chat.reset()
+        client.apply(.gemini, remember: false)
+        try check(client.mode == .gemini && !client.gemini.capabilities.ready && ws.preferred == .local)
+        client.chat.draft = "Explain a fictional moon."
+        try check(!client.canSubmit)
+        client.submit()
+        try check(client.chat.exchanges.isEmpty && !client.chat.streaming)
+        client.chat.draft = "Что ты помнишь о проекте?"
+        try check(client.canSubmit)
+        client.submit()
+        try check(client.chat.exchanges.last?.localOperation == true &&
+                  client.chat.exchanges.last?.answer.contains("не получает память MAIN") == true &&
+                  ws.records == before && ws.cursor == cursor && ws.journal.map(\.id) == saved)
+        client.chat.reset(to: client.local)
+        client.confidential = true
+        client.apply(.gemini, remember: false)
+        try check(client.mode == .local && client.confidential)
+        client.confidential = false
+        client.notice = nil
+        print("PASS GEMINI_MAIN_ROUTE · selectable, blocks missing credentials and memory, shield local")
+
     }
 
     static func offline(_ client: Client, _ ws: Workspace) throws {

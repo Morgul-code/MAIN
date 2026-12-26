@@ -5,11 +5,13 @@ package enum Mode: String, Sendable, CaseIterable {
     case demo = "Демо · Mock"
     case local = "Локально"
     case cloud = "ChatGPT"
+    case gemini = "Gemini"
 }
 
 package enum Failure: Error, Equatable, Sendable, LocalizedError {
     case offline, denied, callback, identity, expired, scope, quota, restricted, unsupported
     case interrupted, provider, cancelled, storage, busy, localMissing, unsafeEndpoint, budget, input
+    case geminiKey, geminiBudget, geminiQuota, geminiUnavailable
 
     package var message: String {
         switch self {
@@ -31,6 +33,10 @@ package enum Failure: Error, Equatable, Sendable, LocalizedError {
         case .unsafeEndpoint: "Разрешён только локальный адрес MAIN."
         case .budget: "Подтвердите использование только включённого лимита."
         case .input: "Введите от 1 до 4 000 символов."
+        case .geminiKey: "Добавьте API-ключ Gemini в настройках."
+        case .geminiBudget: "Подтвердите Free tier без биллинга в настройках Gemini."
+        case .geminiQuota: "Лимит Gemini исчерпан. Запрос не повторяется."
+        case .geminiUnavailable: "Gemini временно недоступна (503). Повторите вручную позже."
         }
     }
 
@@ -161,7 +167,10 @@ enum Persona {
 
     package init(_ provider: any AIProvider) { self.provider = provider }
     var registration: String? { (provider as? PlanProvider)?.audience }
-    var session: UUID? { (provider as? PlanProvider)?.sessionID }
+    var session: UUID? { Self.providerSession(provider) }
+    private static func providerSession(_ provider: any AIProvider) -> UUID? {
+        (provider as? PlanProvider)?.sessionID ?? (provider as? GeminiChatProvider)?.sessionID
+    }
     package var streaming: Bool { exchanges.last?.state == .streaming }
     package var canSend: Bool {
         !streaming && provider.capabilities.ready && (1...4000).contains(trimmed.count)
@@ -221,7 +230,7 @@ enum Persona {
             localReply(trimmed, "Сверь номер квитанции MAIN с записью в разделе «Журнал». Текст модели не подтверждает выполнение.")
             return nil
         }
-        if provider.capabilities.mode == .cloud && Conversation.blocksRemote(trimmed) {
+        if [.cloud, .gemini].contains(provider.capabilities.mode) && Conversation.blocksRemote(trimmed) {
             localReply(trimmed, "Облачный запрос заблокирован. Используй локальный режим или карточку операции.")
             return nil
         }
@@ -241,7 +250,7 @@ enum Persona {
         }
         let owner = registration, currentSession = session
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
-        exchanges.removeAll { $0.registration != nil && ($0.registration != owner || $0.session != currentSession) }
+        exchanges.removeAll { ($0.registration != nil || $0.session != nil) && ($0.registration != owner || $0.session != currentSession) }
         let current = Exchange(prompt: trimmed, contextCount: personal.ids.count, sources: personal.sources, searchCoverage: personal.searchCoverage, registration: owner, session: currentSession)
         var context = exchanges.suffix(4).filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 && $0.registration == owner && $0.session == currentSession
@@ -259,7 +268,7 @@ enum Persona {
             var state = Exchange.State.complete
             do {
                 try Task.checkCancellation()
-                guard (provider as? PlanProvider)?.audience == owner, (provider as? PlanProvider)?.sessionID == currentSession,
+                guard (provider as? PlanProvider)?.audience == owner, Self.providerSession(provider) == currentSession,
                       personal.permits(provider) else {
                     throw Failure.identity
                 }

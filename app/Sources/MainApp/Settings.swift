@@ -4,6 +4,8 @@ import MainCore
 struct ProviderSettings: View {
     @Bindable var main: Client
     @State private var geminiOpen = false
+    @State private var geminiKey = ""
+    @State private var geminiNotice: String?
     private var plan: PlanProvider { main.plan }
 
     var body: some View {
@@ -15,7 +17,7 @@ struct ProviderSettings: View {
                 Button("Готово") { main.settings = false }.keyboardShortcut(.defaultAction).disabled(main.busy)
             }
             Picker("Провайдер", selection: Binding(get: { main.mode }, set: main.change)) {
-                ForEach(main.inLab ? [Mode.local, .demo] : [Mode.local, .cloud, .demo], id: \.self) { mode in
+                ForEach((main.inLab || main.confidential) ? [Mode.local, .demo] : [Mode.local, .cloud, .gemini, .demo], id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
             }.labelsHidden().pickerStyle(.segmented).disabled(main.busy)
@@ -33,6 +35,7 @@ struct ProviderSettings: View {
                 Label("Демо без модели", systemImage: "testtube.2").font(.headline)
                 Text("Ответы берутся из встроенных сценариев. Введите /ошибка для имитации потери сети или /лимит для проверки отказа по квоте.")
             case .cloud: cloud
+            case .gemini: geminiSettings
             }
             Text("Поиск по смыслу выполняется на Mac. Если доступна EmbeddingGemma, она обрабатывает запрос и записи с разрешением на локальный контекст. Для ChatGPT дополнительно требуется доступ текущей регистрации.")
                 .font(.callout).foregroundStyle(Theme.secondary)
@@ -41,13 +44,15 @@ struct ProviderSettings: View {
             }
             if let notice = main.notice { Text(notice).foregroundStyle(Theme.accent) }
             Divider()
+            #if DEBUG
             if !main.inLab && !main.confidential {
-                Button("Gemini · экспериментальные модели…") { geminiOpen = true }
+                Button("Gemini · диагностические тесты…") { geminiOpen = true }
                     .disabled(main.locked)
-                Text("Отдельные вымышленные тесты. Не изменяет основной провайдер и не использует сведения MAIN.")
+                Text("Необязательная диагностика. Для обычного общения выберите Gemini в меню моделей.")
                     .font(.caption).foregroundStyle(Theme.secondary)
             }
-            Text("По умолчанию переписка временная. Сохранённые вручную диалоги доступны на этом Mac.")
+            #endif
+            Text(main.mode == .gemini ? "Диалог Gemini временный; сохранение в архив отключено." : "По умолчанию переписка временная. Сохранённые вручную диалоги доступны на этом Mac.")
                 .font(.callout).foregroundStyle(Theme.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -75,6 +80,54 @@ struct ProviderSettings: View {
         } message: {
             Text("MAIN очистит текущий диалог, запросит отзыв сеанса и удалит локальные токены. Регистрация сохранится для повторного входа.")
         }
+    }
+
+    @ViewBuilder private var geminiSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Gemini API · Free tier", systemImage: "sparkles").font(.headline)
+            Picker("Модель", selection: Binding(get: { main.gemini.model }, set: main.gemini.choose)) {
+                ForEach(GeminiProbe.Model.allCases) { Text($0.title).tag($0) }
+            }
+            Text(main.gemini.hasKey ? "Ключ готов к использованию" : "Введите ключ или загрузите сохранённый из Связки ключей.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            SecureField("API-ключ Gemini", text: $geminiKey)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Button("Использовать") { configureGemini(save: false) }
+                    .disabled(!GeminiProbe.isValidKey(geminiKey))
+                Button("Сохранить на Mac") { configureGemini(save: true) }
+                    .disabled(!GeminiProbe.isValidKey(geminiKey))
+                Button("Загрузить сохранённый") {
+                    do {
+                        guard let key = try GeminiKeychain().load() else { geminiNotice = "Нет сохранённого ключа."; return }
+                        try main.gemini.configure(key: key); main.chat.reset(); main.conversation = Conversation()
+                        geminiNotice = "Ключ загружен."
+                    } catch { geminiNotice = GeminiProbe.Issue.keychain.message }
+                }
+            }.font(.caption)
+            Button("Удалить локальный ключ", role: .destructive) {
+                main.gemini.clear(); main.chat.reset(); main.conversation = Conversation()
+                do { try GeminiKeychain().erase(); geminiNotice = "Ключ удалён на этом Mac." }
+                catch { geminiNotice = GeminiProbe.Issue.keychain.message }
+                geminiKey = ""
+            }.font(.caption)
+            if let geminiNotice { Text(geminiNotice).font(.caption).foregroundStyle(Theme.secondary) }
+            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. В запрос попадут ваш текст и до четырёх предыдущих пар реплик этого чата. Память, файлы, почта, календарь и записи MAIN не передаются. Приложение не может проверить биллинг.")
+                .font(.callout).foregroundStyle(Theme.secondary)
+            Toggle("Подтверждаю Free tier без биллинга и разрешаю этот сеанс чата", isOn: Binding(
+                get: { main.gemini.confirmed }, set: main.gemini.allowFree
+            )).disabled(!main.gemini.hasKey)
+            Link("Проверить ключ и тариф в Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/api-keys")!)
+        }.disabled(main.locked || main.confidential || main.inLab)
+    }
+
+    private func configureGemini(save: Bool) {
+        do {
+            if save { try GeminiKeychain().save(geminiKey) }
+            try main.gemini.configure(key: geminiKey)
+            main.chat.reset(); main.conversation = Conversation()
+            geminiKey = ""; geminiNotice = save ? "Ключ сохранён на Mac." : "Ключ загружен только на этот сеанс."
+        } catch { geminiNotice = GeminiProbe.Issue.keychain.message }
     }
 
     @ViewBuilder private var cloud: some View {

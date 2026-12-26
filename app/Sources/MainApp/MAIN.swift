@@ -43,6 +43,7 @@ import MainDomain
     let chat: Dialogue
     let mock = MockProvider()
     let local = LocalProvider()
+    let gemini = GeminiChatProvider()
     let plan: PlanProvider
     var mode: Mode { chat.provider.capabilities.mode }
     var settings = false
@@ -126,6 +127,7 @@ import MainDomain
         }
         if let workspace {
             if workspace.preferred == .demo { chat.reset(to: mock) }
+            if workspace.preferred == .gemini { chat.reset(to: gemini) }
             if workspace.preferred == .cloud {
                 busy = true
                 if workspace.autoConnect {
@@ -196,6 +198,13 @@ import MainDomain
         do { try plan.restore() } catch { problem = .safe(error) }
     }
 
+    func chooseGemini(_ model: GeminiProbe.Model) {
+        guard !locked, !inLab, !confidential else { return }
+        gemini.choose(model)
+        if mode != .gemini { change(to: .gemini) }
+        if !gemini.capabilities.ready || pendingMode != nil { openSettings() }
+    }
+
     func change(to chosen: Mode) { change(to: chosen, temporary: false) }
 
     func change(to chosen: Mode, temporary: Bool) {
@@ -207,7 +216,7 @@ import MainDomain
     }
 
     func apply(_ chosen: Mode, remember: Bool = true) {
-        guard !inLab || chosen != .cloud else {
+        guard !(inLab && [.cloud, .gemini].contains(chosen)), !(confidential && [.cloud, .gemini].contains(chosen)) else {
             pendingMode = nil
             notice = "В сетевом стенде доступны только демо и локальная модель."
             return
@@ -224,6 +233,7 @@ import MainDomain
             do { try workspace?.setPreferred(chosen) } catch { memoryIssue = Self.describe(error) }
         }
         if mode == .cloud { plan.allowIncludedUsage(false) }
+        if mode == .gemini && chosen != .gemini { gemini.allowFree(false) }
         workspace?.search.clear()
         if chosen != .local { Runtime.shared.stop() }
         switch chosen {
@@ -231,6 +241,8 @@ import MainDomain
         case .local:
             chat.reset(to: local)
             perform { try await self.connectLocal() }
+        case .gemini:
+            chat.reset(to: gemini)
         case .cloud:
             chat.reset(to: plan)
             restore()

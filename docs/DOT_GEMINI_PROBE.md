@@ -118,3 +118,53 @@ JSON-encoded fictional history as text. No server-side conversation or
 tool calls. The prompt asks for strict JSON; all model responses are checked
 locally, and a single JSON code fence is tolerated. Structured quality
 and real multi-turn responses require the owner's synthetic smoke test.
+
+## Main chat model selector (third iteration)
+
+The menu in the MAIN chat header now offers both Gemini models directly.
+The separate lab is retained as debug-build diagnostics, not part of the release workflow. Choose Gemini,
+configure/load your key in Settings once, then confirm **Free tier without
+billing** for the session. Close Settings and send ordinary nonpersonal or
+synthetic messages from the main composer. Switch between the two Gemini
+models in the menu without re-entering your key. Up to four previous eligible
+pairs from the same credential session are included; the oldest pairs are
+dropped if necessary for the 32 KB prompt limit. Changing credentials clears
+the dialogue and consent; changing providers revokes Gemini consent and
+requires confirming the context switch when the chat has messages.
+
+No production memory, archived conversations, files, service data or action
+extraction are passed to Gemini. Local operation replies never enter cloud
+history. Local MAIN modules remain available but use separate local commands
+and confirmation flows. Gemini ordinary answers are not evidence of action.
+Read-only explicit memory requests instruct the owner to use local mode.
+The Gemini dialogue is temporary and not eligible for archive storage.
+No paid fallback, no automated requests on launch, no secret in Git.
+The app cannot prove Free tier billing status. This route does not close M3.3
+or grant personal-data use; use only fictional or nonpersonal text.
+
+## Keychain and stable local signing
+
+The repeated password prompt on macOS refers to the protected profile item;
+it is not an application password screen. Ad hoc signatures identify a
+specific version of code, and may not preserve Keychain trust across builds.
+See Apple's [code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
+and [Keychain access changes](https://support.apple.com/guide/keychain-access/if-a-trusted-app-asks-for-keychain-access-kyca1331/mac).
+A locked login Keychain or wrong Keychain password can also cause prompts;
+do not reset or broaden Keychain access.
+
+For developers who already have a valid local Apple Development or other
+code-signing identity, use `security find-identity -v -p codesigning` to
+identify one; specify its exact fingerprint to the build script via
+`MAIN_SIGN_IDENTITY=<fingerprint> scripts/build.sh`. Alternatively store
+only that fingerprint in ignored `private/main-signing-identity` (one line).
+The build rejects unavailable identities; it does not install certificates
+or change trust settings. CI continues using ad hoc by default. An owner
+without an identity can create a **self-signed Code Signing certificate**
+through Keychain Access Certificate Assistant, not a certificate authority:
+[Apple instructions](https://support.apple.com/guide/keychain-access/create-self-signed-certificates-kyca8916/mac).
+Use only a certificate intended for signing this locally built app; no
+automatic trust changes. After first signing, macOS may request the owner
+approve that specific identity. Test closing/reopening and rebuilding with
+the same persistent signer. This is a proposed remedy, not a confirmed
+resolution of the owner's same-build prompt; real Mac verification needed.
+Do not place keys in plaintext or use "allow all applications".

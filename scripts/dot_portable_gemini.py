@@ -22,6 +22,21 @@ struct Reply { let status: Int; let body: Data }
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws { throw URLError(.unsupportedURL) }
 }
 ''')
+    # Reuse actual provider protocol/value contracts and persona. Portable
+    # routing stubs are intentionally insufficient for native privacy tests.
+    source=(ROOT/'app/Sources/MainCore/Dialogue.swift').read_text()
+    (work/'core/DialogueContracts.swift').write_text('import Foundation\n' +
+        source[source.index('package enum Mode:'):source.index('package struct Exchange:')] +
+        source[source.index('package struct Capabilities:'):source.index('    static func localInstructions')] +
+        """}
+package enum Conversation { static func blocksRemote(_ input: String) -> Bool { false } }
+package enum Dialogue { static func statusQuery(_ input: String) -> Bool { false } }
+package enum PersonalContext {
+    static func exactQuery(_ input: String) -> String? { nil }
+    static func candidateQuery(_ input: String) -> String? { nil }
+    static func explicitRecall(_ input: String) -> Bool { false }
+}
+""")
     (work/'Package.swift').write_text('''// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name:"PortableGemini", targets:[.target(name:"MainCore",path:"core"),

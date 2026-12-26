@@ -149,6 +149,7 @@ import Observation
         }
         let recall = PersonalContext.explicitRecall(question)
         if recall {
+            if mode == .gemini { chat.localReply(question, "Gemini Free tier не получает память MAIN. Для поиска по личным записям выбери локальную модель."); return }
             // A read-only recall must not enter candidate extraction or turn
             // into a pending task edit. Without a usable model/session, make
             // no claim that a search was performed; exact cards stay local.
@@ -160,7 +161,7 @@ import Observation
             }
         }
         let records = workspace?.records ?? []
-        if !recall, CandidateReader.likely(question), mode != .demo, chat.canSend, workspace != nil {
+        if !recall, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
@@ -168,6 +169,7 @@ import Observation
         switch intent {
         case .chat:
             guard !confidential || mode == .local else { return }
+            if mode == .gemini { sendQuestion(.empty); return }
             if let workspace, mode != .demo {
                 let provider = chat.provider, route = mode, shield = confidential
                 let account = provider as? PlanProvider
@@ -211,7 +213,7 @@ import Observation
     }
 
     func extractProposal() {
-        guard chat.canSend, !locked, mode != .demo, !CandidateReader.readOnly(chat.draft), let workspace else { return }
+        guard chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
         let prompt = chat.draft
         let provider = chat.provider, route = mode, shield = confidential
         let account = provider as? PlanProvider

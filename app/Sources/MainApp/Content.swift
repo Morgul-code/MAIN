@@ -90,7 +90,31 @@ struct Content: View {
             Mark().frame(width: 23)
             Text("MAIN").tracking(2.6).font(.system(size: 14, weight: .bold))
             Spacer()
-            Button { main.openSettings() } label: {
+            Menu {
+                Button("Локальная · " + main.local.capabilities.model) {
+                    main.change(to: .local)
+                    if main.pendingMode != nil { main.openSettings() }
+                }
+                if !main.inLab && !main.confidential {
+                    Button("ChatGPT") { main.change(to: .cloud); main.openSettings() }
+                    Divider()
+                    ForEach(GeminiProbe.Model.allCases) { model in
+                        Button {
+                            main.chooseGemini(model)
+                        } label: {
+                            if main.mode == .gemini && main.gemini.model == model {
+                                Label(model.title, systemImage: "checkmark")
+                            } else { Text(model.title) }
+                        }
+                    }
+                }
+                Divider()
+                Button("Демо без ИИ") {
+                    main.change(to: .demo)
+                    if main.pendingMode != nil { main.openSettings() }
+                }
+                Button("Настройки провайдеров…") { main.openSettings() }
+            } label: {
                 HStack(spacing: 8) {
                     Circle().fill(status.ready && main.mode != .demo ? Theme.accent : Theme.warning)
                         .frame(width: 7, height: 7)
@@ -102,7 +126,7 @@ struct Content: View {
                     Image(systemName: "chevron.down").font(.caption2)
                 }.padding(.horizontal, 12).frame(height: 34)
                     .background(Color.white.opacity(0.055), in: Capsule())
-            }.buttonStyle(.plain).disabled(main.locked).help("Сменить провайдера")
+            }.menuStyle(.borderlessButton).fixedSize().disabled(main.locked || main.confidential).help("Выбрать модель")
             Button { chat.draft = "/помощь"; send() } label: { Image(systemName: "questionmark") }
                 .buttonStyle(RoundButton()).help("Примеры диалогов и команд MAIN")
                 .disabled(main.locked || !chat.draft.isEmpty).accessibilityLabel("Команды")
@@ -112,7 +136,7 @@ struct Content: View {
                 main.historyOpen = true
             } label: { Image(systemName: "clock.arrow.circlepath") }
                 .buttonStyle(RoundButton()).help("Сохранённые диалоги на Mac")
-                .disabled(main.locked || main.confidential || main.workspace == nil || main.mode == .demo)
+                .disabled(main.locked || main.confidential || main.workspace == nil || main.mode == .demo || main.mode == .gemini)
                 .accessibilityLabel("Сохранённые диалоги")
             Button { main.newChat = true } label: { Image(systemName: "square.and.pencil") }
                 .buttonStyle(RoundButton()).help("Новый диалог (⌘N)")
@@ -154,6 +178,7 @@ struct Content: View {
         case .local: return "Модель работает на этом Mac. Переписка остаётся здесь."
         case .demo: return "Демо без ИИ. Ответы подготовлены заранее."
         case .cloud: return "Запросы отправляются в OpenAI и используют лимит ChatGPT."
+        case .gemini: return "Диалог через Gemini. Только введённый текст и до четырёх предыдущих реплик; личная память не передаётся."
         }
     }
 
@@ -302,7 +327,7 @@ struct Content: View {
                         .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
                         .help("Остановить (Esc)").accessibilityLabel("Остановить")
                 } else {
-                    if main.mode != .demo && !chat.draft.isEmpty && !CandidateReader.readOnly(chat.draft) {
+                    if main.mode != .demo && main.mode != .gemini && !chat.draft.isEmpty && !CandidateReader.readOnly(chat.draft) {
                         Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
                             .buttonStyle(.plain).foregroundStyle(Theme.accent)
                             .disabled(!chat.canSend || main.locked || main.workspace == nil)
@@ -322,12 +347,15 @@ struct Content: View {
                     Text("Сократите сообщение до 4 000 символов").foregroundStyle(Theme.warning)
                 } else if PersonalContext.candidateQuery(chat.draft) != nil {
                     Text("Поиск карточек · без модели")
-                } else if main.mode != .demo && chat.canSend && CandidateReader.likely(chat.draft) {
+                } else if main.mode != .demo && main.mode != .gemini && chat.canSend && CandidateReader.likely(chat.draft) {
                     Text(main.mode == .cloud ? "Предложение записи · один запрос ChatGPT" : "Предложение записи · локальная модель")
                 } else if main.mode == .cloud {
                     Text(main.plan.confirmed ? "План ChatGPT" : "ChatGPT · требуется настройка")
                     if let usage = main.plan.usage { Text("· \(usage) токенов") }
                     Link("Управление лимитом", destination: Client.usageURL)
+                } else if main.mode == .gemini {
+                    Text("Gemini Free tier · без памяти MAIN")
+                    if let usage = main.gemini.usage { Text("· последний запрос: \(usage) токенов") }
                 } else if main.mode == .demo {
                     Text("Демо без ИИ")
                     Button("Проверить ошибку") { chat.draft = "/ошибка"; send() }

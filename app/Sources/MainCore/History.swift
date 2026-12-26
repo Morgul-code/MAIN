@@ -14,7 +14,7 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     package var expires: Date { saved.addingTimeInterval(30 * 86400) }
 
     @MainActor package static func eligible(_ dialogue: Dialogue, confidential: Bool) -> [Pair] {
-        guard !confidential, dialogue.provider.capabilities.mode != .demo, !dialogue.streaming else { return [] }
+        guard !confidential, dialogue.provider.capabilities.mode != .demo, dialogue.provider.capabilities.mode != .gemini, !dialogue.streaming else { return [] }
         return dialogue.exchanges.suffix(40).compactMap { exchange in
             guard exchange.state == .complete, exchange.contextCount == 0, !exchange.localOperation,
                   exchange.registration == dialogue.registration, exchange.session == dialogue.session,
