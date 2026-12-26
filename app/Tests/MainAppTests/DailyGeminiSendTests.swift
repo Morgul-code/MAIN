@@ -140,4 +140,42 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         #expect(!String(decoding: ordinary, as: UTF8.self).contains("чертёж"))
     }
 
+    @Test func attachmentsCannotBecomeActionsOrAutomaticMemory() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("main-gemini-attachment-action-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        try space.setAutoRememberOrdinary(true)
+        try provider.configure(key: "fixture-credential")
+        provider.allowFree(true)
+        main.chat.reset(to: provider)
+        let doc = try Attachment.decode(Data("Синтетический документ.".utf8), name: "fixture.md")
+        main.chat.attachments = [doc]
+        for question in ["Сможешь добавить в список дел проверить чертёж завтра?", "/день",
+                         "/поиск проект", "Сможешь сохранить в памяти, что я предпочитаю короткие встречи?"] {
+            main.chat.draft = question
+            #expect(main.fileIssue == .command && !main.canSubmit)
+            main.submit()
+            #expect(main.chat.attachments == [doc] && main.chat.draft == question && transport.requests.isEmpty)
+        }
+        // A deliberate ordinary multimodal turn is permitted, while the
+        // attachment-bearing exchange cannot trigger auto-memory.
+        main.chat.draft = "Я предпочитаю короткие встречи"
+        #expect(main.fileIssue == nil && main.canSubmit)
+        main.submit()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while main.chat.streaming && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(!main.chat.streaming)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(transport.requests.count == 1 && space.records.isEmpty && space.approval == nil)
+        #expect(main.chat.exchanges.last?.attachments.count == 1 && main.chat.exchanges.last?.automaticallyRemembered == false)
+        let data = try #require(transport.requests.last?.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let config = try #require(body["generationConfig"] as? [String: Any])
+        #expect(config["responseJsonSchema"] == nil)
+        #expect(String(decoding: data, as: UTF8.self).contains("Синтетический документ"))
+    }
+
 }

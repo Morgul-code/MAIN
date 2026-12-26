@@ -61,9 +61,13 @@ struct VoiceStatus: View {
                 Label("Идёт запись · до 45 с", systemImage: "record.circle.fill").foregroundStyle(.red)
                 Button("Готово  ⇧⌘R") { voice.finish() }.buttonStyle(.link)
             case .speaking:
-                Label("MAIN говорит · Esc для остановки", systemImage: "waveform")
+                Label(voice.rendering ? "Синтез речи на Mac…" : "MAIN говорит · Esc для остановки", systemImage: "waveform")
+                if let notice = voice.notice { Text(notice).foregroundStyle(Theme.warning) }
             case .idle:
-                if let notice = voice.notice {
+                if main.importing != nil {
+                    ProgressView().controlSize(.small)
+                    Text("Читаю вложения на Mac…")
+                } else if let notice = voice.notice {
                     Text(notice).foregroundStyle(Theme.warning)
                     Button { voice.notice = nil } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain).accessibilityLabel("Скрыть сообщение")
@@ -75,7 +79,7 @@ struct VoiceStatus: View {
                 } else if main.extraction != nil || main.chat.streaming {
                     Text(main.searching ? "Ищу в памяти…" : "Готовлю ответ…")
                 } else {
-                    Text(main.confidential ? "Конфиденциальный диалог · только Mac" : "M4 · синтетические данные")
+                    Text(main.confidential ? "Конфиденциальный диалог · только Mac" : "M4.2 · синтетические данные")
                 }
             }
         }
@@ -109,6 +113,17 @@ struct VoiceSettings: View {
             Text("Нажмите микрофон или ⇧⌘R, чтобы начать и завершить запись в окне MAIN. Esc отменяет запись. Русская речь распознаётся на Mac. После проверки текст отправляется как обычное сообщение выбранной модели.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Divider()
+            Picker("Движок", selection: $voice.engine) {
+                ForEach(VoiceSession.Engine.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            if voice.engine == .piper {
+                Text(PiperRenderer.installed ? "Денис · 22 кГц · локально. Резервный голос macOS ниже." :
+                     "Piper не установлен. Пока используется голос macOS. Установка описана в M4.2.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Picker("Автоозвучивание", selection: $voice.playback) {
+                ForEach(VoiceSession.Playback.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
             Toggle("Без звука", isOn: $voice.muted)
             Picker("Русский голос", selection: $voice.voice) {
                 Text("Авто · лучшее доступное качество").tag("")
@@ -123,11 +138,18 @@ struct VoiceSettings: View {
                 Slider(value: $voice.speed, in: 0.6...1.4, step: 0.1) { Text("Скорость") }
                 Text(voice.speed, format: .percent.precision(.fractionLength(0))).monospacedDigit()
             }
-            Text("MAIN читает ответы на диктовку после завершения генерации. Для остальных ответов нажмите динамик рядом с текстом.")
-                .font(.callout).foregroundStyle(Theme.secondary)
+            HStack {
+                Button(voice.phase == .speaking ? "Остановить" : "Прослушать образец") {
+                    if voice.phase == .speaking { voice.stopSpeaking() }
+                    else { voice.speak(SpokenText.sample) }
+                }.disabled(voice.muted)
+                if voice.rendering { ProgressView().controlSize(.small) }
+                if let message = voice.notice { Text(message).font(.caption).foregroundStyle(Theme.warning) }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(26).frame(width: 490).background(Theme.background)
+        .onDisappear { voice.stopSpeaking() }
+        .padding(22).frame(width: 510).background(Theme.background)
     }
 
     private func quality(_ item: AVSpeechSynthesisVoice) -> String {

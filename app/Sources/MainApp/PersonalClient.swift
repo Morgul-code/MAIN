@@ -42,7 +42,7 @@ import Observation
     }
 
     func togglePrivate() {
-        guard !locked, chat.draft.isEmpty, chat.exchanges.isEmpty else { return }
+        guard !locked, !chat.hasDraft, chat.exchanges.isEmpty else { return }
         conversation = Conversation()
         if confidential {
             confidential = false
@@ -63,9 +63,26 @@ import Observation
         } catch { problem = .safe(error) }
     }
 
+    var fileIssue: AttachmentIssue? {
+        guard !chat.attachments.isEmpty else { return nil }
+        if let issue = chat.attachmentIssue { return issue }
+        let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return nil }
+        var check = conversation
+        guard !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
+              ModuleReviewQuery.match(question) == nil, !WeekReview.isRequest(question),
+              !Dialogue.statusQuery(question), PersonalContext.exactQuery(question) == nil,
+              !PersonalContext.explicitRecall(question), PersonalContext.candidateQuery(question) == nil,
+              mode == .local || !Conversation.blocksRemote(question),
+              case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential)
+        else { return .command }
+        return nil
+    }
+
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
+        if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
         if DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
@@ -167,7 +184,8 @@ import Observation
         }
         let records = workspace?.operationalRecords(confidential: confidential) ?? []
         let autoEligible = workspace?.autoRememberOrdinary == true && !confidential && AutomaticMemory.candidate(question) != nil
-        if !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil, CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
+        if chat.attachments.isEmpty, !autoEligible, Intent.spokenPlan(question, deviceOnly: confidential) == nil,
+           CandidateReader.likely(question), mode != .demo, mode != .gemini, chat.canSend, workspace != nil {
             extractProposal()
             return
         }
@@ -191,6 +209,7 @@ import Observation
                 catch { problem = .safe(error); actionMessage = Failure.safe(error).message }
                 return
             }
+            if !chat.attachments.isEmpty { sendQuestion(.empty); return }
             if let workspace, mode != .demo {
                 let provider = chat.provider, route = mode, shield = confidential
                 let account = provider as? PlanProvider
@@ -235,7 +254,7 @@ import Observation
 
     private func interpretAction(_ action: ActionRequest) {
         let prompt = chat.draft
-        guard action.kind != .clarify else {
+        guard chat.attachments.isEmpty, action.kind != .clarify else {
             chat.localReply(prompt, ActionResolver.clarification); return
         }
         guard !inLab, mode != .demo, let space = workspace else {
@@ -272,7 +291,7 @@ import Observation
         func current() -> Bool {
             !Task.isCancelled && workspace === space && space.generation == version &&
                 chat.provider === provider && mode == route && confidential == shield &&
-                chat.draft == prompt && account?.audience == audience &&
+                chat.draft == prompt && chat.attachments.isEmpty && account?.audience == audience &&
                 (account?.sessionID ?? gemini?.sessionID) == session &&
                 provider.capabilities.model == selectedModel
         }
@@ -303,7 +322,7 @@ import Observation
     }
 
     func extractProposal() {
-        guard chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
+        guard chat.attachments.isEmpty, chat.canSend, !locked, mode != .demo, mode != .gemini, !CandidateReader.readOnly(chat.draft), let workspace else { return }
         let prompt = chat.draft
         let provider = chat.provider, route = mode, shield = confidential
         let account = provider as? PlanProvider
@@ -341,7 +360,7 @@ import Observation
     }
 
     func previewGeminiDraft() {
-        guard !locked, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
+        guard !locked, fileIssue == nil, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         var check = conversation
         guard ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
@@ -378,7 +397,7 @@ import Observation
             if mode == .cloud, chat.exchanges.last?.id == sentID, case let .failed(failure) = completed.state,
                [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) { fallback = failure.message }
             if completed.state == .complete, let space, workspace === space {
-                if mode != .demo && !completed.localOperation {
+                if mode != .demo && !completed.localOperation && completed.attachments.isEmpty {
                     do {
                         if try space.autoRemember(completed.prompt, confidential: confidential) {
                             chat.markAutomaticallyRemembered(sentID)

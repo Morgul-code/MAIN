@@ -31,7 +31,7 @@ struct ArchiveView: View {
                     } catch { main.archiveMessage = Client.describe(error) }
                 }
             )).disabled(main.confidential || main.locked)
-            Text("История хранится на Mac 30 дней, максимум 20 бесед. Сохраняются обычные завершённые ответы. Контекст не передаётся модели, пока вы явно не продолжите чат.")
+            Text("История хранится на Mac 30 дней, максимум 20 бесед. Сохраняются завершённые ответы, миниатюры и извлечённый текст. Старые вложения повторно не отправляются.")
                 .font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(alignment: .top, spacing: 16) {
@@ -74,6 +74,7 @@ struct ArchiveView: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(entry.messages) { item in
+                                    AttachmentStrip(files: item.files ?? [])
                                     Text(verbatim: item.question).foregroundStyle(Theme.accent)
                                     Text("Совет модели · без выполнения действий").font(.caption).foregroundStyle(Theme.secondary)
                                     Text(verbatim: item.answer)
@@ -107,7 +108,7 @@ struct ArchiveView: View {
                 } catch { main.archiveMessage = Client.describe(error) }
             }
         } message: {
-            Text("Войдут обычные завершённые ответы и ваши вопросы из последних 40 обменов. Команды, персонализированные ответы и приватные диалоги исключены. Срок хранения — 30 дней.")
+            Text("Войдут миниатюры, извлечённые тексты, обычные завершённые ответы и ваши вопросы из последних 40 обменов. Команды, персонализированные ответы и приватные диалоги исключены. Срок хранения — 30 дней.")
         }
         .alert("Название чата", isPresented: $renaming) {
             TextField("Название", text: $renameText)

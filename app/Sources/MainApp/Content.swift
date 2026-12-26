@@ -39,7 +39,7 @@ struct Content: View {
                     Image(systemName: main.confidential ? "lock.shield.fill" : "lock.shield")
                         .foregroundStyle(main.confidential ? Theme.accent : Theme.secondary)
                 }
-                .disabled(!chat.exchanges.isEmpty || !chat.draft.isEmpty)
+                .disabled(!chat.exchanges.isEmpty || chat.hasDraft)
                 .help("Конфиденциальный режим в новом диалоге. Только Mac, без изменения предпочтений.")
             }
             .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondary).buttonStyle(.plain)
@@ -57,6 +57,7 @@ struct Content: View {
             composer
         }
         .background(Theme.background.ignoresSafeArea())
+        .modifier(AttachmentInput(main: main))
         .sheet(isPresented: $main.historyOpen) {
             if let space = main.workspace { ArchiveView(main: main, space: space) }
         }
@@ -64,9 +65,10 @@ struct Content: View {
         .sheet(item: $main.geminiApproval) { preview in
             VStack(alignment: .leading, spacing: 14) {
                 Text("Отправить в " + preview.model.title + "?").font(.title2.bold())
-                Text("Текст ниже передаётся Google. Он содержит текущую реплику и контекст предыдущих сообщений. Free tier может использовать их для улучшения моделей. Проверьте отсутствие личных данных и секретов.")
+                Text("Google получит текст запроса с историей и выбранные вложения. Нажмите на вложение для проверки содержимого. Free tier может использовать их для улучшения моделей. Проверьте отсутствие личных данных и секретов.")
                     .foregroundStyle(Theme.secondary)
                 ScrollView {
+                    AttachmentStrip(files: preview.files)
                     Text(verbatim: preview.prompt).font(.callout.monospaced())
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 350).padding(10).background(Theme.panel)
@@ -151,7 +153,7 @@ struct Content: View {
             }.menuStyle(.borderlessButton).fixedSize().disabled(main.locked || main.confidential).help("Выбрать модель")
             Button { chat.draft = "/помощь"; send() } label: { Image(systemName: "questionmark") }
                 .buttonStyle(RoundButton()).help("Примеры диалогов и команд MAIN")
-                .disabled(main.locked || !chat.draft.isEmpty).accessibilityLabel("Команды")
+                .disabled(main.locked || chat.hasDraft).accessibilityLabel("Команды")
             Button {
                 main.selectedDialogue = nil
                 main.archiveMessage = nil
@@ -162,7 +164,7 @@ struct Content: View {
                 .accessibilityLabel("Сохранённые диалоги")
             Button { main.newChat = true } label: { Image(systemName: "square.and.pencil") }
                 .buttonStyle(RoundButton()).help("Новый диалог (⌘N)")
-                .keyboardShortcut("n").disabled(main.locked || (chat.exchanges.isEmpty && chat.draft.isEmpty))
+                .keyboardShortcut("n").disabled(main.locked || (chat.exchanges.isEmpty && !chat.hasDraft))
             Button { main.openSettings() } label: { Image(systemName: "slider.horizontal.3") }
                 .buttonStyle(RoundButton()).disabled(main.locked).help("Модели и голос (⌘,)")
         }.padding(.leading, 86).padding(.trailing, 22).frame(height: 58)
@@ -200,7 +202,7 @@ struct Content: View {
         case .local: return "Модель работает на этом Mac. Переписка остаётся здесь."
         case .demo: return "Демо без ИИ. Ответы подготовлены заранее."
         case .cloud: return "Запросы отправляются в OpenAI и используют лимит ChatGPT."
-        case .gemini: return "Диалог через Gemini. Только введённый текст и до четырёх предыдущих реплик; личная память не передаётся."
+        case .gemini: return "Gemini получит вопрос, выбранные вложения и до четырёх предыдущих пар реплик. Личная память не передаётся."
         }
     }
 
@@ -215,7 +217,7 @@ struct Content: View {
             }.padding(.horizontal, 15).frame(height: 38)
                 .background(Theme.panel, in: Capsule())
                 .overlay(Capsule().stroke(Theme.stroke))
-        }.buttonStyle(.plain).disabled(main.locked || main.voice.preview)
+        }.buttonStyle(.plain).disabled(main.locked || main.voice.preview || chat.hasDraft)
     }
 
     // Support emphasis only. Do not interpret links, images, HTML or other
@@ -238,6 +240,7 @@ struct Content: View {
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(chat.exchanges) { item in
                         VStack(alignment: .leading, spacing: 20) {
+                            AttachmentStrip(files: item.attachments)
                             Text(verbatim: item.prompt).textSelection(.enabled).padding(.horizontal, 17).padding(.vertical, 12)
                                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
                                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 45)
@@ -306,7 +309,11 @@ struct Content: View {
                                         Label(error.message, systemImage: error == .cancelled ? "stop.circle" : "exclamationmark.triangle")
                                             .foregroundStyle(Theme.warning).font(.callout)
                                         if !main.locked {
-                                            Button("Вернуть в поле ввода") { chat.draft = item.prompt; focused = true }
+                                            Button("Вернуть в поле ввода") {
+                                                chat.draft = item.prompt
+                                                chat.attachments = item.attachments
+                                                focused = true
+                                            }.disabled(chat.hasDraft)
                                                 .buttonStyle(.link).font(.callout)
                                         }
                                     }
@@ -336,7 +343,19 @@ struct Content: View {
                         .buttonStyle(.link).help(main.fallback ?? "")
                 }
             }.font(.caption).foregroundStyle(main.confidential ? Theme.accent : Theme.secondary)
-            HStack(alignment: .bottom, spacing: 10) {
+            AttachmentStrip(files: chat.attachments) { id in
+                chat.attachments.removeAll { $0.id == id }
+            }.disabled(main.locked)
+            if let issue = main.fileIssue {
+                Text(issue.rawValue).font(.caption).foregroundStyle(Theme.warning)
+            } else if !chat.attachments.isEmpty {
+                Text("После отправки · " + main.mode.rawValue + " · изображения и текст документов")
+                    .font(.caption).foregroundStyle(Theme.accent)
+            }
+            HStack(alignment: .bottom, spacing: 9) {
+                Button { main.chooseFiles() } label: { Image(systemName: "paperclip") }
+                    .buttonStyle(RoundButton()).disabled(main.locked)
+                    .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
                     .disabled(main.voice.capturing)
@@ -347,7 +366,7 @@ struct Content: View {
                         return .handled
                     }
                 VoiceControls(main: main)
-                if main.extraction != nil || chat.streaming || main.voice.phase != .idle {
+                if main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
                     Button { main.interrupt() } label: {
                         Image(systemName: main.voice.capturing ? "xmark" : "stop.fill")
                     }
@@ -355,7 +374,7 @@ struct Content: View {
                     .help("Остановить и отменить (Esc)").accessibilityLabel("Остановить и отменить")
                 }
                 if main.extraction == nil && !chat.streaming && !main.voice.capturing {
-                    if main.mode != .demo && main.mode != .gemini && !chat.draft.isEmpty && !CandidateReader.readOnly(chat.draft) {
+                    if chat.attachments.isEmpty && main.mode != .demo && main.mode != .gemini && chat.hasDraft && !CandidateReader.readOnly(chat.draft) {
                         Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
                             .buttonStyle(.plain).foregroundStyle(Theme.accent)
                             .disabled(!chat.canSend || main.locked || main.workspace == nil)
@@ -381,7 +400,7 @@ struct Content: View {
                     Text("Сократите сообщение до 4 000 символов").foregroundStyle(Theme.warning)
                 } else if PersonalContext.candidateQuery(chat.draft) != nil {
                     Text("Поиск карточек · без модели")
-                } else if main.mode != .demo && main.mode != .gemini && chat.canSend && CandidateReader.likely(chat.draft) {
+                } else if chat.attachments.isEmpty && main.mode != .demo && main.mode != .gemini && chat.canSend && CandidateReader.likely(chat.draft) {
                     Text(main.mode == .cloud ? "Предложение записи · один запрос ChatGPT" : "Предложение записи · локальная модель")
                 } else if main.mode == .cloud {
                     Text(main.plan.confirmed ? "План ChatGPT" : "ChatGPT · требуется настройка")
@@ -396,7 +415,7 @@ struct Content: View {
                 } else if main.mode == .demo {
                     Text("Демо без ИИ")
                     Button("Проверить ошибку") { chat.draft = "/ошибка"; send() }
-                        .buttonStyle(.link).disabled(main.locked || !chat.draft.isEmpty)
+                        .buttonStyle(.link).disabled(main.locked || chat.hasDraft)
                 } else {
                     Label("На этом Mac · /поиск слова · /сверить #номер", systemImage: "lock")
                 }

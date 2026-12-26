@@ -38,6 +38,16 @@ package enum PersonalContext {
     static func explicitRecall(_ input: String) -> Bool { false }
 }
 """)
+    # Media import and resizing rely on macOS ImageIO/PDFKit. Only the
+    # empty attachment path is exercised here; native AttachmentTests
+    # validate real files, payloads and approval binding.
+    (work/'core/Attachment.swift').write_text('''import Foundation
+package struct Attachment: Equatable, Sendable {
+    let image: Data? = nil
+    let text: String? = nil
+    static func check(_ files: [Self], for mode: Mode, question: String) -> String? { files.isEmpty ? nil : "unsupported portable fixture" }
+}
+''')
     (work/'Package.swift').write_text('''// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name:"PortableGemini", targets:[.target(name:"MainCore",path:"core"),
