@@ -3,6 +3,7 @@ import MainCore
 
 struct ProviderSettings: View {
     @Bindable var main: Client
+    @State private var geminiOpen = false
     private var plan: PlanProvider { main.plan }
 
     var body: some View {
@@ -40,12 +41,19 @@ struct ProviderSettings: View {
             }
             if let notice = main.notice { Text(notice).foregroundStyle(Theme.accent) }
             Divider()
+            if !main.inLab && !main.confidential {
+                Button("Gemini · экспериментальные модели…") { geminiOpen = true }
+                    .disabled(main.locked)
+                Text("Отдельные вымышленные тесты. Не изменяет основной провайдер и не использует сведения MAIN.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            }
             Text("По умолчанию переписка временная. Сохранённые вручную диалоги доступны на этом Mac.")
                 .font(.callout).foregroundStyle(Theme.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(26).frame(width: 520).background(Theme.background)
         .interactiveDismissDisabled(main.busy)
+        .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
         .alert("Очистить текущий диалог?", isPresented: Binding(
             get: { main.pendingMode != nil }, set: { if !$0 { main.pendingMode = nil } }
         ), presenting: main.pendingMode) { choice in
