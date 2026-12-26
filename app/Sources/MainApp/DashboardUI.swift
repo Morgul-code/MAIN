@@ -152,3 +152,58 @@ struct DashboardSection: View {
         }
     }
 }
+
+// Keep the entire header (including blank space, counts and card padding)
+// a real accessible button; expanded controls are outside its hit target.
+struct FullWidthDisclosureStyle: DisclosureGroupStyle {
+    var cardColor: Color? = nil
+    var cardPadding: CGFloat = 12
+    var cornerRadius: CGFloat = 12
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 13)
+                        .accessibilityHidden(true)
+                    configuration.label
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, cardColor == nil ? 3 : cardPadding)
+                .padding(.vertical, cardColor == nil ? 5 : cardPadding)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DisclosureHeaderButtonStyle())
+            .accessibilityValue(configuration.isExpanded ? "Развёрнуто" : "Свёрнуто")
+            if configuration.isExpanded {
+                configuration.content
+                    .padding(.horizontal, cardColor == nil ? 0 : cardPadding)
+                    .padding(.bottom, cardColor == nil ? 0 : cardPadding)
+                    .disclosureGroupStyle(FullWidthDisclosureStyle())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if let cardColor {
+                RoundedRectangle(cornerRadius: cornerRadius).fill(cardColor)
+            }
+        }
+    }
+}
+
+private struct DisclosureHeaderButtonStyle: ButtonStyle {
+    @State private var hovered = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(Theme.accent.opacity(configuration.isPressed ? 0.15 : hovered ? 0.07 : 0))
+            }
+            .onHover { hovered = $0 }
+    }
+}

@@ -178,7 +178,7 @@ struct CalendarReadView: View {
                     catch { reader.notice(Client.describe(error)) }
                 }.disabled(!allowed || space.busy || reader.selection.count > 256)
             }
-        }.padding(9).background(Theme.rail, in: RoundedRectangle(cornerRadius: 9))
+        }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.rail, cardPadding: 9, cornerRadius: 9))
     }
 
     @ViewBuilder private func eventContent(_ page: CalendarReadPage) -> some View {

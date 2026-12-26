@@ -31,7 +31,7 @@ struct GoalReviewView: View {
                 Spacer(minLength: 0)
                 Text(String(review.goals.count)).foregroundStyle(Theme.secondary).font(.caption.monospacedDigit())
             }
-        }.padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 12, cornerRadius: 14))
     }
 
     private func goalCard(_ goal: GoalReview.Goal) -> some View {

@@ -33,13 +33,13 @@ struct PlanView: View {
                     planningIssues(agenda, records: visible)
                     FocusView(main: main)
                     DisclosureGroup("Нагрузка и свободное время") { PlanLoadView(agenda: agenda) }
-                        .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                        .disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 14))
                     GoalReviewView(main: main, panel: panel, space: space)
                     if Schedule.day(panel.date) == Schedule.day(.now) {
                         DisclosureGroup("Вечерняя сводка", isExpanded: $showEvening) {
                             Text(verbatim: Planner.evening(visible)).foregroundStyle(Theme.secondary).lineSpacing(5)
                                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
-                        }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                        }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 14))
                     }
                 }.frame(maxWidth: 1050, alignment: .leading).padding(22).frame(maxWidth: .infinity)
             }

@@ -145,7 +145,7 @@ struct GmailView: View {
                         .disabled(busy || !allowed)
                 }
             }.padding(.top, 8)
-        }.padding(9).background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+        }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 9, cornerRadius: 9))
     }
 
     private var selectedMessage: some View {

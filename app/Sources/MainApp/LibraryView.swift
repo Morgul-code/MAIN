@@ -697,7 +697,7 @@ struct LibraryView: View {
                             Spacer()
                             Text(group.title).foregroundStyle(group.outcome == .committed ? Theme.accent : Theme.signal)
                         }
-                    }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                    }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 14))
                 }
             }.padding(18)
         }

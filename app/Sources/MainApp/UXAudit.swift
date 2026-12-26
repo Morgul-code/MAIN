@@ -41,7 +41,8 @@ import MainDomain
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.appearance = NSAppearance(named: .darkAqua)
-            window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent))
+            window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent)
+                .disclosureGroupStyle(FullWidthDisclosureStyle()))
             window.center()
             window.makeKeyAndOrderFront(nil)
             func shot(_ name: String) async throws {

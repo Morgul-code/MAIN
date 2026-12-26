@@ -10,7 +10,8 @@ import Testing
         let ws = try lab.workspace(lab.server())
         let iso = ISO8601DateFormatter(), now = try #require(iso.date(from: "2026-12-26T10:15:00Z"))
         let source = "Ладно сохрани задачу сегодня нужно будет проверить эскиз перед встречей"
-        let receipt = try #require(ws.autoCreateSimpleTask(source, confidential: false, now: now))
+        let created = try ws.autoCreateSimpleTask(source, confidential: false, now: now)
+        let receipt = try #require(created)
         let saved = try #require(ws.record(receipt.target)?.current)
         #expect(saved.isTask && saved.text == "проверить эскиз перед встречей")
         #expect(saved.due == iso.date(from: "2026-12-26T20:59:00Z") && saved.booking == nil)

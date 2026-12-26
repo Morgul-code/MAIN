@@ -21,6 +21,7 @@ import MainDomain
             }
                 .frame(minWidth: 660, minHeight: 540)
                 .tint(Theme.accent)
+                .disclosureGroupStyle(FullWidthDisclosureStyle())
                 .preferredColorScheme(.dark)
                 .task { await main.launch() }
         }
