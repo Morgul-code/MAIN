@@ -49,6 +49,7 @@ private struct Replica: Codable {
     var history: [SavedDialogue]?
     var geminiModel: String?
     var geminiLoadSavedKey: Bool?
+    var geminiPreviewEverySend: Bool?
     var autoArchiveChat: Bool?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
@@ -155,6 +156,7 @@ private struct Replica: Codable {
     package var autoConnect: Bool { replica.autoConnect }
     package var preferredGeminiModel: GeminiProbe.Model { replica.geminiModel.flatMap(GeminiProbe.Model.init(rawValue:)) ?? .lite }
     package var geminiLoadSavedKey: Bool { replica.geminiLoadSavedKey ?? false }
+    package var geminiPreviewEverySend: Bool { replica.geminiPreviewEverySend ?? false }
     package var autoArchiveChat: Bool { replica.autoArchiveChat ?? false }
     package var lastSync: Date? { replica.lastSync }
     package var queue: [PendingWrite] { replica.pending }
@@ -186,6 +188,13 @@ private struct Replica: Codable {
         var copy = replica
         copy.geminiModel = model.rawValue
         copy.geminiLoadSavedKey = loadKey
+        try persist(copy)
+    }
+
+    package func setGeminiPreviewEverySend(_ enabled: Bool) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        copy.geminiPreviewEverySend = enabled
         try persist(copy)
     }
 

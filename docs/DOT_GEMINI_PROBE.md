@@ -215,3 +215,17 @@ Public build tests use ad hoc mode; explicitly selected local certificate
 builds pin and verify the designated requirement. Actual repeated Keychain
 prompts must be evaluated on the owner's Mac after the new profile's first
 authorization; do not conclude that stable signing alone solved them.
+
+
+### Owner-directed adjustment: less intrusive normal conversation
+
+After testing the review sheet, the owner requested no repeated warning
+after every message. The ordinary Send/Return button now authorizes the
+exact prepared request within a session explicitly consented to at setup.
+The full review remains available through the eye icon; an optional
+per-message review toggle in Settings persists on the local profile and
+defaults off. Key/model/session and payload binding, one-use approval,
+no automatic transmission of local memory, no automatic retries and
+Free-tier handling are unchanged. This adjusts the independent audit's
+mandatory-review criterion at the owner's request, not the storage or
+personal-data acceptance gate.

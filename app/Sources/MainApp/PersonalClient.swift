@@ -170,7 +170,17 @@ import Observation
         case .chat:
             guard !confidential || mode == .local else { return }
             if mode == .gemini {
-                do { geminiApproval = try chat.prepareGemini() }
+                do {
+                    let prepared = try chat.prepareGemini()
+                    if geminiPreviewEverySend { geminiApproval = prepared }
+                    else {
+                        // Explicit Send/Return in an already consented Gemini
+                        // session is the authorization for this exact payload.
+                        // No background send, no memory and no stale approval.
+                        try chat.approveGemini(prepared)
+                        sendQuestion(.empty)
+                    }
+                }
                 catch { problem = .safe(error); actionMessage = Failure.safe(error).message }
                 return
             }
@@ -252,6 +262,17 @@ import Observation
                 } else { chat.localReply(prompt, Client.describe(error)) }
             }
         }
+    }
+
+    func previewGeminiDraft() {
+        guard !locked, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
+        let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var check = conversation
+        guard case .chat = check.interpret(question, records: workspace?.records ?? [], confidential: confidential) else {
+            actionMessage = "Это локальная команда MAIN; она не отправляется Gemini."; return
+        }
+        do { geminiApproval = try chat.prepareGemini() }
+        catch { actionMessage = Failure.safe(error).message }
     }
 
     func cancelGeminiApproval() {

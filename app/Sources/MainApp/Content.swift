@@ -244,9 +244,6 @@ struct Content: View {
                                     if let proof = item.receipt {
                                         Label(proof.label, systemImage: "checkmark.seal.fill")
                                             .font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
-                                    } else if !item.localOperation {
-                                        Text("Действия в этом ответе не выполнялись")
-                                            .font(.caption).foregroundStyle(Theme.secondary)
                                     }
                                     if let coverage = item.searchCoverage {
                                         Label(coverage.label, systemImage: coverage == .hybrid ? "magnifyingglass" : "exclamationmark.triangle")
@@ -350,6 +347,12 @@ struct Content: View {
                             .disabled(!chat.canSend || main.locked || main.workspace == nil)
                             .help(main.mode == .cloud ? "Предложить запись или задачу · один запрос ChatGPT" : "Разобрать реплику с локальной моделью")
                             .accessibilityLabel("Предложить запись или задачу")
+                    }
+                    if main.mode == .gemini && chat.canSend {
+                        Button { main.previewGeminiDraft() } label: { Image(systemName: "eye") }
+                            .buttonStyle(.plain).foregroundStyle(Theme.secondary)
+                            .disabled(main.locked).help("Посмотреть точный запрос Gemini перед отправкой")
+                            .accessibilityLabel("Просмотреть запрос Gemini")
                     }
                     Button { send() } label: { Image(systemName: "arrow.up").bold() }
                         .buttonStyle(RoundButton(highlighted: true)).opacity(main.canSubmit ? 1 : 0.4)

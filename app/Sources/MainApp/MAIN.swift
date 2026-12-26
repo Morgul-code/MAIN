@@ -81,6 +81,7 @@ import MainDomain
     private var actions = LocalAction(directory: Bundle.main.bundleURL.deletingLastPathComponent()
         .appendingPathComponent("private"))
     var geminiApproval: GeminiChatProvider.Prepared?
+    var geminiPreviewEverySend: Bool { workspace?.geminiPreviewEverySend ?? false }
     var pendingMode: Mode?
     var pendingTemporary = false
     var authorizing = false
@@ -123,10 +124,7 @@ import MainDomain
             do {
                 let keys = try profileNamespace.openKeys()
                 try await openWorkspace(at: root, keys: keys)
-                let old = root.deletingLastPathComponent().appendingPathComponent("m1-lab")
-                if FileManager.default.fileExists(atPath: old.path) {
-                    actionMessage = "Отдельный локальный профиль MAIN. Старый профиль сохранён без изменений."
-                }
+
             } catch { memoryIssue = Client.describe(error) }
         }
         if CommandLine.arguments.contains("--connect") {
@@ -227,6 +225,12 @@ import MainDomain
                 try workspace.setGeminiPreferences(model: model, loadKey: workspace.geminiLoadSavedKey)
             }
         } catch { memoryIssue = Client.describe(error) }
+    }
+
+    func setGeminiPreviewEverySend(_ enabled: Bool) {
+        guard !locked, !inLab, !confidential, let workspace else { return }
+        do { try workspace.setGeminiPreviewEverySend(enabled) }
+        catch { memoryIssue = Client.describe(error) }
     }
 
     func setGeminiLoadKey(_ enabled: Bool) {

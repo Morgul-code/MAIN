@@ -126,11 +126,16 @@ struct ProviderSettings: View {
                 )).help("Только локальная Связка ключей. Разрешение на Free tier нужно на каждый новый сеанс. Никаких запросов при запуске.")
             }
             if let geminiNotice { Text(geminiNotice).font(.caption).foregroundStyle(Theme.secondary) }
-            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. В запрос попадут ваш текст и до четырёх предыдущих пар реплик этого чата. Память, файлы, почта, календарь и записи MAIN не передаются. Приложение не может проверить биллинг.")
+            Text("Google может использовать данные Free tier для улучшения моделей. Вводите только вымышленные или неперсональные данные. Нажимая «Отправить», вы передаёте свой текст и до четырёх предыдущих пар реплик этого чата. Память, файлы, почта, календарь и записи MAIN не передаются. Приложение не может проверить биллинг.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Toggle("Подтверждаю Free tier без биллинга и разрешаю этот сеанс чата", isOn: Binding(
                 get: { main.gemini.confirmed }, set: main.gemini.allowFree
             )).disabled(!main.gemini.hasKey)
+            if main.workspace != nil {
+                Toggle("Показывать полный запрос перед каждой отправкой", isOn: Binding(
+                    get: { main.geminiPreviewEverySend }, set: main.setGeminiPreviewEverySend
+                )).help("Можно выключить: обычная кнопка отправки подтверждает запрос в согласованном сеансе. Просмотр по кнопке с глазом остаётся доступен.")
+            }
             Link("Проверить ключ и тариф в Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/api-keys")!)
         }.disabled(main.locked || main.confidential || main.inLab)
     }

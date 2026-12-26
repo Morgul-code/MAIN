@@ -78,3 +78,10 @@ restart, encrypted storage, local modules, backup and restoration using an
 isolated synthetic profile. Report practical release blockers rather than
 repeat the retrieval study. The owner can test ordinary nonpersonal chat
 while that audit runs.
+
+Owner's 16:24 feedback: repeated Gemini approval modals make daily chat
+unusable. He explicitly prefers ordinary send in the authorized session,
+with the exact outgoing review optionally available via an eye button or
+mandatory-review toggle. The one-use approval is still bound to the exact
+request. This changes the earlier consent UX criterion with the owner;
+private data admission and automatic memory prohibition remain unchanged.
