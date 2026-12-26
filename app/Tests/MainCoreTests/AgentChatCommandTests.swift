@@ -81,6 +81,18 @@ struct AgentChatCommandTests {
         #expect(Conversation.blocksRemote("/изображение"))
     }
 
+    @Test func cloudCompletionRequiresOneLiteralNonpersonalTitle() {
+        let goal = "Заверши задачу «Проверить макет»"
+        #expect(AgentRemoteChatCommand.goal("/облачный-агент: " + goal) == goal)
+        #expect(AgentRemoteChatCommand.completionTitle(goal) == "Проверить макет")
+        #expect(AgentRemoteChatCommand.completionTitle("Закрой задачу Проверить макет") == "Проверить макет")
+        for value in ["Заверши задачи", "Заверши задачу #001", "Заверши задачу Эскиз; создай проект",
+                      "Заверши задачу Эскиз и создай задачу Образец", "Заверши задачу «Эскиз» и закрой задачу Образец"] {
+            #expect(AgentRemoteChatCommand.goal("/облачный-агент: " + value) == nil)
+        }
+        #expect(AgentRemoteChatCommand.goal("/облачный-агент: Заверши задачу в Todoist") == nil)
+    }
+
     @Test func malformedExplicitCommandsDoNotReachRemote() {
         for text in ["/автопилот", "/автопилот token: fixture_secret_value", "/автопилот " + String(repeating: "а", count: 1201)] {
             #expect(AgentChatCommand.matches(text))

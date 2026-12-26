@@ -15,7 +15,10 @@ import Foundation
          model: String, now: Date = .now) throws {
         guard request.route == .remoteProposalOnly, request.maxSteps == 1,
               request.exactStandingWrites.isEmpty, !request.allowStandingMemory,
-              request.tools.isSubset(of: [.createTask, .createProject, .finish]),
+              request.tools.isSubset(of: [.createTask, .createProject, .completeTask, .finish]),
+              (!request.tools.contains(.completeTask) || (request.tools == [.completeTask, .finish] &&
+                  AgentRemoteChatCommand.completionTitle(request.goal) != nil &&
+                  AgentRemoteChatCommand.goal("/облачный-агент: " + request.goal) == request.goal)),
               AgentMissionModelContract.remoteInput(request.goal) == request.goal,
               providerMode == .cloud || providerMode == .gemini else { throw Failure.denied }
         self.request = request; self.providerMode = providerMode; self.session = session
@@ -48,6 +51,7 @@ import Foundation
         Доступные действия: \(request.tools.map(\.rawValue).sorted().joined(separator: ", ")).
         Верни один JSON-объект с двумя строковыми полями: tool, title.
         create_task/create_project: title — точное краткое название; выбирай только если этого требует цель.
+        \(request.tools.contains(.completeTask) ? "complete_task: title — точное название, дословно указанное владельцем без внешних кавычек, не подбирай другое." : "")
         finish: title обязательно пустая строка. Выбирай finish при отсутствии подходящего действия.
         Не возвращай советы, утверждения о выполнении, дополнительные ключи, ID, файлы, команды, ссылки или личные данные.
         """
@@ -68,6 +72,9 @@ import Foundation
         if raw.range(of: finish, options: .regularExpression) != nil { return #"{"tool":"finish"}"# }
         let action = try AgentLoopContract.parse(raw, request: request)
         guard action.tool.writes, let title = action.argument else { throw Failure.input }
+        if action.tool == .completeTask {
+            guard title == AgentRemoteChatCommand.completionTitle(request.goal) else { throw Failure.denied }
+        }
         struct Output: Encodable { let tool, title: String }
         return String(decoding: try JSONEncoder().encode(Output(tool: action.tool.rawValue, title: title)), as: UTF8.self)
     }

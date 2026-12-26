@@ -34,6 +34,33 @@ import Testing
         #expect(http.sent.count == 2)
     }
 
+    @Test func planCompletionUsesSameExactTitleAndDoesNotReturnDifferentTarget() async throws {
+        let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
+        try p.restore(); p.allowIncludedUsage(true)
+        try http.catalog(); try await p.loadModels()
+        let r = try AgentLoopRequest(scope: UUID(), goal: "Заверши задачу «Проверить макет»",
+             route: .remoteProposalOnly, tools: [.completeTask, .readTasks], remoteGoalReviewed: true)
+        let proposal = try p.prepareAgentLoop(r)
+        let output = #"{"tool":"complete_task","title":"Проверить макет"}"#
+        let delta = try JSONSerialization.data(withJSONObject: ["type":"response.output_text.delta","delta":output])
+        http.linesToSend = ["data: " + String(decoding:delta, as:UTF8.self), #"data: {"type":"response.completed"}"#]
+        let result = try await p.proposeAgentLoop(proposal, valid: { true }, authorizeDispatch: { true })
+        #expect(try AgentLoopContract.parse(result, request: r) == .completeTask(title: "Проверить макет"))
+        let data = try #require(http.sent.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with:data) as? [String: Any])
+        let payload = try proposal.payload()
+        #expect((json["input"] as? [[String:String]]) == [["role":"user","content":payload]])
+        #expect(!String(decoding:data,as:UTF8.self).contains("read_tasks"))
+        let second = try p.prepareAgentLoop(r)
+        let wrong = #"{"tool":"complete_task","title":"Другой макет"}"#
+        let bad = try JSONSerialization.data(withJSONObject: ["type":"response.output_text.delta","delta":wrong])
+        http.linesToSend = ["data: " + String(decoding:bad, as:UTF8.self), #"data: {"type":"response.completed"}"#]
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(second, valid: { true }, authorizeDispatch: { true })
+        }
+        #expect(http.sent.count == 3)
+    }
+
     @Test func revokedDispatchAndRefusalCannotReturnProposal() async throws {
         let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
         try p.restore(); p.allowIncludedUsage(true)

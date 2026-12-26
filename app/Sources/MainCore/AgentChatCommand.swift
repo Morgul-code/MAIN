@@ -73,10 +73,36 @@ package struct AgentChatCommand: Equatable, Sendable {
 package enum AgentRemoteChatCommand {
     private static let lead = #"(?i)^\s*(?:/облачный-агент|/cloud-agent|облачный\s+агент)(?:\b|$)[\s:,-]*"#
     package static func matches(_ text: String) -> Bool { text.range(of: lead, options: .regularExpression) != nil }
+    /// One explicitly named existing task; only the owner-provided title
+    /// may be echoed by the cloud proposal. No discovery or local search is
+    /// necessary before the owner has reviewed the outbound goal.
+    package static func matchesCompletion(_ goal: String) -> Bool {
+        goal.range(of: #"(?i)^\s*(?:заверши|закрой|отметь выполненной)\b"#, options: .regularExpression) != nil
+    }
+    package static func completionTitle(_ goal: String) -> String? {
+        let pattern = #"(?i)^\s*(?:заверши|закрой|отметь выполненной)\s+задачу\s+([^\n]{2,180})$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)),
+              let range = Range(match.range(at: 1), in: goal) else { return nil }
+        var title = String(goal[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.hasPrefix("«") && title.hasSuffix("»") || title.hasPrefix("\"") && title.hasSuffix("\"") {
+            title = String(title.dropFirst().dropLast())
+        }
+        guard (2...180).contains(title.count), title == title.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.contains("«"), !title.contains("»"), !title.contains("\""),
+              !title.hasPrefix("#"), !title.hasPrefix("/"), !title.contains(";"),
+              title.range(of: #"(?i)\b(?:и|затем|потом)\s+(?:создай|добавь|заверши|закрой|удали|отправь|переименуй|запиши)\b"#, options: .regularExpression) == nil,
+              title.range(of: #"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#, options: .regularExpression) == nil,
+              !title.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              AgentMissionModelContract.remoteInput(title) == title else { return nil }
+        return title
+    }
+
     package static func goal(_ text: String) -> String? {
         guard let range = text.range(of: lead, options: .regularExpression) else { return nil }
         let goal = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard AgentMissionModelContract.remoteInput(goal) == goal,
+              !matchesCompletion(goal) || completionTitle(goal) != nil,
               goal.range(of: #"(?i)\b(?:gmail|todoist|календар\w*|почт\w*|памят\w*|файл\w*|личн\w*)\b"#, options: .regularExpression) == nil
         else { return nil }
         return goal

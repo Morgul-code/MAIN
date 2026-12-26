@@ -114,6 +114,37 @@ import Testing
         #expect(try await p.proposeAgentLoop(preview, valid: { true }, authorizeDispatch: { true }) == #"{"tool":"finish"}"#)
     }
 
+    @Test func remoteCompletionEchoesExactOwnerTitleWithoutReadingOrDispatchingOtherTools() async throws {
+        let http = RemoteProposalHTTP(), p = try provider(http)
+        let goal = "Заверши задачу «Проверить макет»"
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal, route: .remoteProposalOnly,
+                                           tools: [.completeTask, .readTasks, .finish], remoteGoalReviewed: true)
+        http.output = #"{"tool":"complete_task","title":"Проверить макет"}"#
+        let preview = try p.prepareAgentLoop(request)
+        let raw = try await p.proposeAgentLoop(preview, valid: { true }, authorizeDispatch: { true })
+        #expect(try AgentLoopContract.parse(raw, request: request) == .completeTask(title: "Проверить макет"))
+        #expect(http.sent.count == 1)
+        let body = try #require(http.sent[0].httpBody)
+        let rawBody = String(decoding: body, as: UTF8.self)
+        #expect(!rawBody.contains("read_tasks") && !rawBody.contains(request.scope.uuidString))
+        for bad in [#"{"tool":"complete_task","title":"Проверить другой макет"}"#,
+                    #"{"tool":"create_task","title":"Проверить макет"}"#,
+                    #"{"tool":"read_tasks"}"#,
+                    #"{"tool":"complete_task","title":"Проверить макет","id":"001"}"#] {
+            http.output = bad
+            let once = try p.prepareAgentLoop(request)
+            await #expect(throws: (any Error).self) {
+                _ = try await p.proposeAgentLoop(once, valid: { true }, authorizeDispatch: { true })
+            }
+        }
+        let mixed = try AgentLoopRequest(scope: UUID(), goal: goal, route: .remoteProposalOnly,
+                                         tools: [.completeTask, .createTask], remoteGoalReviewed: true)
+        #expect(throws: Failure.denied) { _ = try p.prepareAgentLoop(mixed) }
+        let vague = try AgentLoopRequest(scope: UUID(), goal: "Заверши задачи", route: .remoteProposalOnly,
+                                         tools: [.completeTask], remoteGoalReviewed: true)
+        #expect(throws: Failure.denied) { _ = try p.prepareAgentLoop(vague) }
+    }
+
     @Test func noRetryAfterQuotaOrConsentRevocationDuringRequest() async throws {
         let http = RemoteProposalHTTP(), p = try provider(http), r = try request()
         http.status = 429
