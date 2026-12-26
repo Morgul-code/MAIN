@@ -128,13 +128,45 @@ private actor AgentChatOfflineServer: ServerConnection {
         let root = URL.temporaryDirectory.appendingPathComponent("main-agent-chat-denied-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let space = try fixture(main, directory: root)
+        // A daily plan now obtains a confirmed read-only snapshot before
+        // asking the model. Seed an actual accessible, overdue device task
+        // so this test reaches the malicious model response, not the
+        // earlier fail-closed "no confirmed snapshot" branch.
+        var existing = Draft("Проверить синтетический образец", kind: .task)
+        existing.sensitivity = .device; existing.localContext = true
+        existing.due = Date().addingTimeInterval(-60)
+        let card = try space.propose(.init(.createTask, data: existing))
+        _ = try await space.confirm(card)
+        let original = space.records
+        try space.setAgentPreferences(autoCreate: true, localContext: true)
+        main.chat.draft = "Спланируй мой день"
+        main.submit()
+        let work = try #require(main.agentChatTask)
+        await work.value
+        #expect(space.records == original && original.count == 1 && main.agentChatReview.pending == nil)
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 0") == true)
+        #expect(transport.payloads.count == 1)
+        let actual = try #require(transport.payloads.first)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(actual.utf8)) as? [String: Any])
+        let messages = try #require(json["messages"] as? [[String: String]])
+        #expect(messages.last?["content"]?.contains(existing.text) == true)
+        #expect(main.chat.exchanges.last?.answer.contains("неподдерживаемое действие") == true)
+    }
+
+    @Test func emptyUnconfirmedDayStopsBeforeModelAndDoesNotInventFreeTime() async throws {
+        let transport = AgentChatFixtureTransport([#"{"tool":"create_task","title":"Незапрошенная запись"}"#])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-agent-day-unconfirmed-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
         try space.setAgentPreferences(autoCreate: true, localContext: true)
         main.chat.draft = "Спланируй мой день"
         main.submit()
         let work = try #require(main.agentChatTask)
         await work.value
         #expect(space.records.isEmpty && main.agentChatReview.pending == nil)
+        #expect(transport.payloads.isEmpty)
         #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 0") == true)
-        #expect(transport.payloads.count == 1)
+        #expect(main.chat.exchanges.last?.answer.contains("Инструмент недоступен") == true)
     }
 }

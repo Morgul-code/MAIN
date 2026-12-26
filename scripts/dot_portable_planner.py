@@ -22,15 +22,11 @@ def prepare(work):
     # fixture skips cryptographic approvals and persistence by design.
     fixture = work / 'tests/Examples.swift'
     content = fixture.read_text()
-    old = """        state.records = try entries.enumerated().map { i,d in
-            try d.validate()
-            return Record.portableFixture(owner: owner, now: now, index: i, draft: d)
-        }"""
-    new = """        for (i,d) in entries.enumerated() {
-            try d.validate()
-            try Schedule.validate(.init(d.isTask ? .createTask : .remember, data: d), records: state.records, now: now)
-            state.records.append(Record.portableFixture(owner: owner, now: now, index: i, draft: d))
-        }"""
+    old = """        try draft.validate()
+        state.records.append(Record.portableFixture(owner: owner, now: now, index: state.records.count, draft: draft))"""
+    new = """        try draft.validate()
+        try Schedule.validate(.init(draft.isTask ? .createTask : .remember, data: draft), records: state.records, now: now)
+        state.records.append(Record.portableFixture(owner: owner, now: now, index: state.records.count, draft: draft))"""
     assert old in content, 'Review changed fixture'
     fixture.write_text(content.replace(old, new))
     case = portable.between((TESTS / 'PlanningTests.swift').read_text(),
