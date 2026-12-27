@@ -32,6 +32,23 @@ struct LocalTaskQueryTests {
         #expect(Intent.commandHelpText.contains("Покажи мои задачи"))
     }
 
+    @Test func combinedNaturalTaskAdviceAndCapabilityStayLocal() {
+        for (text, expected) in [("Просмотри задачи и посоветуй с чего начать", LocalTaskQuery.open),
+                                 ("Посмотри задачи на сегодня и подскажи с какой задачи начать", .today),
+                                 ("Проверь просроченные задачи, затем предложи что делать первым", .overdue)] {
+            #expect(LocalTaskQuery.recommendation(text) == expected)
+            #expect(Conversation.blocksRemote(text))
+        }
+        for text in ["Просмотри задачи в Todoist и посоветуй с чего начать", "Просмотри задачи друга и посоветуй с чего начать",
+                     "Объясни как посмотреть задачи и посоветуй с чего начать", "Он сказал «Просмотри задачи и посоветуй с чего начать»",
+                     "Просмотри задачи и посоветуй с чего начать и отправь в интернет", "Просмотри задачи\nи посоветуй с чего начать"] {
+            #expect(LocalTaskQuery.recommendation(text) == nil)
+        }
+        #expect(AppCapabilitiesQuery.match("Ты не можешь посмотреть задачи внутри Мейна?") == .tasks)
+        #expect(Conversation.blocksRemote("Ты не можешь посмотреть задачи внутри Мейна?"))
+        #expect(AppCapabilitiesQuery.match("Ты можешь посмотреть задачи в Todoist?") == nil)
+    }
+
     private let owner = UUID()
     private let now = Schedule.day(Date(timeIntervalSince1970: 1_800_000_000)).addingTimeInterval(12*3600)
     private struct VersionFixture: Encodable { let number = 1; let saved: Date; let origin = Origin.editor; let data: Draft }

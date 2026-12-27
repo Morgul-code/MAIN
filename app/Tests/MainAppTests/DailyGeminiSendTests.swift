@@ -482,6 +482,35 @@ private actor DailyGeminiOfflineServer: ServerConnection {
         #expect(!main.newChat && !main.chat.hasDraft && main.temporaryArchive.isEmpty)
     }
 
+    @Test func directNaturalTaskRecommendationAndCapabilityDoNotUseGemini() async throws {
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-task-advice-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: DailyGeminiOfflineServer())
+        main.workspace = space
+        var task = Draft("Синтетическое упражнение", kind: .task)
+        task.sensitivity = .device; task.due = Date().addingTimeInterval(-3600)
+        _ = try await space.confirm(space.propose(.init(.createTask, data: task)))
+        try provider.configure(key: "fixture-credential")
+        main.chat.reset(to: provider)
+        main.chat.draft = "Просмотри задачи и посоветуй с чего начать"
+        #expect(main.canSubmit && !provider.confirmed)
+        main.submit()
+        let answer = try #require(main.chat.exchanges.last)
+        #expect(answer.localOperation && answer.answer.contains("Я бы начал с") && answer.answer.contains(task.text))
+        #expect(main.localTaskNavigation != nil && transport.requests.isEmpty && main.chat.ordinaryContext().isEmpty)
+        main.chat.draft = "Ты не можешь посмотреть задачи внутри Мейна?"
+        main.submit()
+        #expect(main.chat.exchanges.last?.answer.contains("Могу читать доступные локальные задачи") == true && transport.requests.isEmpty)
+        var grants = space.grants; grants.tasks = false
+        try space.allow(grants)
+        main.chat.draft = "Просмотри задачи и посоветуй с чего начать"
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true && main.chat.exchanges.last?.answer.contains("недоступны") == true)
+        #expect(main.chat.exchanges.last?.answer.contains(task.text) == false && transport.requests.isEmpty)
+    }
+
     @Test func localTaskListFollowupsUseLiveWorkspaceNotGemini() async throws {
         let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
         let main = Client(gemini: provider)

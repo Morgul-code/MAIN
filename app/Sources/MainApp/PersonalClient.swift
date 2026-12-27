@@ -171,7 +171,7 @@ struct LocalTaskNavigation {
               chat.draft.count <= 4000 else { return false }
         if chat.reviewedContextDraft != nil { return chat.canSend && !confidential && !inLab && chat.attachments.isEmpty }
         if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
-        if AgentRemoteChatCommand.matches(chat.draft) || AgentImageChatCommand.matches(chat.draft) || usesAgentChat(chat.draft) || AgentServiceWriteIngress.matchesCompletion(chat.draft) || AgentServiceReadRequest.parse(chat.draft) != nil || AppCapabilitiesQuery.match(chat.draft) != nil || AttentionDigest.matches(chat.draft) || AgentProjectReadIntent.matches(chat.draft) || AgentProjectReadIntent.matchesFile(chat.draft) || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if AgentRemoteChatCommand.matches(chat.draft) || AgentImageChatCommand.matches(chat.draft) || usesAgentChat(chat.draft) || AgentServiceWriteIngress.matchesCompletion(chat.draft) || AgentServiceReadRequest.parse(chat.draft) != nil || AppCapabilitiesQuery.match(chat.draft) != nil || AttentionDigest.matches(chat.draft) || AgentProjectReadIntent.matches(chat.draft) || AgentProjectReadIntent.matchesFile(chat.draft) || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || LocalTaskQuery.recommendation(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -195,7 +195,7 @@ struct LocalTaskNavigation {
         let memoryAccess = workspace?.grants.memory == true
         var lines = ["Я работаю через инструменты приложения MAIN, а не напрямую через файлы или системную базу."]
         if query != .files {
-            lines.append(taskAccess ? "Могу создавать локальные задачи, менять название и срок, завершать задачи и создавать проект через поручение. Изменения проверяет MAIN. Для нескольких действий напиши «Выполни поручение: …». Для локального агентного цикла — «Автопилот: …» или «Спланируй мой день»." : "Доступ к задачам сейчас недоступен или выключен в разрешениях MAIN.")
+            lines.append(taskAccess ? "Могу читать доступные локальные задачи и рекомендовать первую: «Просмотри задачи и посоветуй с чего начать». Могу создавать локальные задачи, менять название и срок, завершать задачи и создавать проект через поручение. Изменения проверяет MAIN. Для нескольких действий напиши «Выполни поручение: …». Для локального агентного цикла — «Автопилот: …» или «Спланируй мой день»." : "Доступ к задачам сейчас недоступен или выключен в разрешениях MAIN.")
             if query == .application {
                 lines.append(memoryAccess ? "Доступна локальная память по разрешённым категориям, проекты, план и сводки." : "Чтение и запись памяти сейчас ограничены.")
                 if !confidential && !inLab && mode != .demo {
@@ -225,6 +225,28 @@ struct LocalTaskNavigation {
         }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // This is a local read and recommendation, not an external-agent
+        // goal. Reserve it before general agent/model routing even when the
+        // provider is unavailable or the task permission has been revoked.
+        if chat.attachments.isEmpty, let query = LocalTaskQuery.recommendation(question) {
+            voice.willSubmit(question)
+            conversation = Conversation()
+            localTaskNavigation = nil
+            guard mode != .demo, let space = workspace else {
+                chat.localReply(question, "Задачи MAIN сейчас недоступны. Это не означает, что задач нет. Ничего не отправлено модели.")
+                return
+            }
+            let now = Date(), review = space.taskTriage(confidential: confidential, now: now)
+            let list = query.answer(review, now: now)
+            let rows = Array(query.rows(in: review, now: now).prefix(30))
+            guard review.available, !rows.isEmpty else { chat.localReply(question, list); return }
+            beginLocalTaskScope(rows, space: space, now: now)
+            guard var state = localTaskNavigation, localTaskScopeValid(state) else { chat.localReply(question, list); return }
+            let advice = state.flow.reply(.recommend, review: review, records: space.operationalRecords(confidential: confidential, now: now), now: now)
+            localTaskNavigation = state
+            chat.localReply(question, list + "\n\n" + advice)
+            return
+        }
         if chat.attachments.isEmpty, AttentionDigest.matches(question) {
             voice.willSubmit(question)
             localTaskNavigation = nil

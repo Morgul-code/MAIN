@@ -148,7 +148,7 @@ package enum LocalTaskQuery: Equatable, Sendable {
         default: break
         }
         // Bounded grammar for viewing a list, not arbitrary task actions.
-        let verb = #"(?:покажи|посмотри|посмотреть|проверь|проверить|выведи|вывести|открой|открыть|перечисли|назови|дай|скажи|расскажи|показать)"#
+        let verb = #"(?:покажи|посмотри|посмотреть|просмотри|просмотреть|проверь|проверить|выведи|вывести|открой|открыть|перечисли|назови|дай|скажи|расскажи|показать)"#
         let prefix = #"(?:(?:мои|моих|у меня|в майн|в мэйн|в main|мне|все|всех|открытые|открытых|актуальные|актуальных|незавершенные|незавершенных|невыполненные|невыполненных|просроченные|просроченных|на сегодня|сегодняшние|сегодняшних|просроченные и сегодняшние|просроченных и сегодняшних) )*"#
         let scope = #"(?: (?:у меня|мои|в main|в майн|в мэйн|сегодня|на сегодня|просроченные|просрочено|на сегодня и просроченные|просроченные и на сегодня|с просроченными|и просроченные))*"#
         let list = #"(?:задачи|задач|дела|дел)"#
@@ -163,6 +163,18 @@ package enum LocalTaskQuery: Equatable, Sendable {
         let overdue = q.contains("просроч")
         let today = q.contains("сегодня")
         return overdue && today ? .overdueAndToday : overdue ? .overdue : today ? .today : .open
+    }
+
+    /// Read + recommend is one local, deterministic command. Match the list
+    /// portion using the same closed grammar; never infer a broader scope
+    /// from a mention of another service, person's tasks, edits or quotes.
+    package static func recommendation(_ input: String) -> Self? {
+        guard input.count <= 200, !input.contains(where: { $0.isNewline || "\"«»“”`;".contains($0) }) else { return nil }
+        let q = input.normalized.trimmingCharacters(in: CharacterSet(charactersIn: ".,!? "))
+            .replacingOccurrences(of: #"[, ]+"#, with: " ", options: .regularExpression)
+        let suffix = #"^(.*?) (?:и|затем) (?:посоветуй|предложи|подскажи|скажи|порекомендуй) (?:мне )?(?:с чего (?:мне )?начать|из чего начать|с какой задачи начать|какую задачу (?:сделать|выбрать|взять) первой|что делать первым|что сделать сначала)$"#
+        guard let list = Intent.capture(suffix, q)?.first else { return nil }
+        return match(list)
     }
 
     package func rows(in review: TaskTriage, now: Date = Date()) -> [TaskTriage.Item] {
