@@ -13,6 +13,10 @@ package struct OpenRouterModel: Identifiable, Equatable, Sendable {
     package let name: String
     package let contextLength: Int
     package let supportsTools: Bool
+    package let supportsChat: Bool
+    package var displayName: String {
+        name + " · " + id + (supportsChat ? "" : supportsTools ? " · только инструменты" : " · не для текстового чата")
+    }
 }
 
 /// Encrypted Workspace preference, never authentication or a live free
@@ -441,8 +445,21 @@ package struct OpenRouterToolDefinition: Sendable {
                   safeText(name, key: key),
                   let context = record["context_length"] as? Int, context > 0 else { return nil }
             let parameters = record["supported_parameters"] as? [String] ?? []
+            let supportsTools = parameters.contains("tools") && parameters.contains("tool_choice")
+            // Catalog modalities alone may say text for a constrained tool
+            // decoder. Classify explicit negative capability evidence; do not
+            // infer that tool support itself makes a model unsuitable for chat.
+            let description = (record["description"] as? String).flatMap { $0.utf8.count <= 16_384 ? $0.lowercased() : nil } ?? ""
+            let explicitToolOnly = supportsTools && description.contains("never generates text or content") && description.contains("only returns the tool call")
+            // The documented ScaleDown Toolcall family is tool-only even if
+            // the provider omits its description. This is a capability guard,
+            // not a hardcoded model catalog or live availability assumption.
+            let knownToolOnly = id.range(of: #"^scaledown/toolcall(?:-fast)?(?:-[0-9]{8})?:free$"#, options: .regularExpression) != nil
+            let architecture = record["architecture"] as? [String: Any]
+            let modalities = architecture?["output_modalities"] as? [String]
+            let nonText = modalities.map { !$0.isEmpty && !$0.contains("text") } ?? false
             return OpenRouterModel(id: id, name: name, contextLength: context,
-                supportsTools: parameters.contains("tools") && parameters.contains("tool_choice"))
+                supportsTools: supportsTools, supportsChat: !explicitToolOnly && !knownToolOnly && !nonText)
         }
         return result.sorted { a, b in
             if a.id == freeRouter { return b.id != freeRouter }
@@ -678,9 +695,15 @@ package struct OpenRouterToolDefinition: Sendable {
                 ]]
     }
 
+    package var selectedModelSupportsChat: Bool? { models.first(where: { $0.id == selectedModelID })?.supportsChat }
+    package static let unsupportedChatMessage = "Выбранная модель не поддерживает обычный текстовый чат. Выберите разговорную бесплатную модель; инструментальная модель доступна только соответствующему запросу. Ничего не отправлено."
     package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
         guard !busy else { throw Failure.busy }
         guard capabilities.ready, let key, let session = sessionID else { throw capabilities.problem ?? Failure.denied }
+        guard selectedModelSupportsChat == true else {
+            lastIssue = "OpenRouter: " + Self.unsupportedChatMessage
+            throw Failure.unsupported
+        }
         let selected = selectedModelID, known = Set(models.map(\.id))
         let (req, estimate) = try ordinaryRequest(messages, key: key)
         try current(session)

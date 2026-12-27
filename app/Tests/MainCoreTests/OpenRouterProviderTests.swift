@@ -272,6 +272,29 @@ import Testing
         #expect(provider.usage.requests == 2 && provider.usage.totalTokens == 12)
     }
 
+    @Test func toolOnlyAndNonTextCatalogRowsCannotSpendChatQuota() async throws {
+        let known = "scaledown/toolcall:free", described = "lab/typed-tool:free", nonText = "lab/image:free"
+        var explicit = entry(described)
+        explicit["description"] = "Constrained model: it never generates text or content; it only returns the tool call."
+        var image = entry(nonText, tools: false)
+        image["architecture"] = ["output_modalities": ["image"]]
+        let (provider, mock) = try await prepare([entry("openrouter/free"), entry(chosen), entry(known), explicit, image])
+        #expect(provider.models.first(where: { $0.id == chosen })?.supportsChat == true)
+        #expect(provider.models.first(where: { $0.id == known })?.supportsTools == true)
+        let count = mock.requests.count
+        for id in [known, described, nonText] {
+            try provider.choose(id)
+            #expect(provider.selectedModelSupportsChat == false)
+            await #expect(throws: Failure.unsupported) { try await provider.stream([Turn(role: .user, content: "synthetic chat")]) { _ in } }
+            #expect(mock.requests.count == count && provider.usage.requests == 0)
+            #expect(provider.lastIssue?.contains("не поддерживает обычный текстовый чат") == true)
+        }
+        try provider.choose(chosen)
+        try stream(mock)
+        try await provider.stream([Turn(role: .user, content: "synthetic chat")]) { _ in }
+        #expect(mock.requests.count == count + 1 && provider.usage.requests == 1)
+    }
+
     @Test func streamingFailsClosedWithoutRetryOrKeyEcho() async throws {
         let (provider, mock) = try await prepare()
         let msg = [Turn(role: .user, content: "test")]

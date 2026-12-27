@@ -447,7 +447,7 @@ private struct DualChatLaneView: View {
                             if let preferred = lane.preferredRouterModelID, !router.models.contains(where: { $0.id == preferred }) {
                                 Text(preferred + " · не подтверждена").tag(preferred)
                             }
-                            ForEach(router.models) { model in Text(model.name + " · " + model.id).tag(model.id) }
+                            ForEach(router.models) { model in Text(model.displayName).tag(model.id) }
                         }.controlSize(.small).disabled(lane.busy || router.catalogNeedsRefresh || !chat.exchanges.isEmpty || chat.hasDraft)
                 }
                 if !lane.openRouterDispatchBound {

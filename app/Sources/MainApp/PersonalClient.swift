@@ -857,6 +857,13 @@ struct LocalTaskNavigation {
     }
 
     private func sendQuestion(_ context: PersonalContext) {
+        // Tool-only models may still be selected for an explicit structured
+        // proposal, but a normal prompt must not spend any quota on them.
+        if let router = chat.provider as? OpenRouterProvider, router.selectedModelSupportsChat == false {
+            notice = OpenRouterProvider.unsupportedChatMessage
+            voice.cancelReview()
+            return
+        }
         let session = chat.conversationID, selected = chat.provider, space = workspace
         let reviewed = chat.reviewedContextDraft != nil
         guard let request = chat.send(personal: context), let sentID = chat.exchanges.last?.id else {

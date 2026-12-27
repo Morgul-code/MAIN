@@ -168,12 +168,15 @@ import MainCore
                         Text(provider.selectedModelID.isEmpty ? "Выберите бесплатную модель" : provider.selectedModelID + " · не подтверждена").tag(provider.selectedModelID)
                     }
                     ForEach(visibleModels) { model in
-                        Text(model.name + " · " + model.id).tag(model.id)
+                        Text(model.displayName).tag(model.id)
                     }
                 }.disabled((selectModel == nil && !allowSessionChanges) || !provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
                 Text("Черновики разных моделей хранятся отдельно до 15 минут; при возврате к модели открывается её последний временный чат.")
                     .font(.caption).foregroundStyle(Theme.secondary)
                 if let model = provider.models.first(where: { $0.id == provider.selectedModelID }) {
+                    if !model.supportsChat {
+                        Text(OpenRouterProvider.unsupportedChatMessage).font(.caption).foregroundStyle(Theme.warning)
+                    }
                     Text("Контекст: " + (model.contextLength > 0 ? String(model.contextLength) + " токенов" : "не указан") +
                         " · инструменты: " + (model.supportsTools ? "указаны в каталоге" : "не подтверждены"))
                         .font(.caption).foregroundStyle(Theme.secondary)
