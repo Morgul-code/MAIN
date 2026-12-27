@@ -461,8 +461,10 @@ extension EngineeringAgentTests {
         unsettled.commands = 1
         unsettled.pending = true
         unsettled.next = .test
-        #expect(!unsettled.markUnsettledChild(EngineeringIssue.denied))
-        #expect(unsettled.markUnsettledChild(EngineeringIssue.settlementPending))
+        let ordinaryFailure = unsettled.markUnsettledChild(EngineeringIssue.denied)
+        #expect(!ordinaryFailure)
+        let uncertainChild = unsettled.markUnsettledChild(EngineeringIssue.settlementPending)
+        #expect(uncertainChild)
         #expect(unsettled.status == .uncertain && unsettled.pending && unsettled.runs.isEmpty)
         do {
             let journal = try EngineeringJournal(id: repo.id, key: repo.key, create: false)
