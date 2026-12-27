@@ -141,3 +141,56 @@ extension DotCompoundBudgetTests {
         #expect(absent.ids == [rows[0].id])
     }
 }
+
+
+extension DotCompoundBudgetTests {
+    @Test func standalonePolarQuestionsRemainIndependentWithoutConjunction() throws {
+        let question = "Где бинокль? Дочитал ли я журнал?"
+        #expect(MemoryRanker.clauses(question) == ["Где бинокль", "Дочитал ли я журнал?"])
+        #expect(MemoryRanker.clauses("Ты помнишь мои шахматы? Ты помнишь мой фартук?").count == 2)
+        #expect(MemoryRanker.clauses("Где бинокль? Я уже дочитал журнал?").count == 2)
+        #expect(MemoryRanker.clauses("Где бинокль? Дочитал ли я журнал? Когда репетиция?").count == 3)
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Бинокль лежит в шкафчике."),
+            Draft("Я дочитал журнал."),
+            Draft("Я дочитал альбом."),
+            Draft("Штатив стоит у окна.")
+        ]).records
+        #expect(PersonalContext.retrieve("Где бинокль?", records: rows, mode: .local, now: f.now).ids == [rows[0].id])
+        #expect(PersonalContext.retrieve("Дочитал ли я журнал?", records: rows, mode: .local, now: f.now).ids == [rows[1].id])
+        let result = PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now)
+        #expect(Set(result.ids) == Set(rows.prefix(2).map(\.id)))
+        var revoked = rows
+        revoked[1].clearRestoredPermissions()
+        let absent = PersonalContext.retrieve(question, records: revoked, mode: .local, now: f.now)
+        #expect(absent.ids == [rows[0].id])
+    }
+
+    @Test func standalonePolarQuestionsDoNotBroadenQuotesConditionsOrCommands() {
+        let unsplit = [
+            "«Где бинокль? Дочитал ли я журнал?»",
+            "Если спрошу где бинокль? Дочитал ли я журнал?",
+            "Где бинокль? Дочитал ли я журнал? Напиши письмо",
+            "Где бинокль? Ты помнишь журнал, отправь письмо?",
+            "Где лежат мои перчатки и шапка?",
+            "Почему я выбрал стул, а не табурет?"
+        ]
+        for question in unsplit { #expect(MemoryRanker.clauses(question).count == 1, "\(question)") }
+    }
+
+    @Test func standalonePolarQuestionsStillCountAgainstTheFourClauseBudget() throws {
+        let f = Examples()
+        let rows = try f.snapshot([
+            Draft("Бинокль лежит в шкафчике."),
+            Draft("Я дочитал журнал."),
+            Draft("Я купил фонарь."),
+            Draft("Я починил самокат."),
+            Draft("Я открыл блокнот.")
+        ]).records
+        let question = "Где бинокль? Дочитал ли я журнал? Купил ли я фонарь? Починил ли я самокат? Открыл ли я блокнот?"
+        let result = PersonalContext.retrieve(question, records: rows, mode: .local, now: f.now)
+        #expect(result.clarification?.contains("Разделите") == true)
+        #expect(result.ids.isEmpty && result.payload.isEmpty && result.sources.isEmpty)
+    }
+}
