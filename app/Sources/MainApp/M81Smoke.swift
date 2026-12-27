@@ -42,12 +42,19 @@ import SwiftUI
                     window.setContentSize(NSSize(width: CGFloat(width), height: CGFloat(height)))
                     try await Task.sleep(for: .milliseconds(350))
                     view.layoutSubtreeIfNeeded()
+                    // AppKit clamps a tall window to the runner's visible
+                    // screen. Narrow must remain exactly 660×540; wide must
+                    // preserve width and at least the narrow height. Record
+                    // actual dimensions, never the unattained requested size.
+                    let actualWidth = Int(view.bounds.width.rounded()), actualHeight = Int(view.bounds.height.rounded())
+                    print("M8.1 screen \(state) requested \(width)x\(height), actual \(actualWidth)x\(actualHeight)")
+                    guard actualWidth == width,
+                          width == 660 ? actualHeight == height : (540...height).contains(actualHeight)
+                    else { throw Failure.input }
                     guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.input }
                     view.cacheDisplay(in: view.bounds, to: image)
                     guard let bytes = image.representation(using: .png, properties: [:]), !bytes.isEmpty else { throw Failure.input }
-                    try bytes.write(to: folder.appendingPathComponent("\(state)-\(width).png"), options: .atomic)
-                    guard Int(view.bounds.width) == width, Int(view.bounds.height) == height else { throw Failure.input }
-                    print("M8.1 screen \(state) \(width)x\(height)")
+                    try bytes.write(to: folder.appendingPathComponent("\(state)-\(actualWidth)x\(actualHeight).png"), options: .atomic)
                 }
             }
             try await capture("plan")
