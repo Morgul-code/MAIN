@@ -30,7 +30,9 @@ struct CyberBackdrop: View {
     }
 
     private func artwork(phase: Double) -> some View {
-        Canvas { context, size in
+        let accent = Theme.accent
+        let signal = Theme.signal
+        return Canvas { context, size in
             let w = size.width, h = size.height
             guard w > 80, h > 80 else { return }
             let span = min(110.0, w * 0.21), rise = min(96.0, h * 0.19)
@@ -39,7 +41,7 @@ struct CyberBackdrop: View {
                 var path = Path()
                 path.move(to: first)
                 for point in points.dropFirst() { path.addLine(to: point) }
-                context.stroke(path, with: .color(Theme.accent.opacity(opacity)),
+                context.stroke(path, with: .color(accent.opacity(opacity)),
                                style: StrokeStyle(lineWidth: 0.75, lineCap: .round, lineJoin: .round))
             }
             // Low contrast, edge-bound grid and status arcs.
@@ -54,14 +56,14 @@ struct CyberBackdrop: View {
                 grid.move(to: CGPoint(x: w - gridWidth, y: y))
                 grid.addLine(to: CGPoint(x: w, y: y))
             }
-            context.stroke(grid, with: .color(Theme.accent.opacity(0.035)), lineWidth: 0.5)
+            context.stroke(grid, with: .color(accent.opacity(0.035)), lineWidth: 0.5)
             let radius = min(42.0, gridWidth / 3)
             let center = CGPoint(x: w - 24, y: 24)
             for index in 0..<2 {
                 var arc = Path()
                 arc.addArc(center: center, radius: max(1, radius - CGFloat(index * 7)),
                            startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-                context.stroke(arc, with: .color(Theme.accent.opacity(index == 0 ? 0.12 : 0.05)), lineWidth: 0.8)
+                context.stroke(arc, with: .color(accent.opacity(index == 0 ? 0.12 : 0.05)), lineWidth: 0.8)
             }
             // Only the perimeter, leaving the central reading area clean.
             trace([CGPoint(x: w - span, y: 1), CGPoint(x: w - 25, y: 1),
@@ -77,7 +79,7 @@ struct CyberBackdrop: View {
             let y = 18 + max(0, rise - 18) * p
             let opacity = 0.12 + 0.13 * sin(Double.pi * phase)
             let dot = CGRect(x: w - 11.5, y: y - 1.5, width: 3, height: 3)
-            context.fill(Path(ellipseIn: dot), with: .color(Theme.signal.opacity(opacity)))
+            context.fill(Path(ellipseIn: dot), with: .color(signal.opacity(opacity)))
         }
     }
 }

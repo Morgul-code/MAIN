@@ -23,6 +23,7 @@ import SwiftUI
 
 struct Mark: View {
     var body: some View {
+        let accent = Theme.accent
         Canvas { context, size in
             let unit = min(size.width, size.height) / 100
             for (i, opacity) in [0.26, 0.52, 1.0].enumerated() {
@@ -32,7 +33,7 @@ struct Mark: View {
                     let point = CGPoint(x: CGFloat(p.0) * unit, y: (CGFloat(p.1) + y) * unit)
                     if n == 0 { path.move(to: point) } else { path.addLine(to: point) }
                 }
-                context.stroke(path, with: .color(Theme.accent.opacity(opacity)),
+                context.stroke(path, with: .color(accent.opacity(opacity)),
                                style: StrokeStyle(lineWidth: 6 * unit, lineCap: .round, lineJoin: .round))
             }
         }.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)

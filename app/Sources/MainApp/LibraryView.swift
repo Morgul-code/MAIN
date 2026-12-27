@@ -33,7 +33,7 @@ struct LibraryView: View {
             case .completed: "checkmark.circle"
             }
         }
-        var tint: Color {
+        @MainActor var tint: Color {
             switch self {
             case .overdue: Theme.warning
             case .today: Theme.signal
