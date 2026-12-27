@@ -99,30 +99,15 @@ import MainCore
                         .font(.caption).foregroundStyle(Theme.warning)
                 }
                 if page.allowed && page.dataAvailable == true {
-                    let reasons = Set(page.attention.groups.flatMap(\.reasons))
-                    Text("Непросмотрено: \(page.pending.count) · значимых групп: \(page.attention.groups.filter { $0.level != .routine }.count)")
-                        .font(.caption.weight(.medium))
-                    if reasons.contains(.localGradeBelowThreshold) { signal("Полный локальный расчёт ниже заданного порога") }
-                    if reasons.contains(.trainingDiaryGap) { signal("С последней доступной записи дневника прошло семь дней или больше") }
-                    if reasons.contains(.goalReviewDue) { signal("Наступил заданный срок пересмотра цели") }
-                    if reasons.contains(.deadlineNear) { signal("Есть заданный срок в ближайшие 24 часа") }
-                    if reasons.contains(.overdue) { signal("Есть заданный срок, который прошёл") }
-                    if !page.pending.isEmpty {
-                        Button("Отметить видимые события просмотренными") {
-                            perform {
-                                try await space.acknowledgeDomainObservation(Set(page.pending.map { $0.event.id }),
-                                    page: page, confidential: confidential)
-                            }
-                        }.disabled(busy)
+                    Text("Непросмотрено: \(page.pending.count)").font(.caption.weight(.medium))
+                    AttentionInboxView(status: page.status, entries: page.entries, assessment: page.attention, disabled: busy) { ids in
+                        perform { try await space.acknowledgeDomainObservation(ids, page: page, confidential: confidential) }
                     }
                 }
             }
         }
     }
 
-    private func signal(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Theme.warning)
-    }
     private func reload() async throws {
         let request = key
         var result: [DomainObservationPage] = []

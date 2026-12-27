@@ -9,9 +9,9 @@ ROOT=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='main-engineering-read-') as name:
     work=Path(name)
     (work/'core').mkdir(); (work/'tests').mkdir()
-    for file in ("EngineeringReadPolicy.swift", "EngineeringReadSession.swift", "EngineeringPatchPolicy.swift", "EngineeringAnalysisPolicy.swift"):
+    for file in ("EngineeringReadPolicy.swift", "EngineeringCreatePolicy.swift", "EngineeringReadSession.swift", "EngineeringPatchPolicy.swift", "EngineeringAnalysisPolicy.swift"):
         shutil.copyfile(ROOT/'app/Sources/MainCore'/file,work/'core'/file)
-    for file in ("EngineeringInspectorFixture.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift", "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift"):
+    for file in ("EngineeringInspectorFixture.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift", "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringCreateTests.swift"):
         shutil.copyfile(ROOT/'app/Tests/MainCoreTests'/file,work/'tests'/file)
     (work/'Package.swift').write_text('''// swift-tools-version: 6.2
 import PackageDescription

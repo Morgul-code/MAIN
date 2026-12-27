@@ -280,6 +280,7 @@ package actor ObservationService {
     /// explicit permitted service read. No missing row implies completion.
     package func ingest(_ events: [ObservationEvent], grant: ObservationGrant, now: Date, profileRevision: ObservationProfileRevision? = nil) throws -> ObservationReceipt {
         try reload()
+        try Task.checkCancellation()
         guard journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit else { throw ObservationIssue.invalid }
         var next = journal
@@ -302,6 +303,7 @@ package actor ObservationService {
             next.entries.remove(at: index)
         }
         setStatus(&next, grant.scope, .ready, now, 0)
+        try Task.checkCancellation()
         try commit(next, profileRevision: profileRevision)
         return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
     }

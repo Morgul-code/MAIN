@@ -24,7 +24,9 @@ package enum AttentionDigest {
         let labels: [AttentionReason: String] = [
             .urgent: "Срочно", .deadlineNear: "Срок приближается", .overdue: "Срок просрочен",
             .important: "Важная задача", .goal: "Связано с целью", .scheduleConflict: "Конфликт расписания",
-            .repeatedProblem: "Повторяющаяся проблема", .interpretation: "Нужно осмыслить"
+            .repeatedProblem: "Повторяющаяся проблема", .interpretation: "Нужно осмыслить",
+            .localGradeBelowThreshold: "Локальный расчёт ниже заданного порога",
+            .trainingDiaryGap: "Давно нет записи в доступном дневнике", .goalReviewDue: "Срок пересмотра цели"
         ]
         let urgentCount = groups.filter { $0.level == .urgent }.count
         let significant = groups.filter { $0.level != .routine }
@@ -33,6 +35,7 @@ package enum AttentionDigest {
         for group in significant.prefix(6) {
             let reasons = group.reasons.compactMap { labels[$0] }.joined(separator: ", ")
             lines.append("• " + (reasons.isEmpty ? "Требует обзора" : reasons) + " · событий: " + String(group.eventIDs.count))
+            lines.append("  Следующий шаг: " + AttentionInbox.nextStep(group.reasons))
         }
         if significant.isEmpty { lines.append("В этом локальном журнале нет новых значимых сигналов. Это не означает, что все дела выполнены.") }
         if significant.count > 6 { lines.append("Показано не более шести групп; полный обзор в Настройки → Наблюдение.") }

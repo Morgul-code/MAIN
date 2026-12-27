@@ -67,6 +67,7 @@ struct ObservationDashboardView: View {
                     }
                     DomainObservationsSection(space: space, confidential: confidential)
                     DialogueObservationSection(space: space, confidential: confidential)
+                    ManualObservationImportSection(space: space, confidential: confidential)
                     futureSources
                 } else {
                     if issue == nil { ProgressView("Открываем локальный журнал…") }
@@ -256,25 +257,8 @@ struct ObservationDashboardView: View {
     private func attention(_ page: LocalObservationPage) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Требуют внимания").font(.headline)
-            let flagged = page.attention.groups.filter { $0.level != .routine }
-            if flagged.isEmpty {
-                DashboardEmpty(title: "Нет непросмотренных сигналов",
-                    subtitle: "Это касается последнего локального снимка, а не всего расписания.", icon: "checkmark.circle")
-            }
-            ForEach(Array(flagged.prefix(20).enumerated()), id: \.offset) { _, group in
-                DashboardCard(tint: group.level == .urgent ? Theme.warning : Theme.signal) {
-                    DashboardTag(title: group.level == .urgent ? "Срочно" : "Проверить",
-                        tint: group.level == .urgent ? Theme.warning : Theme.signal)
-                    Text(group.reasons.map(reason).joined(separator: " · ")).font(.callout.weight(.medium))
-                    Text("\(group.eventIDs.count) связанных событий · " +
-                         (group.needsThought ? "кандидат для анализа; модель не вызывалась" : "правило без модели"))
-                        .font(.caption).foregroundStyle(Theme.secondary)
-                    Button("Отметить просмотренным") {
-                        acknowledge(Set(group.eventIDs).intersection(Set(page.pending.map { $0.event.id })), page: page)
-                    }.disabled(working || automaticRunning)
-                }
-            }
-            if flagged.count > 20 { Text("Показано 20 из \(flagged.count) групп; весь список доступен через события.").font(.caption) }
+            AttentionInboxView(status: page.status, entries: page.entries, assessment: page.attention,
+                disabled: working || automaticRunning) { ids in acknowledge(ids, page: page) }
         }
     }
     private func pending(_ page: LocalObservationPage) -> some View {
@@ -333,21 +317,6 @@ struct ObservationDashboardView: View {
         switch source { case .gmail: "envelope"; case .calendar: "calendar"; case .todoist: "checklist" }
     }
 
-    private func reason(_ value: AttentionReason) -> String {
-        switch value {
-        case .urgent: "Срочный сигнал"
-        case .deadlineNear: "Срок в ближайшие 24 часа"
-        case .overdue: "Срок прошёл"
-        case .important: "Высокий приоритет"
-        case .goal: "Связано с целью"
-        case .scheduleConflict: "Пересечение блоков"
-        case .repeatedProblem: "Повторяющаяся проблема"
-        case .interpretation: "Нужна интерпретация"
-        case .localGradeBelowThreshold: "Локальный расчёт ниже заданного порога"
-        case .trainingDiaryGap: "Давно нет записи в доступном дневнике"
-        case .goalReviewDue: "Наступил срок пересмотра цели"
-        }
-    }
     private func acknowledge(_ ids: Set<UUID>, page: LocalObservationPage) {
         launch { try await space.acknowledgeLocalObservation(ids, page: page, confidential: confidential); try await reload() }
     }

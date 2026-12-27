@@ -406,3 +406,31 @@ package struct DialogueObservationPage: Sendable {
     let archiveEpoch: UUID
     package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
 }
+
+extension LocalObservationHost {
+    package func manualImportScope(_ source: ManualObservationSource) -> ObservationScope {
+        .init(source: source.source, id: Self.opaque("manual-import/" + source.rawValue + "/v1", key: identityKey))
+    }
+
+    package func projectManualImport(_ preview: ManualObservationImport, now: Date) throws -> [ObservationEvent] {
+        let scope = manualImportScope(preview.source)
+        func stamp(_ value: Date?) -> String {
+            value.map { String(Int64($0.timeIntervalSince1970)) } ?? "-"
+        }
+        return try preview.rows.map { row in
+            guard row.observedAt <= now, now.timeIntervalSince(row.observedAt) <= 30 * 86_400 else {
+                throw ObservationIssue.invalid
+            }
+            // Equal source+kind+timestamp combinations represent one metadata
+            // signal, not a count of individual underlying transactions.
+            let prefix = "manual-import/" + preview.source.rawValue + "/" + row.kind.rawValue
+            let key = [prefix, stamp(row.dueAt), stamp(row.startsAt), stamp(row.endsAt)].joined(separator: "/")
+            let subject = Self.opaque(key, key: identityKey)
+            let id = Self.opaque(key + "/" + stamp(row.observedAt), key: identityKey)
+            let event = ObservationEvent(id: id, scope: scope, subject: subject, kind: row.kind,
+                observedAt: row.observedAt, dueAt: row.dueAt, startsAt: row.startsAt, endsAt: row.endsAt)
+            guard event.valid else { throw ObservationIssue.invalid }
+            return event
+        }
+    }
+}

@@ -22,6 +22,7 @@ struct AttentionDigestTests {
         #expect(text.contains("срочных групп: 8") && text.contains("Срок просрочен"))
         #expect(text.components(separatedBy: "• ").count == 7)
         #expect(!text.contains(id.uuidString))
+        #expect(text.contains("Следующий шаг") && text.contains("срок"))
         #expect(text.contains("не отправлено модели"))
     }
 }

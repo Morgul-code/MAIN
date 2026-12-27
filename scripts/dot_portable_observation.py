@@ -7,9 +7,10 @@ root = pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='main-observation-') as name:
     work = pathlib.Path(name)
     (work/'core').mkdir(); (work/'tests').mkdir()
-    for filename in ['ObservationEngine.swift', 'AttentionEngine.swift', 'AttentionDigest.swift', 'ForegroundObservationSchedule.swift', 'GitHubPublicInspector.swift', 'LocalDomainObservationRules.swift', 'ManualWorkActivity.swift', 'TodoistObservationLease.swift', 'DialogueObservationPolicy.swift']:
+    for filename in ['ObservationEngine.swift', 'AttentionEngine.swift', 'AttentionDigest.swift', 'AttentionInbox.swift', 'ForegroundObservationSchedule.swift', 'GitHubPublicInspector.swift', 'LocalDomainObservationRules.swift', 'ManualWorkActivity.swift', 'TodoistObservationLease.swift', 'DialogueObservationPolicy.swift']:
         shutil.copyfile(root/'app/Sources/MainCore'/filename, work/'core'/filename)
     shutil.copyfile(root/'app/Tests/MainCoreTests/AttentionDigestTests.swift', work/'tests/AttentionDigestTests.swift')
+    shutil.copyfile(root/'app/Tests/MainCoreTests/AttentionInboxTests.swift', work/'tests/AttentionInboxTests.swift')
     shutil.copyfile(root/'app/Tests/MainCoreTests/ObservationEngineTests.swift', work/'tests/ObservationEngineTests.swift')
     shutil.copyfile(root/'app/Tests/MainCoreTests/ForegroundObservationScheduleTests.swift', work/'tests/ForegroundObservationScheduleTests.swift')
     shutil.copyfile(root/'app/Tests/MainCoreTests/GitHubPublicInspectorTests.swift', work/'tests/GitHubPublicInspectorTests.swift')
