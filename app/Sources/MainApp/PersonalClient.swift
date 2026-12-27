@@ -929,6 +929,76 @@ struct LocalTaskNavigation {
         }
     }
 
+    /// Keep the pre-existing explicit review for remote/owner-offline database
+    /// writes. The no-sheet action must never bypass this separate authority.
+    func taskCompletionNeedsReview(_ displayed: Record, in space: Workspace) -> Bool {
+        space.networked || (!space.connected && displayed.current?.sensitivity != .device)
+    }
+
+    @discardableResult
+    func requestVisibleTaskCompletion(_ displayed: Record, in space: Workspace) async -> Bool {
+        guard taskCompletionNeedsReview(displayed, in: space) else {
+            return await changeVisibleTaskCompletion(displayed, in: space)
+        }
+        guard workspace === space, libraryOpen, panel.section == .tasks else { return false }
+        guard !locked, !confirming, pendingPrompt == nil, !panel.editing, !integrations.busy else {
+            panel.message = "Закончите текущую операцию."; return false
+        }
+        guard let live = space.record(displayed.id), live == displayed, var data = live.current,
+              data.isTask, !space.isQueued(live.id), !confidential || data.sensitivity == .device else {
+            panel.message = "Задача изменилась или недоступна."; return false
+        }
+        guard data.done || space.taskTriage(confidential: confidential).items.first(where: { $0.id == live.id })?.blocked != true
+        else { panel.message = "Проверьте зависимость или связанный источник."; return false }
+        panel.select(live)
+        data.audience = nil
+        data.done.toggle()
+        panel.draft = data
+        panel.propose(in: space)
+        panel.draft = live.current ?? data
+        return false // only staged; never report completion before review
+    }
+
+    /// Called only by the explicit task completion button in the task list,
+    /// priority cards, or an already opened detail. No chat/agent route.
+    @discardableResult
+    func changeVisibleTaskCompletion(_ displayed: Record, in space: Workspace) async -> Bool {
+        guard workspace === space, libraryOpen, panel.section == .tasks else { return false }
+        guard !locked, !confirming, pendingPrompt == nil, !panel.editing, !integrations.busy else {
+            panel.message = "Закончите текущую операцию."; return false
+        }
+        let profile = space.navigationIdentity
+        let wasSelected = panel.current?.id == displayed.id
+        do {
+            let result = try await space.changeTaskCompletionFromOwnerClick(displayed, scope: profile,
+                                                                            confidential: confidential)
+            guard workspace === space else { return false }
+            chat.invalidatePersonalContext()
+            localTaskNavigation = nil
+            guard libraryOpen, panel.section == .tasks else { return false }
+            switch result {
+            case .confirmed(let receipt):
+                guard let saved = space.record(receipt.target), saved.revision == receipt.revision,
+                      let done = saved.current?.done else {
+                    panel.message = "Запись изменилась. Сверьте актуальный список."; return false
+                }
+                // Do not open a detail or change any list/triage filter. Only
+                // refresh the same detail if it was explicitly opened already.
+                if wasSelected, panel.current?.id == displayed.id, !panel.editing { panel.select(saved) }
+                panel.message = done ? "Задача выполнена." : "Задача возвращена в работу."
+                return true
+            case .queued:
+                panel.message = "Операция в очереди. Исполнение не подтверждено."
+                return false
+            }
+        } catch {
+            guard workspace === space, libraryOpen, panel.section == .tasks else { return false }
+            if space.isQueued(displayed.id) { chat.invalidatePersonalContext(); localTaskNavigation = nil }
+            panel.message = Client.describe(error)
+            return false
+        }
+    }
+
     func cancelProposal() {
         guard let workspace else { return }
         var result = "Отменено. Изменений нет."
@@ -1004,6 +1074,10 @@ struct LocalTaskNavigation {
             }
         }
     }
+    enum TaskScope: String, CaseIterable {
+        case open = "Открытые", today = "Сегодня", completed = "Готовые", all = "Все"
+    }
+    var taskScope: TaskScope = .open
     var date = Date()
     var days = 1
     var stack = ""
@@ -1028,6 +1102,7 @@ struct LocalTaskNavigation {
 
     func switchTo(_ next: Section) {
         section = next
+        taskScope = .open
         search = ""
         stack = ""
         level = ""

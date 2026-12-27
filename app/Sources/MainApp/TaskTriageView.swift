@@ -125,18 +125,10 @@ struct TaskTriageView: View {
                 } label: { Label("Открыть", systemImage: "arrow.up.right") }
                 Spacer(minLength: 0)
                 Button {
-                    guard let current = live(item), !current.blocked,
-                          var data = current.record.current,
-                          !space.isQueued(current.id), !main.confidential || data.sensitivity == .device else { return }
-                    panel.select(current.record)
-                    data.audience = nil
-                    data.done = true
-                    panel.draft = data
-                    panel.propose(in: space)
-                    panel.draft = current.record.current ?? data
-                } label: { Label("Завершить…", systemImage: "checkmark") }
+                    Task { await main.requestVisibleTaskCompletion(item.record, in: space) }
+                } label: { Label(main.taskCompletionNeedsReview(item.record, in: space) ? "Завершить…" : "Завершить", systemImage: "checkmark") }
                     .buttonStyle(.borderedProminent).tint(Theme.control)
-                    .disabled(item.blocked || space.isQueued(item.id) ||
+                    .disabled(main.locked || item.blocked || space.isQueued(item.id) ||
                               (main.confidential && item.record.current?.sensitivity != .device))
             }.controlSize(.small)
         }

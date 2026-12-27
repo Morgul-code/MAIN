@@ -87,6 +87,54 @@ import MainDomain
             try await shot("normal")
             window.setContentSize(NSSize(width: 660, height: 540))
             try await shot("narrow")
+            if CommandLine.arguments.contains("--direct-task") {
+                guard space.connected else { throw Failure.storage }
+                var local = Draft("Синтетическая задача на Mac", kind: .task)
+                local.sensitivity = .device; local.category = .projects
+                local.due = Date().addingTimeInterval(-3600)
+                var ordinary = Draft("Синтетическая задача локальной базы", kind: .task)
+                ordinary.category = .projects
+                ordinary.due = Date().addingTimeInterval(-7200)
+                let first = try space.propose(Mutation(.createTask, data: local))
+                guard try await space.confirm(first) == .device else { throw Failure.input }
+                let second = try space.propose(Mutation(.createTask, data: ordinary))
+                guard try await space.confirm(second) == .saved,
+                      let deviceRow = space.record(first.operation.target),
+                      let databaseRow = space.record(second.operation.target) else { throw Failure.input }
+                client.openLibrary(.tasks)
+                try await Task.sleep(for: .milliseconds(500))
+                client.panel.search = "Синтетическая задача"
+                client.panel.category = .projects
+                client.panel.taskScope = .today
+                window.setContentSize(NSSize(width: 660, height: 540))
+                try await shot("direct-task-before")
+                guard await client.requestVisibleTaskCompletion(deviceRow, in: space),
+                      client.libraryOpen, client.panel.current == nil, !client.panel.editing,
+                      client.panel.taskScope == .today, client.panel.category == .projects,
+                      client.panel.search == "Синтетическая задача", space.approval == nil,
+                      !client.confirming, window.attachedSheet == nil,
+                      space.record(deviceRow.id)?.current?.done == true,
+                      space.record(databaseRow.id)?.current?.done == false else { throw Failure.input }
+                try await shot("direct-task-after")
+                guard await client.requestVisibleTaskCompletion(databaseRow, in: space),
+                      client.libraryOpen, client.panel.current == nil, client.panel.taskScope == .today,
+                      client.panel.search == "Синтетическая задача", client.panel.category == .projects,
+                      space.record(databaseRow.id)?.current?.done == true,
+                      space.receipt?.delivery == .saved, space.queue.isEmpty, space.approval == nil,
+                      !client.confirming, window.attachedSheet == nil else { throw Failure.input }
+                client.panel.taskScope = .completed
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                try await shot("direct-task-completed")
+                guard let done = space.record(deviceRow.id),
+                      await client.requestVisibleTaskCompletion(done, in: space),
+                      client.libraryOpen, client.panel.current == nil,
+                      client.panel.taskScope == .completed, space.record(deviceRow.id)?.current?.done == false,
+                      space.record(databaseRow.id)?.current?.done == true,
+                      client.panel.search == "Синтетическая задача", space.approval == nil,
+                      !client.confirming, window.attachedSheet == nil else { throw Failure.input }
+                try await shot("direct-task-reopened")
+                print("PASS direct task native UI: local device + ordinary local IPC, same list/filter, completed/reopened, no review sheet")
+            }
             if CommandLine.arguments.contains("--themes") {
                 window.setContentSize(NSSize(width: 1040, height: 720))
                 let preferences = ThemePreferences.shared
