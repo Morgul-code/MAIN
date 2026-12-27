@@ -303,6 +303,7 @@ extension EngineeringAgentTests {
 @MainActor private final class LocalEngineeringTransport: Transport {
     var requests: [URLRequest] = []
     var outputs: [String] = []
+    var cancelPost = false
     var digest = LocalProvider.Model.compact.digest
     func fetch(_ request: URLRequest) async throws -> Reply {
         requests.append(request)
@@ -310,6 +311,7 @@ extension EngineeringAgentTests {
         if request.httpMethod == "GET" {
             object = ["models":[["name": LocalProvider.Model.compact.rawValue, "digest":digest]]]
         } else {
+            if cancelPost { throw URLError(.cancelled) }
             guard !outputs.isEmpty else { throw Failure.denied }
             object = ["model":LocalProvider.Model.compact.rawValue, "done":true, "done_reason":"stop",
                       "message":["role":"assistant", "content":outputs.removeFirst()],
@@ -415,5 +417,76 @@ extension EngineeringAgentTests {
         #expect(agent.state.status == .verified && agent.state.edits.count == 1)
         #expect(agent.state.runs.map(\.exitCode) == [0,0,0,0])
         #expect(try agent.result.patch.contains("+    return a * b"))
+    }
+}
+
+extension EngineeringAgentTests {
+    @Test func failedPatchStageCannotPublishPartialOrReplaceExistingReview() throws {
+        let journal = try EngineeringJournal(id: UUID(), key: Data(repeating: 81, count: 32), create: true)
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        var state = EngineeringTaskState(id: journal.id, project: UUID(), base: "synthetic",
+            model: EngineeringModelID.synthetic.name, goal: "Synthetic fixture", intent: .repair, limits: try EngineeringLimits())
+        state.status = .accepted
+        try journal.save(state, prior: nil)
+        let patch = Data("synthetic reviewed patch".utf8)
+        let output = journal.directory.appendingPathComponent("review.patch")
+        #expect(throws: EngineeringIssue.invalidReceipt) {
+            _ = try journal.export(patch, write: { file, data in
+                try file.write(contentsOf: data.prefix(4))
+                throw EngineeringIssue.invalidReceipt
+            })
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: journal.directory.path) == ["state.sealed"])
+        // Simulate a short successful write; readback/size guard fails closed.
+        #expect(throws: EngineeringIssue.invalidReceipt) {
+            _ = try journal.export(patch, write: { file, data in try file.write(contentsOf: data.prefix(4)) })
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: journal.directory.path) == ["state.sealed"])
+        #expect(try journal.export(patch) == output)
+        #expect(try Data(contentsOf: output) == patch)
+        #expect(throws: EngineeringIssue.denied) { _ = try journal.export(Data("different".utf8)) }
+        #expect(try Data(contentsOf: output) == patch)
+    }
+
+    @Test func unknownChildSettlementStaysPendingAndCannotResume() async throws {
+        let repo = try Repo()
+        defer { repo.close() }
+        var agent: EngineeringAgent? = try repo.agent()
+        let initial = try #require(agent?.state)
+        agent = nil
+        var unsettled = initial
+        unsettled.status = .running
+        unsettled.commands = 1
+        unsettled.pending = true
+        unsettled.next = .test
+        #expect(!unsettled.markUnsettledChild(EngineeringIssue.denied))
+        #expect(unsettled.markUnsettledChild(EngineeringIssue.settlementPending))
+        #expect(unsettled.status == .uncertain && unsettled.pending && unsettled.runs.isEmpty)
+        do {
+            let journal = try EngineeringJournal(id: repo.id, key: repo.key, create: false)
+            try journal.save(unsettled, prior: initial)
+            #expect(try journal.load().pending)
+        }
+        let restored = try repo.agent(resume: true)
+        #expect(restored.state.status == .uncertain && restored.state.pending)
+        await #expect(throws: EngineeringIssue.denied) { try await runAgent(restored) }
+        #expect(restored.state.commands == 1 && restored.state.runs.isEmpty)
+    }
+
+    @Test func cancelledEngineeringProviderAttemptCountsAsCancellation() async throws {
+        let http = LocalEngineeringTransport()
+        http.cancelPost = true
+        let reviewer = EngineeringLocalReviewer(http: http)
+        let model = EngineeringLocalModel(reviewer: reviewer, model: .compact)
+        let source = "def scale(a,b):\n    return a + b\n"
+        let request = EngineeringRequest(goal: "Synthetic numeric edit", dialogue: [], path: "units.py",
+            digest: EngineeringPatchHash.sha256(Data(source.utf8)), source: source,
+            diagnostic: "tested", line: 0, examples: [], previous: [])
+        await #expect(throws: (any Error).self) { _ = try await model.propose(request, authorize: { true }) }
+        #expect(http.requests.map(\.url?.path) == ["/api/tags","/api/chat"])
+        #expect(reviewer.totals.requests == 1 && reviewer.totals.cancelled == 1 && reviewer.totals.failed == 0)
+        #expect(reviewer.totals.unknownInput == 1 && reviewer.totals.unknownOutput == 1)
     }
 }

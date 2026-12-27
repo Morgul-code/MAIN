@@ -190,6 +190,12 @@ package struct EngineeringAnalysis: Sendable {
             try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         } catch {
             if revoked { throw error }
+            // No child completion receipt was available. A pause/cancel is
+            // not proof of process termination and must not permit another RUN.
+            if state.markUnsettledChild(error) {
+                try save()
+                throw error
+            }
             if stopping != nil || error is CancellationError || Task.isCancelled {
                 state.status = stopping ?? .paused
             } else {

@@ -259,19 +259,28 @@ extension EngineeringLocalReviewer {
             if let value = sample.outputTokens { totals.outputTokens += value } else { totals.unknownOutput += 1 }
             hooks?.finish(ticket, completion, sample)
         }
-        let response = try await http.fetch(req)
-        if response.status == 200 { sample = .parse(response.body) }
-        guard !Task.isCancelled else { completion = .cancelled; throw CancellationError() }
-        guard response.status == 200, response.body.count <= 256_000,
-              let decoded = try? JSONDecoder().decode(Response.self, from: response.body),
-              decoded.model == model.rawValue, decoded.done, decoded.done_reason == "stop", decoded.error == nil,
-              let output = decoded.message, output.role == "assistant", output.toolCalls?.isEmpty != false,
-              output.content.utf8.count <= 5000, let fields = AgentLoopContract.strictObject(output.content),
-              let before = fields["before"], let after = fields["after"], let reason = fields["reason"],
-              (1...512).contains(reason.utf8.count),
-              [before,after,reason].allSatisfy({ (try? EngineeringReadPolicy.validateText(Data($0.utf8))) != nil })
-        else { throw EngineeringAnalysisIssue.invalidResponse }
-        completion = .completed
-        return (before,after,reason)
+        do {
+            let response = try await http.fetch(req)
+            if response.status == 200 { sample = .parse(response.body) }
+            try Task.checkCancellation()
+            guard response.status == 200, response.body.count <= 256_000,
+                  let decoded = try? JSONDecoder().decode(Response.self, from: response.body),
+                  decoded.model == model.rawValue, decoded.done, decoded.done_reason == "stop", decoded.error == nil,
+                  let output = decoded.message, output.role == "assistant", output.toolCalls?.isEmpty != false,
+                  output.content.utf8.count <= 5000, let fields = AgentLoopContract.strictObject(output.content),
+                  Set(fields.keys) == ["before","after","reason"],
+                  let before = fields["before"], let after = fields["after"], let reason = fields["reason"],
+                  (before.isEmpty && after.isEmpty) || ((1...2048).contains(before.utf8.count) && (1...2048).contains(after.utf8.count)),
+                  (1...512).contains(reason.utf8.count),
+                  [before,after,reason].allSatisfy({ (try? EngineeringReadPolicy.validateText(Data($0.utf8))) != nil })
+            else { throw EngineeringAnalysisIssue.invalidResponse }
+            completion = .completed
+            return (before,after,reason)
+        } catch {
+            if Task.isCancelled || Failure.safe(error) == .cancelled {
+                completion = .cancelled
+            }
+            throw error
+        }
     }
 }

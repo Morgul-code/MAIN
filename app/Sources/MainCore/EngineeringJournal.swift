@@ -44,6 +44,14 @@ package struct EngineeringTaskState: Codable, Sendable {
     package internal(set) var runs: [EngineeringRun] = []
     package internal(set) var edits: [EngineeringEdit] = []
     var pending = false
+
+    /// A reap timeout is an unknown child settlement, even if the owner
+    /// pressed pause/cancel. No receipt or retry authority can be inferred.
+    mutating func markUnsettledChild(_ error: Error) -> Bool {
+        guard pending, next != .propose, (error as? EngineeringIssue) == .settlementPending else { return false }
+        status = .uncertain
+        return true
+    }
 }
 
 /// One locked, encrypted checkpoint per job. No bookmarks, root paths, raw
@@ -123,25 +131,52 @@ package final class EngineeringJournal {
         else { throw EngineeringIssue.corruptCheckpoint }
     }
 
-    func export(_ patch: Data) throws -> URL {
-        let name = "review.patch"
+    // Stage exact bytes privately. Publish under the known output name only
+    // after write, sync and readback; exclusive atomic rename cannot replace
+    // an existing output. A failed stage leaves no misleading review.patch.
+    func export(_ patch: Data, write: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }) throws -> URL {
+        let name = "review.patch", temp = ".review-" + UUID().uuidString + ".tmp"
         var pinned = stat(), path = stat()
-        guard try load().status == .accepted, fstat(fd,&pinned) == 0,
+        guard !patch.isEmpty, patch.count <= 64 * 1024,
+              try load().status == .accepted, fstat(fd,&pinned) == 0,
               lstat(directory.path,&path) == 0, path.st_dev == pinned.st_dev,
               path.st_ino == pinned.st_ino, path.st_mode & 0o7777 == 0o700
         else { throw EngineeringIssue.denied }
-        let file = openat(fd, name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        var destination = stat()
+        guard fstatat(fd,name,&destination,AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else { throw EngineeringIssue.denied }
+        let file = openat(fd, temp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard file >= 0 else { throw EngineeringIssue.denied }
         let stream = FileHandle(fileDescriptor: file, closeOnDealloc: true)
-        defer { try? stream.close() }
-        try stream.write(contentsOf: patch)
+        var initial = stat()
+        guard fstat(file,&initial) == 0 else { try? stream.close(); throw EngineeringIssue.invalidReceipt }
+        defer {
+            try? stream.close()
+            var linked = stat()
+            if fstatat(fd,temp,&linked,AT_SYMLINK_NOFOLLOW) == 0,
+               linked.st_dev == initial.st_dev, linked.st_ino == initial.st_ino { _ = unlinkat(fd,temp,0) }
+        }
+        guard initial.st_uid == getuid(), initial.st_mode & S_IFMT == S_IFREG,
+              initial.st_mode & 0o7777 == 0o600, initial.st_nlink == 1, initial.st_size == 0
+        else { throw EngineeringIssue.invalidReceipt }
+        try write(stream,patch)
         try stream.synchronize()
         try stream.seek(toOffset: 0)
         var linked = stat(), st = stat()
-        guard fstat(file,&st) == 0, st.st_mode & 0o7777 == 0o600, st.st_nlink == 1,
-              fstatat(fd,name,&linked,AT_SYMLINK_NOFOLLOW) == 0, linked.st_ino == st.st_ino,
-              try stream.read(upToCount: patch.count+1) == patch, fsync(fd) == 0
+        guard fstat(file,&st) == 0, st.st_mode & 0o7777 == 0o600, st.st_nlink == 1, st.st_size == patch.count,
+              fstatat(fd,temp,&linked,AT_SYMLINK_NOFOLLOW) == 0, linked.st_ino == st.st_ino, linked.st_dev == st.st_dev,
+              try stream.read(upToCount: patch.count+1) == patch
         else { throw EngineeringIssue.invalidReceipt }
+        // Reconfirm the pinned parent before publishing. The same UID threat
+        // is not in scope, but a moved/replaced directory must fail closed.
+        guard lstat(directory.path,&path) == 0, path.st_dev == pinned.st_dev, path.st_ino == pinned.st_ino,
+              path.st_mode & 0o7777 == 0o700 else { throw EngineeringIssue.denied }
+        guard renameatx_np(fd,temp,fd,name,UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw EngineeringIssue.denied }
+            throw EngineeringIssue.invalidReceipt
+        }
+        guard fstatat(fd,name,&linked,AT_SYMLINK_NOFOLLOW) == 0, linked.st_ino == st.st_ino,
+              linked.st_dev == st.st_dev, linked.st_size == patch.count, linked.st_nlink == 1,
+              fsync(fd) == 0 else { throw EngineeringIssue.invalidReceipt }
         return directory.appendingPathComponent(name)
     }
 }

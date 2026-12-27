@@ -118,7 +118,7 @@ enum EngineeringRunner {
         // async suspension it may run on a different worker and never wake.
         let reapDeadline = ContinuousClock.now.advanced(by: .seconds(2))
         while child.isRunning {
-            guard ContinuousClock.now < reapDeadline else { throw EngineeringIssue.invalidReceipt }
+            guard ContinuousClock.now < reapDeadline else { throw EngineeringIssue.settlementPending }
             if Task.isCancelled { await Task.yield() }
             else { try? await Task.sleep(for: .milliseconds(2)) }
         }
