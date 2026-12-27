@@ -272,6 +272,40 @@ import Testing
         #expect(provider.usage.requests == 2 && provider.usage.totalTokens == 12)
     }
 
+    @Test func upstreamRateLimitUsesOnlyTypedMetadataAndFreeFallbackIsOptIn() async throws {
+        let (provider, mock) = try await prepare()
+        try provider.choose(chosen)
+        let raw = Data(#"{"error":{"code":429,"metadata":{"limit_source":"upstream_provider_shared_pool","provider_name":"do-not-display","retry_after_seconds":5,"raw":"secret raw"}}}"#.utf8)
+        let rate = try #require(OpenRouterRateLimit.parse(raw, http429: false))
+        #expect(rate.origin == .upstream && rate.retryAfterSeconds == 5)
+        #expect(!rate.explanation.contains("do-not-display") && !rate.explanation.contains("secret raw"))
+        mock.streamLines = ["data: " + String(decoding: raw, as: UTF8.self)]
+        let before = mock.requests.count
+        await #expect(throws: Failure.quota) { try await provider.stream([Turn(role: .user, content: "synthetic chat")]) { _ in } }
+        #expect(mock.requests.count == before + 1 && provider.lastIssue?.contains("Бесплатный пул поставщика перегружен") == true)
+        #expect(provider.lastIssue?.contains("5 с") == true && provider.allowFreeProviderFallbacks == false)
+        try provider.setFreeProviderFallbacks(true)
+        try stream(mock)
+        try await provider.stream([Turn(role: .user, content: "synthetic chat")]) { _ in }
+        let request = try #require(mock.requests.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
+        let routing = try #require(json["provider"] as? [String: Any])
+        #expect(routing["max_price"] as? [String: Int] == ["prompt":0,"completion":0,"request":0])
+        #expect(routing["allow_fallbacks"] as? Bool == true && routing["data_collection"] as? String == "deny")
+        #expect(json["model"] as? String == chosen && json["models"] == nil && mock.requests.count == before + 2)
+        try provider.choose("openrouter/free")
+        try stream(mock, model: chosen)
+        try await provider.stream([Turn(role: .user, content: "synthetic chat")]) { _ in }
+        let routerBody = try #require(mock.requests.last?.httpBody)
+        let routerJSON = try #require(JSONSerialization.jsonObject(with: routerBody) as? [String: Any])
+        #expect((routerJSON["provider"] as? [String: Any])?["allow_fallbacks"] as? Bool == false)
+        provider.clear()
+        #expect(!provider.allowFreeProviderFallbacks)
+        let malformed = Data(#"{"error":{"code":429,"metadata":{"retry_after_seconds":true,"limit_source":"secret arbitrary"}}}"#.utf8)
+        #expect(OpenRouterRateLimit.parse(malformed, http429: true)?.origin == .unknown)
+        #expect(OpenRouterRateLimit.parse(malformed, http429: true)?.retryAfterSeconds == nil)
+    }
+
     @Test func toolOnlyAndNonTextCatalogRowsCannotSpendChatQuota() async throws {
         let known = "scaledown/toolcall:free", described = "lab/typed-tool:free", nonText = "lab/image:free"
         var explicit = entry(described)

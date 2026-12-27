@@ -36,6 +36,56 @@ extension Failure {
     }
 }
 
+/// Bounded OpenRouter 429 metadata. Do not retain response text, provider
+/// names, identifiers, cookies, headers or remediation URLs.
+struct OpenRouterRateLimit: Error, Equatable, Sendable {
+    enum Origin: Equatable, Sendable { case upstream, capacity, newAccount, unknown }
+    let origin: Origin
+    let retryAfterSeconds: Int?
+
+    private struct Envelope: Decodable {
+        struct RemoteError: Decodable {
+            struct Metadata: Decodable {
+                let limit_source: String?
+                let retry_after_seconds: Int?
+            }
+            let code: Int?
+            let metadata: Metadata?
+        }
+        let error: RemoteError?
+    }
+
+    static func parse(_ body: Data, http429: Bool, originHeader: String? = nil,
+                      retryHeader: String? = nil) -> Self? {
+        guard body.count <= 65_536 else { return http429 ? .init(origin: .unknown, retryAfterSeconds: nil) : nil }
+        let error = (try? JSONDecoder().decode(Envelope.self, from: body))?.error
+        guard http429 || error?.code == 429 else { return nil }
+        let source = error?.metadata?.limit_source
+        let origin: Origin = switch source {
+        case "upstream_provider_shared_pool": .upstream
+        case "openrouter_guardrail_rate_limit": .capacity
+        case "openrouter_new_account": .newAccount
+        default: originHeader == "provider" ? .upstream : .unknown
+        }
+        let headerSeconds = retryHeader.flatMap { value -> Int? in
+            guard (1...5).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int(value)
+        }
+        let delay = headerSeconds ?? error?.metadata?.retry_after_seconds
+        return .init(origin: origin, retryAfterSeconds: delay.flatMap { (1...86_400).contains($0) ? $0 : nil })
+    }
+
+    var explanation: String {
+        let reason: String = switch origin {
+        case .upstream: "Бесплатный пул поставщика перегружен или временно ограничен. Это не подтверждает исчерпание дневной квоты OpenRouter."
+        case .capacity: "Сработало ограничение пропускной способности аккаунта или рабочего пространства."
+        case .newAccount: "OpenRouter сообщил временное ограничение нового аккаунта."
+        case .unknown: "Источник ограничения не подтверждён: возможны квота аккаунта или временный лимит модели/провайдера."
+        }
+        return "OpenRouter: запрос ограничен (429). " + reason + (retryAfterSeconds.map { " Сервис указал подождать как минимум \($0) с." } ?? "") + " Обновите квоту в настройках; если запросы остались, выберите другую бесплатную модель. Автоматического повтора MAIN нет."
+    }
+}
+
 @MainActor protocol Transport {
     func fetch(_ request: URLRequest) async throws -> Reply
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws
@@ -130,6 +180,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if http.statusCode != 200 {
             var data = Data()
             for try await byte in bytes.prefix(65_536) { data.append(byte) }
+            if http.statusCode == 429, request.url?.scheme == "https", request.url?.host == "openrouter.ai",
+               request.url?.path == "/api/v1/chat/completions",
+               let rate = OpenRouterRateLimit.parse(data, http429: true,
+                   originHeader: http.value(forHTTPHeaderField: "x-openrouter-error-origin"),
+                   retryHeader: http.value(forHTTPHeaderField: "Retry-After")) { throw rate }
             throw Failure.remote(http.statusCode, Reply(status: http.statusCode, body: data).code)
         }
         try await withTaskCancellationHandler {

@@ -174,6 +174,7 @@ package struct OpenRouterToolDefinition: Sendable {
     package private(set) var sessionID: UUID?
     package private(set) var busy = false
     package private(set) var connected = false
+    package private(set) var allowFreeProviderFallbacks = false
     package private(set) var models: [OpenRouterModel] = []
     package private(set) var selectedModelID = "openrouter/free"
     package private(set) var usage = OpenRouterUsage()
@@ -348,6 +349,7 @@ package struct OpenRouterToolDefinition: Sendable {
         self.key = key
         savedPreferenceScope = nil; savedPreferenceProof = nil
         sessionID = UUID()
+        allowFreeProviderFallbacks = false
         connected = false
         catalogDate = nil
         models = []
@@ -360,6 +362,7 @@ package struct OpenRouterToolDefinition: Sendable {
         key = nil
         savedPreferenceScope = nil; savedPreferenceProof = nil
         sessionID = nil
+        allowFreeProviderFallbacks = false
         connected = false
         catalogDate = nil
         models = []
@@ -403,6 +406,14 @@ package struct OpenRouterToolDefinition: Sendable {
                 (65...90).contains($0) || (97...122).contains($0) ||
                 (48...57).contains($0) || [45, 46, 95, 47, 58].contains($0)
             }
+    }
+
+    /// Only explicit session preference, no automatic client retries or paid
+    /// fallback list. OpenRouter can consider another zero-price endpoint of
+    /// the exact selected model, subject to all existing routing filters.
+    package func setFreeProviderFallbacks(_ enabled: Bool) throws {
+        guard !busy, connected, catalogFresh, hasKey else { throw Failure.denied }
+        allowFreeProviderFallbacks = enabled
     }
 
     package func choose(_ id: String) throws {
@@ -480,7 +491,7 @@ package struct OpenRouterToolDefinition: Sendable {
         case 401: throw Failure.expired
         case 402: throw Failure.budget
         case 403: throw Failure.restricted
-        case 429: throw Failure.quota
+        case 429: throw OpenRouterRateLimit.parse(reply.body, http429: true) ?? OpenRouterRateLimit(origin: .unknown, retryAfterSeconds: nil)
         case 404: throw Failure.unsupported
         default: throw Failure.provider
         }
@@ -505,6 +516,10 @@ package struct OpenRouterToolDefinition: Sendable {
         guard sessionID == session else { throw Failure.cancelled }
     }
     private func diagnostic(_ error: Error) -> Failure {
+        if let rate = error as? OpenRouterRateLimit {
+            lastIssue = rate.explanation
+            return .quota
+        }
         let safe = Failure.safe(error)
         switch safe {
         case .expired: lastIssue = "OpenRouter: API-ключ отклонён. Проверьте ключ."
@@ -624,6 +639,7 @@ package struct OpenRouterToolDefinition: Sendable {
         }
         if value.error != nil {
             try rejectExplicitCost(data)
+            if let rate = OpenRouterRateLimit.parse(data, http429: false) { throw rate }
             throw Failure.provider
         }
         return value
@@ -691,7 +707,7 @@ package struct OpenRouterToolDefinition: Sendable {
         return ["model": selectedModelID, "messages": wire, "max_tokens": 2048,
                 "stream": streaming, "provider": [
                     "max_price": ["prompt": 0, "completion": 0, "request": 0],
-                    "require_parameters": true, "data_collection": "deny", "allow_fallbacks": false
+                    "require_parameters": true, "data_collection": "deny", "allow_fallbacks": allowFreeProviderFallbacks && selectedModelID != Self.freeRouter
                 ]]
     }
 

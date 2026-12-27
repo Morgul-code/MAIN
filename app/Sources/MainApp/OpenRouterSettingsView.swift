@@ -171,6 +171,15 @@ import MainCore
                         Text(model.displayName).tag(model.id)
                     }
                 }.disabled((selectModel == nil && !allowSessionChanges) || !provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
+                Toggle("Резервный бесплатный поставщик той же модели", isOn: Binding(
+                    get: { provider.allowFreeProviderFallbacks },
+                    set: { enabled in
+                        do { try provider.setFreeProviderFallbacks(enabled) }
+                        catch { notice = "Не удалось изменить маршрутизацию. Обновите каталог." }
+                    }
+                )).disabled(!provider.capabilities.ready || provider.busy || provider.selectedModelID == OpenRouterProvider.freeRouter)
+                Text("Только на этот сеанс: другой подходящий поставщик выбранной модели, цена строго 0, прежняя защита данных. MAIN не повторяет запрос самостоятельно.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
                 Text("Черновики разных моделей хранятся отдельно до 15 минут; при возврате к модели открывается её последний временный чат.")
                     .font(.caption).foregroundStyle(Theme.secondary)
                 if let model = provider.models.first(where: { $0.id == provider.selectedModelID }) {
