@@ -152,6 +152,12 @@ private struct EngineeringReadWalker {
     @ObservationIgnored private var identities: [UUID: EngineeringReadIdentity] = [:]
     @ObservationIgnored private var previewBytes: Data?
     @ObservationIgnored private var patchBytes: Data?
+    @ObservationIgnored private var analysisRunID: UUID?
+    @ObservationIgnored private var analysisClaimed = false
+    package private(set) var analysisDraft: EngineeringAnalysisDraft?
+    package private(set) var analysisResult: EngineeringAnalysisResult?
+    package private(set) var analysisRunning = false
+    package var analysisLineCount: Int { previewBytes.map(EngineeringAnalysisPolicy.lineCount) ?? 0 }
     package private(set) var patch: EngineeringPatchPreview?
     package private(set) var verification: EngineeringPatchVerification?
     package private(set) var index: EngineeringReadIndex?
@@ -313,7 +319,7 @@ private struct EngineeringReadWalker {
     }
 
     private func currentPatchBase(scopeID: UUID, projectID: UUID, entryID: UUID,
-                                  readRevision: UUID) throws -> (data: Data, entry: EngineeringReadEntry) {
+                                  readRevision: UUID, requiresNonExecutable: Bool = true) throws -> (data: Data, entry: EngineeringReadEntry) {
         guard let index, let root, let preview, let previewBytes,
               preview.scopeID == scopeID, preview.revision == readRevision, preview.entry.id == entryID,
               let expected = identities[entryID] else {
@@ -327,7 +333,7 @@ private struct EngineeringReadWalker {
               entry == preview.entry else { invalidatePatch(); throw EngineeringPatchIssue.stalePreview }
         // Never prepare a replacement for existing executable/special-mode
         // files, even though read-only source inspection can display them.
-        guard expected.mode & 0o7111 == 0 else { invalidatePatch(); throw EngineeringPatchIssue.executable }
+        guard !requiresNonExecutable || expected.mode & 0o7111 == 0 else { invalidatePatch(); throw EngineeringPatchIssue.executable }
         let bytes: Data
         do { bytes = try read(root: root, components: components, expected: expected) }
         catch {
@@ -338,12 +344,119 @@ private struct EngineeringReadWalker {
         return (bytes, entry)
     }
 
+    /// Owner selects a line range and reviews the exact JSON user payload
+    /// before any inference. No provider or other file is accessed here.
+    package func prepareAnalysis(scopeID: UUID, projectID: UUID, entryID: UUID, readRevision: UUID,
+                                 firstLine: Int, lastLine: Int, kind: EngineeringAnalysisKind,
+                                 modelID: String, ownerConfirmed: Bool) throws -> EngineeringAnalysisDraft {
+        guard ownerConfirmed else { throw EngineeringAnalysisIssue.denied }
+        guard !analysisRunning else { throw EngineeringAnalysisIssue.busy }
+        clearAnalysis()
+        let base = try currentAnalysisBase(scopeID: scopeID, projectID: projectID, entryID: entryID, readRevision: readRevision)
+        let binding = try EngineeringPatchBinding(scopeID: scopeID, projectID: projectID, entryID: entryID,
+            readRevision: readRevision, relativePath: base.entry.relativePath)
+        let draft = try EngineeringAnalysisPolicy.prepare(binding: binding, base: base.data,
+            firstLine: firstLine, lastLine: lastLine, kind: kind, modelID: modelID)
+        analysisDraft = draft
+        return draft
+    }
+
+    /// The second explicit click creates one volatile run, bound to the
+    /// displayed payload, current model ID, project, scope and read revision.
+    package func beginAnalysis(draftID: UUID, modelID: String, ownerConfirmed: Bool) throws -> EngineeringAnalysisRun {
+        guard ownerConfirmed else { throw EngineeringAnalysisIssue.denied }
+        guard !analysisRunning else { throw EngineeringAnalysisIssue.busy }
+        guard let draft = analysisDraft, draft.id == draftID, draft.modelID == modelID, analysisResult == nil else {
+            clearAnalysis(); throw EngineeringAnalysisIssue.stale
+        }
+        try recheckAnalysis(draft)
+        let run = EngineeringAnalysisRun(id: UUID(), draft: draft)
+        analysisRunID = run.id
+        analysisClaimed = false
+        analysisRunning = true
+        return run
+    }
+
+    package func analysisCurrent(_ run: EngineeringAnalysisRun, modelID: String) -> Bool {
+        guard analysisRunning, analysisRunID == run.id, let stored = analysisDraft, stored == run.draft,
+              Data(stored.payload.utf8) == Data(run.draft.payload.utf8),
+              Data(stored.excerpt.utf8) == Data(run.draft.excerpt.utf8),
+              run.draft.modelID == modelID, index?.scopeID == run.draft.binding.scopeID,
+              index?.projectID == run.draft.binding.projectID,
+              preview?.revision == run.draft.binding.readRevision,
+              preview?.entry.id == run.draft.binding.entryID else { return false }
+        return true
+    }
+
+    /// Recheck exact bytes immediately before the single local generation.
+    /// No duplicate claim, no stale source, no capability to perform tools.
+    package func claimAnalysis(_ run: EngineeringAnalysisRun, modelID: String) -> Bool {
+        guard analysisCurrent(run, modelID: modelID), !analysisClaimed else { return false }
+        do { try recheckAnalysis(run.draft) }
+        catch { clearAnalysis(); return false }
+        analysisClaimed = true
+        return true
+    }
+
+    /// Retain the plain advisory result only if the owner-approved source
+    /// still matches after inference; otherwise discard it completely.
+    package func completeAnalysis(_ run: EngineeringAnalysisRun, modelID: String,
+                                  result: EngineeringAnalysisResult) throws {
+        guard analysisCurrent(run, modelID: modelID), analysisClaimed else {
+            if analysisRunID == run.id { clearAnalysis() }
+            throw EngineeringAnalysisIssue.stale
+        }
+        do {
+            try recheckAnalysis(run.draft)
+            try EngineeringAnalysisPolicy.validate(result)
+        } catch { clearAnalysis(); throw error }
+        analysisResult = result
+        analysisRunID = nil
+        analysisClaimed = false
+        analysisRunning = false
+    }
+
+    package func failAnalysis(_ run: EngineeringAnalysisRun) {
+        if analysisRunID == run.id { clearAnalysis() }
+    }
+
+    package func clearAnalysis() {
+        analysisRunID = nil
+        analysisClaimed = false
+        analysisRunning = false
+        analysisDraft = nil
+        analysisResult = nil
+    }
+
+    private func currentAnalysisBase(scopeID: UUID, projectID: UUID, entryID: UUID,
+                                     readRevision: UUID) throws -> (data: Data, entry: EngineeringReadEntry) {
+        do {
+            return try currentPatchBase(scopeID: scopeID, projectID: projectID, entryID: entryID,
+                readRevision: readRevision, requiresNonExecutable: false)
+        } catch EngineeringPatchIssue.changedBase {
+            clearAnalysis(); throw EngineeringAnalysisIssue.changedSource
+        } catch {
+            clearAnalysis(); throw EngineeringAnalysisIssue.stale
+        }
+    }
+
+    private func recheckAnalysis(_ draft: EngineeringAnalysisDraft) throws {
+        let binding = draft.binding
+        let base = try currentAnalysisBase(scopeID: binding.scopeID, projectID: binding.projectID, entryID: binding.entryID,
+            readRevision: binding.readRevision)
+        guard try EngineeringAnalysisPolicy.matches(draft, base: base.data) else {
+            clearAnalysis(); throw EngineeringAnalysisIssue.changedSource
+        }
+        try EngineeringAnalysisPolicy.validate(draft)
+    }
+
     package func invalidatePatch() {
         verification = nil
         patch = nil
         patchBytes = nil
     }
     package func clearPreview() {
+        clearAnalysis()
         invalidatePatch()
         previewBytes = nil
         preview = nil
