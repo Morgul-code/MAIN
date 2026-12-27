@@ -30,6 +30,15 @@ package struct EngineeringLocalReviewSample: Equatable, Sendable {
     }
 }
 
+/// Actual local generation attempt metadata, keyed to one volatile run.
+/// No source, advisory text, path or project identifier. A receipt means a
+/// generation request was attempted, not necessarily answered by Ollama.
+package struct EngineeringLocalReviewReceipt: Equatable, Sendable {
+    package let runID: UUID
+    package let completion: EngineeringLocalReviewCompletion
+    package let sample: EngineeringLocalReviewSample
+}
+
 /// Optional host adapter to the existing engineering-contour telemetry.
 /// Metadata only; no source, result text, paths, IDs, or credentials.
 package struct EngineeringLocalReviewHooks {
@@ -77,6 +86,7 @@ package struct EngineeringLocalReviewTotals: Equatable, Sendable {
     private let http: any Transport
     @ObservationIgnored private let hooks: EngineeringLocalReviewHooks?
     @ObservationIgnored private var usedRuns = Set<UUID>()
+    @ObservationIgnored private var receipts: [UUID: EngineeringLocalReviewReceipt] = [:]
     package private(set) var busy = false
     package private(set) var totals = EngineeringLocalReviewTotals()
 
@@ -85,6 +95,13 @@ package struct EngineeringLocalReviewTotals: Equatable, Sendable {
     }
     init(http: any Transport, hooks: EngineeringLocalReviewHooks? = nil) {
         self.http = http; self.hooks = hooks
+    }
+
+    /// One-time transfer of exact run metadata to a local advisory workflow.
+    /// No receipt for catalog-only checks or denied dispatch. Bound by the
+    /// same reviewer lifetime cap as usedRuns; no persistent accounting.
+    package func takeReceipt(for runID: UUID) -> EngineeringLocalReviewReceipt? {
+        receipts.removeValue(forKey: runID)
     }
 
     private func request(path: String) -> URLRequest {
@@ -161,6 +178,7 @@ package struct EngineeringLocalReviewTotals: Equatable, Sendable {
             else { totals.unknownInput += 1 }
             if let output = sample.outputTokens { totals.outputTokens += output }
             else { totals.unknownOutput += 1 }
+            receipts[run.id] = EngineeringLocalReviewReceipt(runID: run.id, completion: completion, sample: sample)
             hooks?.finish(ticket, completion, sample)
         }
         do {

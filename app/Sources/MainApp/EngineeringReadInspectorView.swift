@@ -10,6 +10,7 @@ import MainCore
     var reviewer: EngineeringLocalReviewer? = nil
     var selectedModel: @MainActor () -> LocalProvider.Model = { .compact }
     @State private var session = EngineeringReadSession()
+    @State private var workflow = EngineeringAdvisoryWorkflow()
     @State private var projectID: UUID?
     @State private var pickerProject: UUID?
     @State private var pickerProfile: UUID?
@@ -44,13 +45,16 @@ import MainCore
                 DashboardTitle(title: "Просмотр реального проекта",
                     subtitle: "Только локальные метаданные и один выбранный текстовый файл. Не инженерная симуляция.",
                     icon: "folder.badge.gearshape", tint: Theme.signal)
-                DashboardTag(title: "Реальное чтение · только на Mac · 0 вызовов моделей", icon: "lock.shield")
+                DashboardTag(title: "Реальное чтение · только на Mac · модель только по явной кнопке", icon: "lock.shield")
                 if !available {
                     DashboardEmpty(title: "Просмотр недоступен",
                         subtitle: "Нужен обычный локальный профиль MAIN без конфиденциального режима или текущей операции.", icon: "lock")
                 } else {
                     folderControl
                     if let index = session.index, index.projectID == projectID {
+                        if workflow.scopeID == nil || (workflow.scopeID == index.scopeID && workflow.projectID == index.projectID) {
+                            workflowPanel(index)
+                        }
                         listing(index)
                         if let preview = session.preview, preview.scopeID == index.scopeID {
                             previewPanel(preview)
@@ -86,14 +90,27 @@ import MainCore
             }
         }
         .onChange(of: projectID) { _, _ in revoke() }
+        .onChange(of: session.index?.scopeID) { old, new in
+            if old != new, workflow.scopeID != nil, workflow.scopeID != new {
+                workflow.revoke()
+                cancelAnalysis()
+            }
+        }
         .onChange(of: session.preview?.revision) { _, _ in
             clearDraft()
-            closeAnalysis()
+            if let draft = session.analysisDraft, workflow.ownsDraft(draft.id),
+               draft.binding.readRevision == session.preview?.revision {
+                // prepareNext intentionally reopened the approved row.
+                analysisOpen = true
+            } else { closeAnalysis() }
         }
         .onChange(of: firstLine) { _, _ in cancelAnalysis() }
         .onChange(of: lastLine) { _, _ in cancelAnalysis() }
         .onChange(of: analysisKind) { _, _ in cancelAnalysis() }
-        .onChange(of: selectedModel().rawValue) { _, _ in cancelAnalysis() }
+        .onChange(of: selectedModel().rawValue) { _, modelID in
+            if let planned = workflow.modelID, planned != modelID { workflow.stop(session: session) }
+            cancelAnalysis()
+        }
         .onChange(of: Data(replacement.utf8)) { old, new in
             session.invalidatePatch()
             if new.count > EngineeringReadPolicy.fileLimit {
@@ -136,6 +153,112 @@ import MainCore
             Text("Скрытые папки, ссылки, зависимости, подозрительные имена и неподдерживаемые форматы исключаются. Проверка текста консервативна, но не гарантирует обнаружение всех секретов. Не выбирай папки с конфиденциальными данными.")
                 .font(.caption).foregroundStyle(Theme.secondary)
         }
+    }
+
+    /// One volatile, sequential plan per selected folder. It only stores
+    /// queue metadata; every actual excerpt must be reopened and reviewed.
+    private func workflowPanel(_ index: EngineeringReadIndex) -> some View {
+        let summary = workflow.summary
+        return DashboardCard(tint: Theme.signal, emphasized: !workflow.steps.isEmpty) {
+            HStack {
+                Text("План локальных консультаций").font(.headline)
+                Spacer()
+                DashboardTag(title: "\(workflow.steps.count)/3 шага · только Mac", icon: "list.bullet.rectangle")
+            }
+            Text("Открой 1–3 нужных фрагмента, подготовь запросы и добавь их в план. Каждый шаг заново показывает точный текст, затем ожидает отдельного подтверждения. Без автоматического повтора, облака, записи или исполнения.")
+                .font(.callout).foregroundStyle(Theme.secondary)
+            if workflow.steps.isEmpty {
+                Text("Пока план пуст. Добавление доступно в обычном предпросмотре локального запроса.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            } else {
+                Text("Область #\(String(index.scopeID.uuidString.prefix(8))) · модель " + (workflow.modelID ?? "—"))
+                    .font(.caption).foregroundStyle(Theme.secondary)
+                ForEach(Array(workflow.steps.enumerated()), id: \.offset) { number, step in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(number + 1). \(step.relativePath) · \(step.firstLine)–\(step.lastLine)")
+                                    .font(.callout.weight(.medium))
+                                Text(step.kind.title + " · \(step.byteCount) Б")
+                                    .font(.caption).foregroundStyle(Theme.secondary)
+                            }
+                            Spacer()
+                            DashboardTag(title: advisoryStatus(step.status), tint: step.status == .completed ? Theme.accent : Theme.secondary)
+                        }
+                        Text("SHA-256 фрагмента: " + step.excerptSHA256)
+                            .font(.system(.caption2, design: .monospaced)).foregroundStyle(Theme.secondary)
+                        if let receipt = step.receipt {
+                            Text("Отчёт модели: вход " + (receipt.sample.inputTokens.map(String.init) ?? "неизвестно") +
+                                 " · ответ " + (receipt.sample.outputTokens.map(String.init) ?? "неизвестно"))
+                                .font(.caption).foregroundStyle(Theme.secondary)
+                        } else if step.authorizedAttempt {
+                            Text("Попытка разрешена; квитанция транспорта пока неизвестна.")
+                                .font(.caption).foregroundStyle(Theme.warning)
+                        }
+                        if let result = step.result, step.status == .completed {
+                            DisclosureGroup("Проверенная квитанция консультации") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    advisory("Краткий вывод", result.summary)
+                                    advisory("Возможные риски", result.risks)
+                                    advisory("Предлагаемые проверки", result.checks)
+                                }
+                            }
+                        }
+                    }.padding(6).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                }
+                DashboardBar(fraction: Double(summary.completed + summary.failed + summary.stale + summary.cancelled) /
+                    Double(max(1, summary.planned)), tint: Theme.signal)
+                Text("Завершено \(summary.completed) · ошибка \(summary.failed) · устарело \(summary.stale) · отменено \(summary.cancelled). Разрешено попыток \(summary.authorizedAttempts)/3; квитанций транспорта \(summary.transportReceipts).")
+                    .font(.caption)
+                Text("Учтённые токены только этих шагов: вход \(summary.reportedInputTokens), ответ \(summary.reportedOutputTokens). Попытки без сведений: \(summary.unknownInputAttempts)/\(summary.unknownOutputAttempts).")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+                if summary.terminal {
+                    DashboardTag(title: "Итог плана: только фактические завершённые консультации", icon: "checkmark.circle")
+                } else {
+                    HStack {
+                        Button("Показать следующий фрагмент") { showNextAdvisory(index) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!workflow.canPrepareNext || analysisTask != nil || workflow.modelID != selectedModel().rawValue)
+                        if !workflow.stopped {
+                            Button("Остановить план", role: .cancel) {
+                                workflow.stop(session: session)
+                                closeAnalysis()
+                            }
+                        }
+                        if !workflow.sealed {
+                            Button("Очистить черновик плана") {
+                                do { try workflow.clearUnstarted(ownerConfirmed: true); issue = nil }
+                                catch { issue = message(error) }
+                            }
+                        }
+                    }
+                }
+                Text("План действует только в выбранной папке и текущем сеансе. Обновление списка, закрытие папки или приложения удаляет план и результаты. Автоматического возобновления нет.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    private func advisoryStatus(_ value: EngineeringAdvisoryStepStatus) -> String {
+        switch value {
+        case .pending: "Ожидает показа"
+        case .awaitingApproval: "Проверь запрос"
+        case .running: "Локальный шаг"
+        case .completed: "Консультация получена"
+        case .failed: "Ошибка"
+        case .stale: "Исходник устарел"
+        case .cancelled: "Отменён"
+        }
+    }
+
+    private func showNextAdvisory(_ index: EngineeringReadIndex) {
+        guard available, index.projectID == projectID, analysisTask == nil else { return }
+        do {
+            clearDraft()
+            _ = try workflow.prepareNext(session: session, modelID: selectedModel().rawValue, ownerConfirmed: true)
+            analysisOpen = true
+            issue = nil
+        } catch { issue = message(error) }
     }
 
     private func listing(_ index: EngineeringReadIndex) -> some View {
@@ -300,12 +423,17 @@ import MainCore
     private func analysisPanel(_ preview: EngineeringReadPreview, projectID: UUID) -> some View {
         let lineCount = session.analysisLineCount
         let model = selectedModel()
+        let stepPrepared = session.analysisDraft.map { workflow.ownsDraft($0.id) } ?? false
         return DashboardCard(tint: Theme.signal, emphasized: true) {
             Text("Локальная консультация по фрагменту").font(.headline)
             Text("Выбери строки исходного файла (не черновика правки), проверь точный запрос и отдельно разреши один вызов установленной Qwen на Mac. Это советы, а не исправление файла или запуск теста.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             DashboardTag(title: "Только 127.0.0.1 · \(model.title) · без облака", icon: "lock.shield")
-            if lineCount == 0 {
+            if stepPrepared {
+                DashboardTag(title: "Шаг плана · точный фрагмент восстановлен", icon: "list.bullet.rectangle")
+                Text("Диапазон и цель этого шага зафиксированы при добавлении. Сверь исходник и JSON перед отдельным запуском.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            } else if lineCount == 0 {
                 Text("Файл пуст или имеет неподдерживаемые окончания строк. Анализ недоступен.").font(.caption)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
@@ -365,11 +493,20 @@ import MainCore
             }
             Text("Модель: " + draft.modelID + " · максимум 384 токена ответа. Ни путь, ни имя проекта, ни память, ни другие файлы не отправляются.")
                 .font(.caption).foregroundStyle(Theme.secondary)
+            if !workflow.ownsDraft(draft.id), !session.analysisRunning, session.analysisResult == nil {
+                Button("Добавить фрагмент в план (без запуска)") {
+                    do {
+                        try workflow.append(session: session, draftID: draft.id, modelID: model.rawValue, ownerConfirmed: true)
+                        issue = nil
+                    } catch { issue = message(error) }
+                }.disabled(!workflow.canAppend(draft, modelID: model.rawValue))
+            }
             if let reviewer {
                 HStack {
-                    Button("Проанализировать локально") { launchAnalysis(draft, reviewer: reviewer, model: model) }
+                    Button(workflow.ownsDraft(draft.id) ? "Выполнить этот шаг" : "Проанализировать локально") { launchAnalysis(draft, reviewer: reviewer, model: model) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(session.analysisRunning || session.analysisResult != nil || reviewer.busy || draft.modelID != model.rawValue)
+                        .disabled(session.analysisRunning || session.analysisResult != nil || reviewer.busy || draft.modelID != model.rawValue ||
+                            (workflow.sealed && !workflow.summary.terminal && !workflow.ownsDraft(draft.id)))
                     if session.analysisRunning {
                         ProgressView().controlSize(.small)
                         Button("Отменить") { cancelAnalysis() }
@@ -394,27 +531,46 @@ import MainCore
 
     private func launchAnalysis(_ draft: EngineeringAnalysisDraft, reviewer: EngineeringLocalReviewer, model: LocalProvider.Model) {
         guard available, projectID == draft.binding.projectID, selectedModel() == model, analysisTask == nil else { return }
+        let planned = workflow.ownsDraft(draft.id)
+        guard planned || !workflow.sealed || workflow.summary.terminal else {
+            issue = "Сначала закончи или останови текущий план консультаций."
+            return
+        }
         do {
-            let run = try session.beginAnalysis(draftID: draft.id, modelID: model.rawValue, ownerConfirmed: true)
+            let run: EngineeringAnalysisRun
+            if planned { run = try workflow.begin(session: session, draftID: draft.id, modelID: model.rawValue, ownerConfirmed: true) }
+            else { run = try session.beginAnalysis(draftID: draft.id, modelID: model.rawValue, ownerConfirmed: true) }
             analysisTaskID = run.id
             analysisTask = Task { @MainActor in
                 defer {
                     if analysisTaskID == run.id { analysisTask = nil; analysisTaskID = nil }
                 }
+                var receipt: EngineeringLocalReviewReceipt?
                 do {
                     let result = try await reviewer.review(run, model: model, valid: {
-                        available && projectID == draft.binding.projectID && selectedModel() == model &&
+                        guard available, projectID == draft.binding.projectID, selectedModel() == model else { return false }
+                        return planned ? workflow.current(session: session, run: run, modelID: model.rawValue) :
                             session.analysisCurrent(run, modelID: model.rawValue)
                     }, authorizeDispatch: {
-                        available && projectID == draft.binding.projectID && selectedModel() == model &&
+                        guard available, projectID == draft.binding.projectID, selectedModel() == model else { return false }
+                        return planned ? workflow.claim(session: session, run: run, modelID: model.rawValue) :
                             session.claimAnalysis(run, modelID: model.rawValue)
                     })
+                    receipt = reviewer.takeReceipt(for: run.id)
                     guard !Task.isCancelled, available, projectID == draft.binding.projectID,
                           selectedModel() == model else { throw EngineeringAnalysisIssue.cancelled }
-                    try session.completeAnalysis(run, modelID: model.rawValue, result: result)
+                    if planned {
+                        try workflow.complete(session: session, run: run, modelID: model.rawValue, result: result, receipt: receipt)
+                    } else { try session.completeAnalysis(run, modelID: model.rawValue, result: result) }
                     if analysisTaskID == run.id { issue = nil }
                 } catch {
-                    session.failAnalysis(run)
+                    if receipt == nil { receipt = reviewer.takeReceipt(for: run.id) }
+                    if planned {
+                        let safe = error as? EngineeringAnalysisIssue
+                        let status: EngineeringAdvisoryStepStatus = Task.isCancelled || safe == .cancelled ? .cancelled :
+                            (safe == .stale || safe == .changedSource ? .stale : .failed)
+                        workflow.fail(session: session, run: run, status: status, receipt: receipt)
+                    } else { session.failAnalysis(run) }
                     if analysisTaskID == run.id, !Task.isCancelled { issue = message(error) }
                 }
             }
@@ -422,6 +578,7 @@ import MainCore
     }
 
     private func cancelAnalysis() {
+        workflow.cancelCurrent(session: session)
         analysisTask?.cancel()
         analysisTask = nil
         analysisTaskID = nil
@@ -439,6 +596,7 @@ import MainCore
     }
     private func revoke() {
         closeAnalysis()
+        workflow.revoke()
         clearDraft()
         session.revoke()
         filter = ""
@@ -446,6 +604,17 @@ import MainCore
         pickerProject = nil; pickerProfile = nil
     }
     private func message(_ error: Error) -> String {
+        if let workflowError = error as? EngineeringAdvisoryIssue {
+            switch workflowError {
+            case .denied, .wrongScope: return "План больше не относится к текущему проекту или сеансу."
+            case .wrongModel: return "Модель плана изменилась. Автоматической замены модели нет."
+            case .duplicate: return "Этот фрагмент с такой же целью уже в плане."
+            case .full, .sealed: return "План ограничен тремя шагами и фиксируется после начала."
+            case .changedExcerpt: return "Фрагмент изменился или недоступен. Шаг не отправлен."
+            case .missingReceipt: return "Локальный ответ не имеет подтверждённой квитанции этого шага."
+            case .wrongState: return "Сейчас этот шаг нельзя запустить."
+            }
+        }
         if let analysis = error as? EngineeringAnalysisIssue {
             switch analysis {
             case .denied, .stale: return "Сеанс, выбранная модель или подтверждение запроса устарели."
