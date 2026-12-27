@@ -638,7 +638,7 @@ import MainCore
             case .changedReplacement: return "Черновик изменился после построения diff. Построй новый."
             }
         }
-        switch error as? EngineeringReadIssue {
+        return switch error as? EngineeringReadIssue {
         case .unsafeRoot: "Небезопасная или слишком широкая папка, путь со ссылкой либо недоступным предком. Выбери непосредственно каталог проекта."
         case .unsafePath, .denied: "Доступ к этому имени или действию не разрешён."
         case .staleSelection: "Снимок или выбор проекта устарел. Обнови список."
