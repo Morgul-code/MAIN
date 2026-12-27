@@ -151,22 +151,19 @@ struct ChatRail: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: .infinity)
             Divider()
-            HStack {
-                Button { main.openSettings() } label: { Label("Настройки", systemImage: "gearshape") }
-                Spacer()
-                Button { main.openCommandPalette() } label: { Image(systemName: "magnifyingglass.circle") }
-                    .help("Палитра команд · ⌘K").accessibilityLabel("Палитра команд")
-                Button { main.voice.stop(); main.voiceSettings = true } label: { Image(systemName: "waveform") }
-                    .help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
-                Button { main.openLibrary(.sync) } label: {
-                    Image(systemName: main.workspace?.queue.isEmpty == false ? "clock.badge.exclamationmark" : "internaldrive")
-                        .foregroundStyle(baseActive ? Theme.signal :
-                            main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
-                        .frame(width: 20, height: 22).background(baseActive ? Theme.accent.opacity(0.13) : Color.clear,
-                                               in: RoundedRectangle(cornerRadius: 5))
-                }.help("База и очередь изменений").accessibilityLabel("База и очередь")
-                    .accessibilityAddTraits(baseActive ? .isSelected : [])
-            }.frame(height: 28)
+            // Prefer a single compact row; narrow or enlarged-text layouts
+            // stack the label above the icon tools rather than abbreviate it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    settingsButton.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    footerTools.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    settingsButton
+                    footerTools
+                }
+            }.padding(.vertical, 2)
         }.padding(.horizontal, 12).padding(.bottom, 12)
         .buttonStyle(.plain).disabled(unavailable)
         .background(Theme.rail.ignoresSafeArea())
@@ -181,6 +178,33 @@ struct ChatRail: View {
             }.disabled(!(1...80).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
 
+    }
+
+    private var settingsButton: some View {
+        Button { main.openSettings() } label: {
+            Label("Настройки", systemImage: "gearshape").font(.callout.weight(.medium))
+                .fixedSize(horizontal: true, vertical: false).frame(minHeight: 24)
+        }
+    }
+
+    private var footerTools: some View {
+        HStack(spacing: 4) {
+            Button { main.openCommandPalette() } label: {
+                Image(systemName: "magnifyingglass.circle").frame(width: 22, height: 24)
+            }.help("Палитра команд · ⌘K").accessibilityLabel("Палитра команд")
+            Button { main.voice.stop(); main.voiceSettings = true } label: {
+                Image(systemName: "waveform").frame(width: 22, height: 24)
+            }.help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
+            Button { main.openLibrary(.sync) } label: {
+                Image(systemName: main.workspace?.queue.isEmpty == false ? "clock.badge.exclamationmark" : "internaldrive")
+                    .foregroundStyle(baseActive ? Theme.signal :
+                        main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
+                    .frame(width: 22, height: 24)
+                    .background(baseActive ? Theme.accent.opacity(0.13) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5))
+            }.help("База и очередь изменений").accessibilityLabel("База и очередь")
+                .accessibilityAddTraits(baseActive ? .isSelected : [])
+        }
     }
 
     private func present(_ item: Binding<SavedDialogue?>) -> Binding<Bool> {
