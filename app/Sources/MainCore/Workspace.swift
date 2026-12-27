@@ -2299,27 +2299,76 @@ private struct Replica: Codable {
         return replica.canonical
     }
 
+    private func reviewMutation(_ op: Mutation, now: Date) throws -> Approval {
+        guard !isQueued(op.target), !queue.contains(where: {
+            $0.operation.data?.derivedFrom.contains(op.target) == true || $0.operation.data?.booking?.related == op.target ||
+                $0.operation.data?.booking?.after == op.target
+        }) else { throw DomainError.pending }
+        if let data = op.data {
+            guard !data.derivedFrom.contains(where: isQueued), data.booking?.related.map(isQueued) != true,
+                  data.booking?.after.map(isQueued) != true
+            else { throw DomainError.pending }
+            if op.verb.creating, records.contains(where: { $0.id == op.target }) { throw DomainError.conflict }
+        }
+        try Schedule.validate(op, records: records, now: now)
+        return try PolicyEngine.review(op, snapshot: state(for: op), grants: grants, now: now)
+    }
+
     @discardableResult package func propose(_ op: Mutation, now: Date = Date()) throws -> Approval {
         guard !busy, approval == nil else { throw DomainError.pending }
         do {
-            guard !isQueued(op.target), !queue.contains(where: {
-                $0.operation.data?.derivedFrom.contains(op.target) == true || $0.operation.data?.booking?.related == op.target ||
-                    $0.operation.data?.booking?.after == op.target
-            }) else { throw DomainError.pending }
-            if let data = op.data {
-                guard !data.derivedFrom.contains(where: isQueued), data.booking?.related.map(isQueued) != true,
-                      data.booking?.after.map(isQueued) != true
-                else { throw DomainError.pending }
-                if op.verb.creating, records.contains(where: { $0.id == op.target }) { throw DomainError.conflict }
-            }
-            try Schedule.validate(op, records: records, now: now)
-            let proposal = try PolicyEngine.review(op, snapshot: state(for: op), grants: grants, now: now)
+            let proposal = try reviewMutation(op, now: now)
             approval = proposal
             return proposal
         } catch {
             try note(op, .denied)
             throw error
         }
+    }
+
+    /// The exact checkbox on the owner's local task list is its own consent.
+    /// No generic mutation, model plan, remote workspace or implicit dependent
+    /// invalidation can use this entry point. The normal signed commit and
+    /// receipt pipeline is still authoritative; never publish a review sheet.
+    package enum DirectTaskCompletion: Equatable, Sendable {
+        case confirmed(ActionReceipt)
+        case queued
+    }
+
+    package func changeTaskCompletionFromOwnerClick(_ displayed: Record, scope: UUID,
+                                                     confidential: Bool, now: Date = Date()) async throws -> DirectTaskCompletion {
+        guard !networked, scope == navigationIdentity, grants.tasks,
+              !busy, approval == nil else { throw DomainError.forbidden }
+        guard let live = record(displayed.id), live == displayed, live.owner == keys.owner,
+              var data = live.current, data.isTask, !isQueued(live.id),
+              !grants.blockedContext.contains(data.category),
+              !confidential || data.sensitivity == .device else { throw DomainError.conflict }
+        guard connected || data.sensitivity == .device else { throw DomainError.unavailable }
+        guard !records.contains(where: { $0.id != live.id && $0.current?.derivedFrom.contains(live.id) == true })
+        else { throw DomainError.dependency }
+        if !data.done {
+            guard let item = taskTriage(confidential: confidential, now: now).items.first(where: { $0.record == live }),
+                  !item.blocked else { throw DomainError.dependency }
+        }
+        data.done.toggle()
+        data.audience = nil // preserve the normal manual edit's cloud-revocation behavior
+        let op = Mutation(.editTask, data: data, existing: live, origin: .editor)
+        let proof: Approval
+        do {
+            proof = try reviewMutation(op, now: now)
+            guard proof.dependentCount == 0 else { throw DomainError.dependency }
+        } catch {
+            try note(op, .denied)
+            throw error
+        }
+        receipt = nil
+        let delivery = try await commitReviewed(proof, replacement: nil, now: now)
+        if delivery == .queued { return .queued }
+        guard let receipt, receipt.operation == op.id, receipt.target == live.id,
+              receipt.revision == live.revision + 1, receipt.verb == .editTask, receipt.delivery == delivery,
+              let saved = record(live.id), saved.revision == receipt.revision, saved.current == data
+        else { throw DomainError.conflict }
+        return .confirmed(receipt)
     }
 
     // A replacement is only offered after receipt lookup and a revision check. Cancelling leaves the queue intact.
@@ -2356,6 +2405,11 @@ private struct Replica: Codable {
         replacing = nil
         let op = expected.operation
         guard expected == input else { try note(op, .denied); throw DomainError.forbidden }
+        return try await commitReviewed(expected, replacement: replacement, now: now)
+    }
+
+    private func commitReviewed(_ expected: Approval, replacement: UUID?, now: Date) async throws -> Delivery {
+        let op = expected.operation
         let signed = try Approved(expected, key: keys.service)
         var projected = state(for: op)
         do {

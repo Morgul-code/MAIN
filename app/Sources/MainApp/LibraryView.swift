@@ -11,15 +11,13 @@ struct LibraryView: View {
 
     @State private var leaveEditor = false
     @State private var summary = false
-    @State private var scope: TaskScope = .open
     @State private var filtersOpen = false
     @State private var metadataOpen = false
     @State private var historyOpen = false
     @FocusState private var searchFocused: Bool
 
-    private enum TaskScope: String, CaseIterable {
-        case open = "Открытые", today = "Сегодня", completed = "Готовые", all = "Все"
-    }
+    private typealias TaskScope = LibraryModel.TaskScope
+    private var scope: TaskScope { panel.taskScope }
 
     private enum TaskGroup: String, CaseIterable {
         case overdue = "Просрочено", today = "Сегодня", next = "Предстоящие"
@@ -200,7 +198,7 @@ struct LibraryView: View {
         .background { CyberBackdrop() }
         .sheet(isPresented: $memoryImportOpen) { MemoryImportView(main: main, space: space) }
         .onChange(of: panel.section) {
-            summary = false; scope = .open; filtersOpen = false
+            summary = false; panel.taskScope = .open; filtersOpen = false
         }
         .onChange(of: panel.current?.id) {
             metadataOpen = false; historyOpen = false
@@ -325,7 +323,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var taskScopes: some View {
         ForEach(TaskScope.allCases, id: \.self) { option in
-            Button { scope = option } label: {
+            Button { panel.taskScope = option } label: {
                 HStack(spacing: 5) {
                     Text(option.rawValue).font(.callout.weight(scope == option ? .semibold : .regular))
                     Text(String(taskCount(option))).font(.caption.monospacedDigit())
@@ -485,7 +483,7 @@ struct LibraryView: View {
                 .multilineTextAlignment(.center)
             if panel.search.isEmpty && !hasAdvancedFilters {
                 if isTaskList && scope != .open && scope != .all {
-                    Button("Все открытые задачи") { scope = .open }
+                    Button("Все открытые задачи") { panel.taskScope = .open }
                         .buttonStyle(.bordered).tint(Theme.accent)
                 } else {
                     Button(isTaskList ? "Создать задачу" : "Добавить запись") {
@@ -503,20 +501,7 @@ struct LibraryView: View {
     }
 
     private func changeTaskCompletion(_ record: Record) {
-        guard let live = space.records.first(where: { $0.id == record.id && $0.revision == record.revision }),
-              var data = live.current, data.isTask, !space.isQueued(live.id),
-              !main.confidential || data.sensitivity == .device else {
-            panel.message = "Задача изменилась или недоступна."; return
-        }
-        guard data.done || !taskBlocked(live) else {
-            panel.message = "Проверьте зависимость или связанный источник."; return
-        }
-        panel.select(live)
-        data.audience = nil
-        data.done.toggle()
-        panel.draft = data
-        panel.propose(in: space)
-        panel.draft = live.current ?? data
+        Task { await main.changeVisibleTaskCompletion(record, in: space) }
     }
 
     private func taskRow(_ record: Record, _ d: Draft, group: TaskGroup, blocked: Bool) -> some View {
@@ -529,8 +514,8 @@ struct LibraryView: View {
                     .frame(width: 30, height: 30)
             }.buttonStyle(.plain)
                 .accessibilityLabel(d.done ? "Вернуть в работу" : "Завершить")
-                .help(d.done ? "Вернуть в работу…" : "Завершить…")
-                .disabled(space.isQueued(record.id) || blocked || (main.confidential && d.sensitivity != .device))
+                .help(d.done ? "Вернуть в работу" : "Завершить")
+                .disabled(main.locked || space.networked || space.isQueued(record.id) || blocked || (main.confidential && d.sensitivity != .device))
             Button { selectRecord(record) } label: {
                 HStack(alignment: .top, spacing: 9) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -686,7 +671,7 @@ struct LibraryView: View {
                         Button { changeTaskCompletion(item) } label: {
                             Label(d.done ? "Вернуть в работу" : "Завершить", systemImage: d.done ? "arrow.uturn.backward" : "checkmark")
                         }.buttonStyle(.borderedProminent).tint(Theme.control)
-                            .disabled(taskBlocked(item) && !d.done)
+                            .disabled(main.locked || space.networked || (taskBlocked(item) && !d.done))
                     }
                     Button { panel.start(item, confidential: main.confidential) } label: {
                         Label("Изменить", systemImage: "pencil")
