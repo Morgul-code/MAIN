@@ -197,7 +197,7 @@ private actor OfflineVoiceTestServer: ServerConnection {
         #expect(!client().voice.microphoneEnabled)
     }
 
-    @Test(arguments: [VoiceError.permission, .input, .language, .recognition, .retry])
+    @Test(arguments: [VoiceError.permission, .input, .language, .languageAssets, .languageFormat, .recognition, .retry])
     func deniedOrUnavailable(_ error: VoiceError) async throws {
         input.failure = error
         let main = client()
@@ -206,6 +206,20 @@ private actor OfflineVoiceTestServer: ServerConnection {
         try await wait { main.voice.phase == .idle }
         #expect(main.voice.notice == error.rawValue && main.chat.draft == "Черновик")
         #expect(main.chat.exchanges.isEmpty && output.words.isEmpty)
+    }
+
+    @Test func localRussianResourcesDistinguishUnsupportedAndMissingAssets() throws {
+        let russian = Locale(identifier: "ru-RU")
+        let english = Locale(identifier: "en-US")
+        #expect(throws: VoiceError.language) {
+            _ = try RussianDictation.checkedLocale(supported: nil, installed: [english])
+        }
+        #expect(throws: VoiceError.languageAssets) {
+            _ = try RussianDictation.checkedLocale(supported: russian, installed: [english])
+        }
+        #expect(try RussianDictation.checkedLocale(supported: russian, installed: [english, russian]) == russian)
+        #expect(VoiceError.permission.interruptionUnavailableNotice == nil)
+        #expect(VoiceError.input.interruptionUnavailableNotice == nil)
     }
 
     @Test func timeLimitSilenceAndProcessingTimeout() async throws {

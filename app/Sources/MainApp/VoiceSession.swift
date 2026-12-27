@@ -27,12 +27,24 @@ enum VoiceError: String, Error {
     case permission = "Разрешите MAIN доступ к микрофону в настройках конфиденциальности macOS."
     case retry = "Доступ разрешён. Нажмите микрофон ещё раз для записи."
     case input = "Микрофон недоступен. Проверьте устройство в настройках голоса."
-    case language = "Русская диктовка недоступна на Mac. Проверьте язык диктовки в настройках клавиатуры."
+    case language = "Локальное распознавание русского языка не поддерживается системой. Используйте текстовый ввод."
+    case languageAssets = "Русский язык распознавания поддерживается, но локальная модель не установлена. Проверьте языковые ресурсы macOS; MAIN сам ничего не скачивает."
+    case languageFormat = "Не найден совместимый формат для локальной русской диктовки. Возможно, системе нужны дополнительные языковые ресурсы. Используйте текстовый ввод."
     case recognition = "Не удалось распознать речь на Mac. Повторите запись."
     case silence = "Речь не распознана. Попробуйте ещё раз."
     case timeout = "Время обработки истекло. Попробуйте ещё раз."
     case voice = "Русский голос недоступен. Выберите другой голос в настройках."
     case speechDetection = "Детектор речи недоступен. Используйте кнопку «Перебить»."
+
+    var isRecognitionResourceIssue: Bool {
+        self == .language || self == .languageAssets || self == .languageFormat
+    }
+
+    var interruptionUnavailableNotice: String? {
+        if self == .speechDetection { return rawValue }
+        guard isRecognitionResourceIssue else { return nil }
+        return rawValue + " Автоперебивание выключено; используйте кнопку «Перебить»."
+    }
 }
 
 @MainActor @Observable final class VoiceSession {
@@ -417,11 +429,11 @@ enum VoiceError: String, Error {
                 monitoringInterruption = true
             } catch {
                 guard let self, generation == id, meter === source else { return }
-                if error as? VoiceError == .speechDetection {
+                if let message = (error as? VoiceError)?.interruptionUnavailableNotice {
                     // Classifier unavailable before capture; leave normal audio
                     // running and the explicit manual interrupt button usable.
                     stopInterruption()
-                    notice = VoiceError.speechDetection.rawValue
+                    notice = message
                 } else {
                     stop()
                     notice = "Перебивание недоступно: " + (error as? VoiceError ?? .input).rawValue
