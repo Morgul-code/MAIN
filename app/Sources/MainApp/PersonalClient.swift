@@ -680,7 +680,7 @@ struct LocalTaskNavigation {
                         let dialogue = chat.conversationID
                         let selected = local.model
                         let version = workspace.generation
-                        let loop = Intelligence(space: workspace, local: local, chatID: dialogue, confirmResume: { goal in
+                        let loop = Intelligence(space: workspace, local: local, chatID: dialogue, appActions: true, confirmResume: { goal in
                             let alert = NSAlert()
                             alert.messageText = "Продолжить поручение из другого чата?"
                             alert.informativeText = goal
@@ -695,9 +695,15 @@ struct LocalTaskNavigation {
                         let context = prior?.state == .complete && prior?.withheld == false &&
                             prior?.archivedLocalOnly == false && prior?.attachments.isEmpty == true ? prior?.prompt ?? "" : ""
                         do {
-                            if let result = try await loop.respond(question, previous: context) {
+                            if let result = try await loop.respond(question, previous: context, exercise: prior?.studyExercise) {
                                 guard current(), chat.conversationID == dialogue else { return }
-                                chat.localReply(question, result.text)
+                                if let request = result.request {
+                                    try performIntelligence(request, question: question, space: workspace,
+                                                            current: { current() && self.chat.conversationID == dialogue &&
+                                                                workspace.generation == version && !self.inLab })
+                                } else {
+                                    chat.localReply(question, result.text, exercise: result.exercise)
+                                }
                                 return
                             }
                         } catch {
@@ -1104,5 +1110,68 @@ struct LocalTaskNavigation {
                                            origin: importing ? .profile : .editor))
             message = nil
         } catch { message = Client.describe(error) }
+    }
+}
+
+extension Client {
+    /// Executed synchronously on the original turn. Tool output and model notes
+    /// cannot authorize a mutation or supply a conversation identifier.
+    func performIntelligence(_ request: IntelligenceResult.Request, question: String, space: Workspace,
+                             current: () -> Bool) throws {
+        guard current(), workspace === space, !confidential, mode == .local, !inLab, !space.networked,
+              chat.attachments.isEmpty, chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == question
+        else { throw Failure.denied }
+        let id = chat.conversationID
+        func consent(_ message: String) -> Bool {
+            let alert = NSAlert()
+            alert.messageText = message
+            alert.addButton(withTitle: "Отмена")
+            alert.addButton(withTitle: "Подтвердить")
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+        switch request {
+        case .authorizedRead:
+            guard let command = AgentChatCommand.parse(question, armed: true), !command.executeRequested,
+                  AgentChatCommand.naturalCreation(question) == nil,
+                  command.requestsMemory || (command.wantsServiceRead && !command.requestedServices.isEmpty)
+            else { throw Failure.denied }
+            busy = false
+            startAgentChat(command)
+        case .newChat:
+            busy = false
+            chat.draft = ""
+            switchChat()
+            guard chat.conversationID != id else {
+                chat.draft = question
+                throw Failure.denied
+            }
+            actionMessage = "Открыт новый чат."
+        case .studyPreference(let showTheory):
+            let format = showTheory ? "начинать с теории" : "начинать с практики"
+            guard consent("Запомнить учебное предпочтение · " + format + "?"), current() else { return }
+            try space.setStudyPreference(showTheory: showTheory)
+            chat.localReply(question, "Сохранено учебное предпочтение · " + format)
+        case .eraseStudy:
+            guard consent("Удалить все оценки и незавершённое упражнение на этом Mac?"), current() else { return }
+            try space.eraseStudy()
+            chat.localReply(question, "Учебный прогресс удалён.")
+        case .save:
+            guard space.autoArchiveChat || (consent("Сохранить доступную часть этого чата в локальном архиве?") && current()) else { return }
+            do { try space.archive(chat, confidential: false) }
+            catch DomainError.duplicate { /* Confirm using the archive below. */ }
+            guard space.history(for: chat, confidential: false).contains(where: { $0.id == id })
+            else { throw Failure.denied }
+            chat.localReply(question, "Доступная часть чата сохранена в локальном архиве.")
+        case .rename(let title):
+            guard question.contains(title), space.history(for: chat, confidential: false).contains(where: { $0.id == id })
+            else {
+                chat.localReply(question, "Для переименования нужна сохранённая копия этого чата.")
+                return
+            }
+            try space.renameDialogue(id, name: title, chat: chat, confidential: false)
+            guard space.history(for: chat, confidential: false).contains(where: { $0.id == id && $0.title == title })
+            else { throw Failure.denied }
+            chat.localReply(question, "Новое название в архиве · " + title)
+        }
     }
 }

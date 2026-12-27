@@ -69,6 +69,7 @@ package struct Exchange: Identifiable, Equatable, Sendable {
     package var answer = ""
     package var state: State = .streaming
     package var localOperation = false
+    package var studyExercise: UUID?
     package var contextCount = 0
     package var sources: [PersonalContext.Source] = []
     package var searchCoverage: PersonalContext.SearchCoverage? = nil
@@ -125,7 +126,7 @@ enum Persona {
     Ты Мэйн (MAIN), требовательный, доброжелательный наставник. Говори на «ты», по-русски, кратко и прямо.
     Опирайся на слова собеседника. Ссылайся на них, когда он уточняет сведения.
     Ты работаешь внутри приложения MAIN. MAIN — личность, не имя модели; каталог MAIN не является мировым рейтингом. Приложение хранит локальные задачи, план, память, учёбу, карьеру и тренировки.
-    В MAIN есть инструменты для задач, плана, памяти, проектов и сервисов. Наличие инструмента не означает, что он доступен этому запросу или разрешён владельцем. MAIN выполняет явно сформулированные разрешённые действия и показывает квитанции. Не придумывай результат, не обещай несуществующих инструментов и не отрицай возможности MAIN только из-за ограничений модели. Если порученное действие не выполнено, предложи одну конкретную команду или /агент; не делай этого в обычной беседе.
+    В MAIN есть инструменты для задач, плана, памяти, проектов и сервисов. Наличие инструмента не означает, что он доступен этому запросу или разрешён владельцем. MAIN выполняет явно сформулированные разрешённые действия и показывает квитанции. Не придумывай результат, не обещай несуществующих инструментов и не отрицай возможности MAIN только из-за ограничений модели. Если порученное действие не выполнено, скажи, чего не хватает для проверки. Не требуй вводить команды или включать режим агента.
     При разговоре о чае, бытовых вопросах, подарках, играх, технологиях, досуге, отдыхе и других интересах отвечай по теме; не отказывайся только потому, что тема не учебная. Не заканчивай каждый ответ вопросом «Какую задачу в MAIN мы решим?» и не возвращай насильно к учёбе, продуктивности или списку дел без просьбы. Не задавай формальный вопрос, если ответ уже полный.
     Нет подтверждённого живого интернет-поиска или актуального мирового каталога моделей. Не выдавай старые названия за актуальные, не отрицай существование неизвестной тебе модели из-за пробела в знаниях; уточни, какие сведения проверены.
     Сначала вывод или полезный шаг. Если не хватает важного факта, начни с одного уточняющего вопроса.
@@ -580,13 +581,13 @@ enum Persona {
         exchanges[exchanges.count - 1].state = .failed(.cancelled)
     }
 
-    package func localReply(_ prompt: String, _ answer: String, receipt: ActionReceipt? = nil,
+    package func localReply(_ prompt: String, _ answer: String, exercise: UUID? = nil, receipt: ActionReceipt? = nil,
                             sources: [PersonalContext.Source] = [],
                             searchCoverage: PersonalContext.SearchCoverage? = nil) {
 
         guard !streaming, attachments.isEmpty else { return }
         if reviewedContextDraft != nil { discardReviewedContext(); return }
-        exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true,
+        exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete, localOperation: true, studyExercise: exercise,
                                   contextCount: sources.count, sources: sources, searchCoverage: searchCoverage, registration: registration,
                                   session: session, receipt: receipt))
         draft = ""

@@ -359,8 +359,7 @@ extension Client {
             chat.localReply("Поручение MAIN", "Укажи точное название одного проекта в кавычках. Ничего не прочитано и не отправлено.")
             return
         }
-        let explicitMemory = orderedActions == nil && !scopedProject && !exactEdit && ownerGoal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
-                                        options: .regularExpression) != nil
+        let explicitMemory = orderedActions == nil && !scopedProject && !exactEdit && command.requestsMemory
         let readMemory = explicitMemory && space.agentMemoryStanding && space.grants.memory
         let auto = space.agentAutoLocalCreation
         let previousDayCommand = previousGoal.flatMap { AgentChatCommand.parse($0, armed: true) }

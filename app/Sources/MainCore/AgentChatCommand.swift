@@ -15,6 +15,11 @@ package struct AgentChatCommand: Equatable, Sendable {
         executeRequested && goal.range(of: Self.completeProjectStep, options: .regularExpression) != nil
     }
 
+    package var requestsMemory: Bool {
+        goal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
+                                        options: .regularExpression) != nil
+    }
+
     package var requestedServices: Set<String> {
         var result = Set<String>()
         let sources = [
