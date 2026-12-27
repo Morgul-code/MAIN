@@ -34,6 +34,17 @@ import MainDomain
         }
     }
 
+    private final class PublicSearchFixture: PublicWebSearchTransport {
+        var requests = 0
+        func fetch(_ request: URLRequest) async throws -> PublicWebSearchReply {
+            requests += 1
+            guard request.url?.absoluteString == "https://api.tavily.com/search",
+                  request.value(forHTTPHeaderField: "X-Tavily-Access-Mode") == "keyless",
+                  request.value(forHTTPHeaderField: "Authorization") == nil else { throw Failure.denied }
+            return .init(status: 200, body: Data(#"{"query":"NASA Webb overview","results":[{"title":"Synthetic · James Webb","url":"https://science.nasa.gov/mission/webb/","content":"Synthetic public result for visual audit only; source content was not fetched."}],"usage":{"credits":1}}"#.utf8))
+        }
+    }
+
     // The audit never creates a microphone capture session.
     private final class SilentInput: DictationInput {
         func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {
@@ -134,6 +145,32 @@ import MainDomain
                       !client.confirming, window.attachedSheet == nil else { throw Failure.input }
                 try await shot("direct-task-reopened")
                 print("PASS direct task native UI: local device + ordinary local IPC, same list/filter, completed/reopened, no review sheet")
+            }
+            if CommandLine.arguments.contains("--public-web-search") {
+                client.openLibrary(.integrations)
+                try await shot("web-search-service")
+                let fixture = PublicSearchFixture()
+                let controller = PublicWebSearchController(main: client, space: space, transport: fixture)
+                let search = PublicWebSearchView(controller: controller)
+                window.contentView = NSHostingView(rootView: search.preferredColorScheme(.dark).tint(Theme.accent))
+                window.setContentSize(NSSize(width: 660, height: 540))
+                controller.query = "NASA Webb overview"
+                try await shot("web-search-ready")
+                controller.prepare()
+                guard fixture.requests == 0, controller.preview != nil, client.chat.draft.isEmpty else { throw Failure.input }
+                try await shot("web-search-confirm")
+                await controller.perform(ownerConfirmedExactQuery: true)
+                guard fixture.requests == 1, controller.result?.sources.count == 1,
+                      controller.selected.isEmpty, client.chat.draft.isEmpty, client.chat.exchanges.isEmpty else { throw Failure.input }
+                controller.selectAll()
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                try await shot("web-search-result")
+                guard try controller.stageInComposer(), client.chat.draft.contains("Synthetic public result"),
+                      client.chat.exchanges.isEmpty, fixture.requests == 1 else { throw Failure.input }
+                window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent)
+                    .disclosureGroupStyle(FullWidthDisclosureStyle()))
+                try await shot("web-search-draft")
+                print("PASS public web search UI: one synthetic reviewed request, sources selected, draft only, no model call")
             }
             if CommandLine.arguments.contains("--themes") {
                 window.setContentSize(NSSize(width: 1040, height: 720))

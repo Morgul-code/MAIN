@@ -80,6 +80,7 @@ private struct Replica: Codable {
     var agentLoopProjectRead: Bool?
     var agentServiceAnalysisGrants: [AgentServiceStoredGrant]?
     var modelBudgetState: ModelBudgetState?
+    var publicWebSearchLedger: PublicWebSearchLedger?
     // Opaque manual deadline subject -> locally created task. Persist with the task
     // in the same encrypted replica; retained for dedup even after journal clearing.
     var manualDeadlineTaskLinks: [UUID: UUID]?
@@ -109,6 +110,8 @@ private struct Replica: Codable {
     package private(set) var approval: Approval?
     private var agentReview: AgentBatchReview?
     private var agentExistingReview: AgentExistingReview?
+    @ObservationIgnored private var publicWebSearchApproval: PublicWebSearchApproval?
+    @ObservationIgnored private var publicWebSearchRunning = false
     package private(set) var receipt: ActionReceipt?
     private var replacing: UUID?
     package let search = MemorySearch()
@@ -490,12 +493,14 @@ private struct Replica: Codable {
         }
     }
 
-    private func persist(_ candidate: Replica, committingModelBudget: Bool = false) throws {
+    private func persist(_ candidate: Replica, committingModelBudget: Bool = false,
+                         committingPublicSearch: Bool = false) throws {
         var copy = candidate
         // Some sync paths carry a replica copy across awaits. Never let
         // them revert a model reservation/settlement that committed during
         // that wait. Only the synchronous budget methods write this field.
         if !committingModelBudget { copy.modelBudgetState = replica.modelBudgetState }
+        if !committingPublicSearch { copy.publicWebSearchLedger = replica.publicWebSearchLedger }
         // Only createManualDeadlineTask updates this linkage under the shared lock.
         copy.manualDeadlineTaskLinks = replica.manualDeadlineTaskLinks
         try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
@@ -558,6 +563,110 @@ private struct Replica: Codable {
             try ProtectedFiles.write(data, to: passiveUsageURL)
         }
         passiveUsageRevision = UUID()
+    }
+
+    /// One exact public query, one destination and one profile. No query,
+    /// evidence text, credential, or provider request ID is persisted.
+    package struct PublicWebSearchApproval: Equatable, Sendable {
+        package let id: UUID
+        package let query: PublicWebSearchQuery
+        package let mode: PublicWebSearchMode
+        package let destination: UUID
+        package let expires: Date
+        fileprivate let scope: UUID
+        fileprivate let issued: Date
+        fileprivate let credentialBinding: Data?
+    }
+
+    package func publicWebSearchUsage(confidential: Bool, now: Date = Date()) throws -> PublicWebSearchUsage {
+        guard !confidential, !networked else { throw PublicWebSearchIssue.unavailable }
+        return try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else { throw PublicWebSearchIssue.stale }
+            return try (replica.publicWebSearchLedger ?? .init()).snapshot(now: now)
+        }
+    }
+
+    package func preparePublicWebSearch(_ query: PublicWebSearchQuery, mode: PublicWebSearchMode,
+                                        destination: UUID, credential: PublicWebSearchCredential? = nil,
+                                        confidential: Bool, now: Date = Date()) throws -> PublicWebSearchApproval {
+        publicWebSearchApproval = nil
+        guard !confidential, !networked, !busy, approval == nil, !publicWebSearchRunning
+        else { throw PublicWebSearchIssue.unavailable }
+        guard (mode == .keyless) == (credential == nil) else { throw PublicWebSearchIssue.credential }
+        let usage = try publicWebSearchUsage(confidential: confidential, now: now)
+        guard !usage.billingBlocked else { throw PublicWebSearchIssue.billingBlocked }
+        guard usage.nextAllowed == nil else { throw PublicWebSearchIssue.quota }
+        let preview = PublicWebSearchApproval(id: UUID(), query: query, mode: mode,
+            destination: destination, expires: now.addingTimeInterval(120), scope: navigationIdentity, issued: now,
+            credentialBinding: credential?.binding)
+        publicWebSearchApproval = preview
+        return preview
+    }
+
+    package func cancelPublicWebSearch(_ preview: PublicWebSearchApproval) {
+        if publicWebSearchApproval == preview { publicWebSearchApproval = nil }
+    }
+
+    /// The actual typed M9 tool boundary. Host approvals and credentials are
+    /// not model arguments. Every authorized dispatch consumes one persisted
+    /// attempt before entering transport, even on timeout, cancellation or crash.
+    package func executePublicWebSearch(_ preview: PublicWebSearchApproval, destination: UUID,
+            ownerConfirmedExactQuery: Bool, credential: PublicWebSearchCredential? = nil,
+            confidential: Bool, transport: any PublicWebSearchTransport,
+            isCurrent: @MainActor () -> Bool, now: Date = Date()) async throws -> PublicWebSearchResult {
+        guard publicWebSearchApproval == preview else { throw PublicWebSearchIssue.stale }
+        publicWebSearchApproval = nil
+        guard ownerConfirmedExactQuery, !confidential, !networked, !busy, approval == nil,
+              !publicWebSearchRunning, preview.scope == navigationIdentity,
+              preview.destination == destination, preview.credentialBinding == credential?.binding,
+              preview.issued <= now, now < preview.expires, isCurrent(), !Task.isCancelled else { throw PublicWebSearchIssue.stale }
+        let request = try PublicWebSearchProvider.request(query: preview.query, mode: preview.mode, credential: credential)
+        var ledger = replica.publicWebSearchLedger ?? .init()
+        try ledger.reserve(id: preview.id, mode: preview.mode, now: now)
+        var copy = replica; copy.publicWebSearchLedger = ledger
+        try persist(copy, committingPublicSearch: true)
+        publicWebSearchRunning = true
+        defer { publicWebSearchRunning = false }
+
+        let result: PublicWebSearchResult
+        do {
+            try Task.checkCancellation()
+            guard isCurrent() else { throw PublicWebSearchIssue.stale }
+            let reply = try await transport.fetch(request)
+            result = try PublicWebSearchProvider.parse(reply, query: preview.query, requestID: preview.id,
+                                                        fetchedAt: Date(), credential: credential)
+        } catch {
+            let issue = (error as? PublicWebSearchIssue) ?? (Task.isCancelled ? .cancelled : .offline)
+            try finishPublicWebSearch(id: preview.id, credits: nil, issue: issue)
+            throw issue
+        }
+        try finishPublicWebSearch(id: preview.id, credits: result.reportedCredits, issue: nil)
+        if Task.isCancelled { throw PublicWebSearchIssue.cancelled }
+        guard isCurrent(), !busy, approval == nil else { throw PublicWebSearchIssue.stale }
+        return result
+    }
+
+    private func finishPublicWebSearch(id: UUID, credits: Int?, issue: PublicWebSearchIssue?) throws {
+        // Settlement must survive a different instance's permitted profile
+        // change. Merge ONLY this already-reserved ticket into latest disk;
+        // never adopt a stale replica, or let its writes undo the billing latch.
+        try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard let disk = try WorkspaceReplicaGate.read(cache) else { throw PublicWebSearchIssue.stale }
+            let wasCurrent = disk == persistedReplicaData
+            var latest = try cipher.open(Replica.self, disk, context: keys.owner.uuidString)
+            guard latest.format == 1, latest.canonical.owner == keys.owner, latest.personal.owner == keys.owner,
+                  var ledger = latest.publicWebSearchLedger else { throw PublicWebSearchIssue.stale }
+            try ledger.settle(id: id, credits: credits, issue: issue, now: Date())
+            latest.publicWebSearchLedger = ledger
+            if wasCurrent {
+                try writeReplicaLocked(latest)
+            } else {
+                try ProtectedFiles.write(try cipher.seal(latest, context: keys.owner.uuidString), to: cache)
+                // No stamp adoption: stale instance must reopen before future use.
+                replica.publicWebSearchLedger = ledger
+                throw PublicWebSearchIssue.stale
+            }
+        }
     }
 
     package var modelBudgetState: ModelBudgetState { replica.modelBudgetState ?? .init() }
