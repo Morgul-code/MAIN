@@ -213,8 +213,10 @@ import Observation
             else { refresh() }
         }
         try await agent.run(commands: [.build,.test], ownerConfirmed: true, expires: approval.expires,
-            valid: { [weak self] in
-                guard let self else { return false }
+            // The core monitor may finish cancelling just after run returns.
+            // Do not retain its agent/journal lock through this validity closure.
+            valid: { [weak self, weak agent] in
+                guard let self, let agent else { return false }
                 return self.current(manifest, valid: valid) && self.agent === agent
             }, progress: { [weak self] text in
                 guard let self, !self.revoked else { return }

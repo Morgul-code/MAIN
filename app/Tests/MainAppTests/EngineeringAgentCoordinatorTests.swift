@@ -92,13 +92,28 @@ import Testing
         let fixture = try M81Fixture(), host = EngineeringAgentCoordinator()
         defer { host.revoke(); fixture.clean() }
         try fixture.prepare(host)
+        // Derive the probe key before RUN so no expensive operation masks
+        // a still-retained monitor/journal immediately after RUN completes.
+        let id = try #require(host.state?.id)
+        var phraseBytes = Array(fixture.secret.utf8)
+        defer { phraseBytes.withUnsafeMutableBytes { _ = $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        let reopenKey = try phraseBytes.withUnsafeBytes { try EngineeringJournalKey.derive($0, jobID: id) }
         try await fixture.run(host)
-        let review = try #require(host.patchReview), id = try #require(host.state?.id)
+        let review = try #require(host.patchReview)
+        let originalSelection = try #require(host.manifest)
         try host.close()
+        // Check real journal flock release immediately, before the next host
+        // selects the folder. No sleep/poll/retry hides an overlapping lock.
+        do {
+            let reopenedJournal = try EngineeringJournal(id: id, key: reopenKey, create: false)
+            let savedState = try reopenedJournal.load()
+            #expect(savedState.status == .verified && savedState.runs.count == 4)
+        }
         let resumed = EngineeringAgentCoordinator()
         defer { resumed.revoke() }
         try resumed.selectFolder(fixture.root, ownerSelected: true, valid: { true })
         let manifest = try #require(resumed.manifest)
+        #expect(originalSelection.sameEntries(manifest))
         #expect(throws: EngineeringIssue.denied) {
             try resumed.prepareResume(displayed: manifest, jobID: id, passphrase: fixture.secret,
                 reviewer: EngineeringLocalReviewer(), ownerConfirmed: false, valid: { true })

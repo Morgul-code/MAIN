@@ -188,7 +188,14 @@ package struct EngineeringAnalysis: Sendable {
         defer { monitor.cancel() }
         do {
             try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            // A settled host must not retain an authority-monitor task (and
+            // any journal-owning reference captured by its validity closure).
+            // Joining a cancelled monitor is not a new command or retry.
+            monitor.cancel()
+            await monitor.value
         } catch {
+            monitor.cancel()
+            await monitor.value
             if revoked { throw error }
             // No child completion receipt was available. A pause/cancel is
             // not proof of process termination and must not permit another RUN.
