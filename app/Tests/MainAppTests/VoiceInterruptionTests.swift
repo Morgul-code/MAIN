@@ -116,10 +116,11 @@ struct InterruptionDetectorTests {
     private(set) var started = false
     private(set) var cancelled = false
     var unavailable = false
+    var unavailableIssue = VoiceError.speechDetection
     var failureWasClassifier = false
     func start(device: String, triggered: @escaping @MainActor @Sendable () -> Void,
                failed: @escaping @MainActor @Sendable () -> Void) async throws {
-        if unavailable { throw VoiceError.speechDetection }
+        if unavailable { throw unavailableIssue }
         started = true
         trigger = triggered
         failure = failed
@@ -218,7 +219,8 @@ struct InterruptionDetectorTests {
         main.interrupt()
     }
 
-    @Test func unavailableSpeechClassifierKeepsManualInterruptUsable() async throws {
+    @Test(arguments: [VoiceError.speechDetection, .language, .languageAssets, .languageFormat])
+    func unavailableSpeechClassifierKeepsManualInterruptUsable(issue: VoiceError) async throws {
         let suite = "voice.classifier.unavailable." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -226,6 +228,7 @@ struct InterruptionDetectorTests {
         let voice = VoiceSession(defaults: defaults, makeInput: { first }, output: output, makeMeter: { meter })
         let main = Client(voice: voice)
         meter.unavailable = true
+        meter.unavailableIssue = issue
         var interrupted = false
         voice.onSend = {}
         voice.onBargeIn = { interrupted = true }
@@ -235,8 +238,9 @@ struct InterruptionDetectorTests {
         first.finish()
         try await wait { voice.phase == .idle }
         voice.speak("Длинный ответ")
-        try await wait { voice.notice == VoiceError.speechDetection.rawValue }
-        #expect(output.speaking && voice.conversational && !voice.monitoringInterruption)
+        try await wait { voice.notice == issue.interruptionUnavailableNotice }
+        #expect(output.speaking && voice.conversational && !voice.monitoringInterruption && !voice.preparingInterruption)
+        #expect(meter.cancelled && !meter.started)
         voice.interruptSpeaking()
         #expect(!output.speaking && interrupted)
         voice.stop()

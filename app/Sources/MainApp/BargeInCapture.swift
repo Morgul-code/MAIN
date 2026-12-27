@@ -67,12 +67,19 @@ final class BargeInCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
         let local: RussianDictation
         do {
             local = try await RussianDictation(progressive: true)
-        } catch { throw VoiceError.speechDetection }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let issue as VoiceError where issue.isRecognitionResourceIssue {
+            throw issue
+        } catch {
+            throw VoiceError.speechDetection
+        }
         do {
             try await local.analyzer.prepareToAnalyze(in: local.format)
             try Task.checkCancellation()
         } catch {
             await local.analyzer.cancelAndFinishNow()
+            if error is CancellationError { throw CancellationError() }
             throw VoiceError.speechDetection
         }
         guard MacDictation.foreground, !stopped.withLock({ $0 }) else {

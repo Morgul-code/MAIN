@@ -27,6 +27,12 @@ import os
         guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
             throw VoiceError.bundle
         }
+        // A synthesis voice is not a recognition model. Resolve the local
+        // language assets before asking for microphone permission, and
+        // recheck foreground after awaiting resource discovery.
+        let dictation = try await RussianDictation()
+        try Task.checkCancellation()
+        guard Self.foreground else { throw CancellationError() }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
         case .notDetermined:
@@ -36,7 +42,6 @@ import os
             throw granted ? VoiceError.retry : VoiceError.permission
         default: throw VoiceError.permission
         }
-        let dictation = try await RussianDictation()
         try Task.checkCancellation()
         analyzer = dictation.analyzer
         try await dictation.analyzer.prepareToAnalyze(in: dictation.format)
@@ -72,15 +77,25 @@ struct RussianDictation {
     private let transcriber: DictationTranscriber
 
     init(progressive: Bool = false) async throws {
-        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ru-RU")),
-              await DictationTranscriber.installedLocales.contains(locale) else { throw VoiceError.language }
+        let supported = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ru-RU"))
+        let installed = await DictationTranscriber.installedLocales
+        let locale = try Self.checkedLocale(supported: supported, installed: installed)
+        try Task.checkCancellation()
         let module = DictationTranscriber(locale: locale, preset: progressive ? .progressiveShortDictation : .longDictation)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
-            throw VoiceError.language
+            throw VoiceError.languageFormat
         }
         self.format = format
         transcriber = module
         analyzer = SpeechAnalyzer(modules: [module])
+    }
+
+    /// Pure classification of the Apple platform's supported/installed
+    /// locale results. No download, TCC prompt or microphone access.
+    static func checkedLocale(supported: Locale?, installed: [Locale]) throws -> Locale {
+        guard let supported else { throw VoiceError.language }
+        guard installed.contains(supported) else { throw VoiceError.languageAssets }
+        return supported
     }
 
     static func frame(_ sample: CMSampleBuffer, format: AVAudioFormat) throws -> AnalyzerInput {
