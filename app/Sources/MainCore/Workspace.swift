@@ -80,6 +80,9 @@ private struct Replica: Codable {
     var agentLoopProjectRead: Bool?
     var agentServiceAnalysisGrants: [AgentServiceStoredGrant]?
     var modelBudgetState: ModelBudgetState?
+    // Opaque manual deadline subject -> locally created task. Persist with the task
+    // in the same encrypted replica; retained for dedup even after journal clearing.
+    var manualDeadlineTaskLinks: [UUID: UUID]?
 
     mutating func log(_ operation: Mutation, _ status: Outcome) {
         localEvents = [Audit(operation, status)] + localEvents.prefix(199)
@@ -493,6 +496,8 @@ private struct Replica: Codable {
         // them revert a model reservation/settlement that committed during
         // that wait. Only the synchronous budget methods write this field.
         if !committingModelBudget { copy.modelBudgetState = replica.modelBudgetState }
+        // Only createManualDeadlineTask updates this linkage under the shared lock.
+        copy.manualDeadlineTaskLinks = replica.manualDeadlineTaskLinks
         try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
             guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else {
                 // Refuse to overwrite another instance's changes (including
@@ -2063,6 +2068,62 @@ private struct Replica: Codable {
         guard grant.scope == host.manualImportScope(page.source) else { throw ObservationIssue.denied }
         try Task.checkCancellation()
         try await host.service.acknowledge(ids, grant: grant, profileRevision: revision)
+    }
+
+    /// Only pending manually imported dates, never deadlines of already-existing tasks.
+    package func manualDeadlineTaskPreview(_ row: ObservationJournalEntry, page: ManualObservationPage,
+        confidential: Bool) -> ManualDeadlineTaskPreview? {
+        guard manualObservationCurrent(page, confidential: confidential), grants.tasks, grants.blockedWrites.isEmpty,
+              let grant = page.grant, page.pending.contains(row), !row.acknowledged,
+              row.event.scope.source == page.source.source,
+              (replica.manualDeadlineTaskLinks ?? [:]).count < 4096,
+              replica.manualDeadlineTaskLinks?[row.event.subject] == nil else { return nil }
+        guard let preview = try? ManualDeadlineTaskPreview(event: row.event, grant: grant,
+            profile: navigationIdentity, generation: generation),
+              let draft = try? preview.draft(now: Date()), !grants.blockedWrites.contains(draft.category) else { return nil }
+        return preview
+    }
+
+    /// The caller's exact displayed preview is separately confirmed. Journal
+    /// and replica writers share one inode lock; validate current journal
+    /// without releasing it, then persist task + opaque dedup linkage together.
+    /// No journal ACK, connector, model or external effect.
+    package func createManualDeadlineTask(_ preview: ManualDeadlineTaskPreview, ownerConfirmed: Bool,
+        confidential: Bool, now: Date = Date()) throws -> ActionReceipt {
+        guard ownerConfirmed, manualObservationAllowed(confidential: confidential), grants.tasks, grants.blockedWrites.isEmpty,
+              preview.profile == navigationIdentity, preview.generation == generation,
+              !Task.isCancelled else { throw ObservationIssue.denied }
+        let source: ManualObservationSource = preview.event.scope.source == .finance ? .finance : .mobile
+        let host = try observationHost()
+        guard host.manualImportScope(source) == preview.grant.scope,
+              preview.grant.allowedKinds == source.kinds else { throw ObservationIssue.denied }
+        let expected = try ManualDeadlineTaskPreview(event: preview.event, grant: preview.grant,
+            profile: navigationIdentity, generation: generation)
+        guard expected == preview else { throw ObservationIssue.denied }
+        let draft = try preview.draft(now: now)
+        guard !grants.blockedWrites.contains(draft.category) else { throw ObservationIssue.denied }
+        let directory = cache.deletingLastPathComponent()
+        let storage = EncryptedObservationStorage(directory: directory, keys: keys, requiresProfileRevision: true)
+        return try WorkspaceReplicaGate.locked(directory: directory) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData,
+                  !Task.isCancelled else { throw ObservationIssue.staleGrant }
+            try storage.validatePendingDeadlineWhileLocked(preview.event, grant: preview.grant)
+            var links = replica.manualDeadlineTaskLinks ?? [:]
+            guard links[preview.event.subject] == nil else { throw ObservationIssue.duplicateConflict }
+            guard links.count < 4096 else { throw ObservationIssue.capacity }
+            let op = Mutation(.createTask, data: draft, origin: .editor)
+            var projected = state(for: op)
+            let proof = try PolicyEngine.review(op, snapshot: projected, grants: grants, now: now)
+            try PolicyEngine.apply(Approved(proof, key: keys.service), to: &projected, grants: grants, key: keys.service, now: now)
+            projected.records.removeAll { $0.current?.rules != nil }
+            links[preview.event.subject] = op.target
+            var copy = replica
+            copy.personal = projected
+            copy.manualDeadlineTaskLinks = links
+            try writeReplicaLocked(copy)
+            generation += 1
+            return ActionReceipt(op, .device)
+        }
     }
 
     /// Snapshot bound to this live Workspace, permission state and generation.
