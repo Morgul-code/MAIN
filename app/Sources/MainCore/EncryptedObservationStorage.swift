@@ -1,6 +1,10 @@
 import Foundation
 import MainDomain
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 
 /// Profile-bound encrypted journal. Instantiate once per profile, using a
 /// dedicated local directory; never share with a remote Workspace.
@@ -13,30 +17,32 @@ package struct EncryptedObservationStorage: ObservationStorage {
         cipher = Cipher(keys.scoped("observation.v1"), label: "observation.journal.v1")
         context = "MAIN/observation/v1/" + keys.owner.uuidString
     }
+    private func readLocked() throws -> Data? {
+        guard let raw = try WorkspaceReplicaGate.read(file, maxBytes: 12_000_000) else { return nil }
+        return try cipher.open(Data.self, raw, context: context)
+    }
+
     package func load() throws -> Data? {
-        let fm = FileManager.default
-        do {
-            let attrs = try fm.attributesOfItem(atPath: file.path)
-            guard attrs[.type] as? FileAttributeType == .typeRegular,
-                  attrs[.posixPermissions] as? Int == 0o600,
-                  attrs[.ownerAccountID] as? UInt32 == getuid(),
-                  let size = attrs[.size] as? NSNumber, size.intValue <= 12_000_000
-            else { throw ObservationIssue.storage }
-            return try cipher.open(Data.self, Data(contentsOf: file), context: context)
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
-            [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code) {
-            return nil
+        try WorkspaceReplicaGate.locked(directory: file.deletingLastPathComponent()) {
+            try readLocked()
         }
     }
-    package func save(_ bytes: Data) throws {
+
+    package func save(_ bytes: Data, replacing expected: Data?) throws {
         guard bytes.count <= 8_000_000 else { throw ObservationIssue.capacity }
         let directory = file.deletingLastPathComponent()
-        try ProtectedFiles.prepare(directory)
-        let temporary = directory.appendingPathComponent(".observation-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        // Validate/seal and set permissions before atomically replacing the
-        // old journal. A failing chmod never damages the previous snapshot.
-        try ProtectedFiles.write(try cipher.seal(bytes, context: context), to: temporary)
-        guard Darwin.rename(temporary.path, file.path) == 0 else { throw ObservationIssue.storage }
+        try WorkspaceReplicaGate.locked(directory: directory) {
+            // Compare authenticated previous plaintext byte-for-byte, not a
+            // model/provider judgment or caller-supplied grant identifier.
+            guard try readLocked() == expected else { throw ObservationIssue.staleGrant }
+            let temporary = directory.appendingPathComponent(".observation-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            let sealed = try cipher.seal(bytes, context: context)
+            guard sealed.count <= 12_000_000 else { throw ObservationIssue.capacity }
+            // Set permissions before atomic replacement; never truncate old
+            // state or replace an unreadable/damaged/symlink destination.
+            try ProtectedFiles.write(sealed, to: temporary)
+            guard rename(temporary.path, file.path) == 0 else { throw ObservationIssue.storage }
+        }
     }
 }

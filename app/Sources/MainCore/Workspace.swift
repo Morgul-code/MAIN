@@ -1398,8 +1398,28 @@ private struct Replica: Codable {
     /// Local observation dashboard; no connector, model or scheduler dependency.
     package var localObservationAvailable: Bool { !networked && !busy && approval == nil && grants.tasks }
 
+    /// Observation-specific defense against another running copy changing
+    /// the profile's grants/records. A stale regular Workspace cannot use its
+    /// cached authorization for observation, even if its own journal is current.
+    private func requireCurrentObservationProfile() throws {
+        do {
+            try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+                guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else {
+                    throw ObservationIssue.staleGrant
+                }
+            }
+        } catch let issue as ObservationIssue { throw issue }
+        catch { throw ObservationIssue.storage }
+    }
+
+    private var observationProfileCurrent: Bool {
+        do { try requireCurrentObservationProfile(); return true }
+        catch { return false }
+    }
+
     private func observationHost() throws -> LocalObservationHost {
         guard !networked else { throw ObservationIssue.denied }
+        try requireCurrentObservationProfile()
         if let localObservationHost { return localObservationHost }
         let host = try LocalObservationHost(directory: cache.deletingLastPathComponent(), keys: keys)
         localObservationHost = host
@@ -1410,7 +1430,8 @@ private struct Replica: Codable {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let version = generation
         let host = try observationHost()
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         let status = journal.statuses.first { $0.scope == host.scope } ??
             .init(scope: host.scope, health: .disabled, lastAttempt: nil, failures: 0)
         guard generation == version, !Task.isCancelled else { throw ObservationIssue.staleGrant }
@@ -1430,14 +1451,18 @@ private struct Replica: Codable {
     }
 
     package func localObservationCurrent(_ page: LocalObservationPage, confidential: Bool) -> Bool {
-        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation
+        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation &&
+            observationProfileCurrent
     }
 
     package func enableLocalObservation(confidential: Bool) async throws {
         guard !confidential, localObservationAvailable else { throw ObservationIssue.denied }
         let host = try observationHost()
-        if await host.service.status(host.scope).health == .disabled {
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
+        if !journal.grants.contains(where: { $0.scope == host.scope }) {
             _ = try await host.service.enable(scope: host.scope, kinds: LocalObservationHost.kinds)
+            try requireCurrentObservationProfile()
         }
     }
 
@@ -1445,13 +1470,15 @@ private struct Replica: Codable {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
         try await host.service.disable(scope: host.scope)
+        try requireCurrentObservationProfile()
     }
 
     package func refreshLocalObservation(confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
         guard !confidential, localObservationAvailable else { throw ObservationIssue.denied }
         let version = generation
         let host = try observationHost()
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         guard let grant = journal.grants.first(where: { $0.scope == host.scope }),
               localObservationAvailable, generation == version, !Task.isCancelled else { throw ObservationIssue.denied }
         // Called by explicit manual refresh or the owner-authorized
@@ -1459,6 +1486,7 @@ private struct Replica: Codable {
         let events = try host.project(operationalRecords(confidential: false, now: now), now: now)
         try Task.checkCancellation()
         let result = try await host.service.replaceLocalTasks(events, grant: grant, now: now)
+        try requireCurrentObservationProfile()
         try Task.checkCancellation()
         guard generation == version, localObservationAvailable else { throw ObservationIssue.staleGrant }
         return result
@@ -1471,6 +1499,7 @@ private struct Replica: Codable {
         let host = try observationHost()
         guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
         try await host.service.acknowledge(ids, grant: grant)
+        try requireCurrentObservationProfile()
     }
 
     /// Connection-bound cache observation requires both the existing exact
@@ -1478,14 +1507,15 @@ private struct Replica: Codable {
     /// passes a digest of its live credential/selected calendars; no network.
     package func canObserveCache(_ source: ObservationCacheSource, binding: String,
                                  confidential: Bool) -> Bool {
-        !confidential && !networked && !busy && approval == nil &&
+        !confidential && !networked && !busy && approval == nil && observationProfileCurrent &&
             agentServiceReadGrants.contains { $0.matches(source.readSource, binding: binding) }
     }
 
     package func observationCacheOverview(confidential: Bool) async throws -> [ObservationCacheOverview] {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         return ObservationCacheSource.allCases.map { source in
             let grant = agentServiceReadGrants.first { $0.source == source.readSource }
             let exact = grant.map { host.cacheScope(source, binding: $0.binding) }
@@ -1501,12 +1531,14 @@ private struct Replica: Codable {
         guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
         let host = try observationHost()
         _ = try await host.service.enableCache(scope: host.cacheScope(source, binding: binding), kinds: source.kinds)
+        try requireCurrentObservationProfile()
     }
 
     package func disableObservationCache(_ source: ObservationCacheSource, confidential: Bool) async throws {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
         try await host.service.disableCache(source: source.source)
+        try requireCurrentObservationProfile()
     }
 
     package func observationCachePage(_ source: ObservationCacheSource, binding: String,
@@ -1514,7 +1546,8 @@ private struct Replica: Codable {
         guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
         let scope = host.cacheScope(source, binding: binding)
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         let status = journal.statuses.first { $0.scope == scope } ??
             .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
         guard generation == version, canObserveCache(source, binding: binding, confidential: confidential),
@@ -1540,13 +1573,15 @@ private struct Replica: Codable {
         guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
         let scope = host.cacheScope(source, binding: binding)
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         guard let grant = journal.grants.first(where: { $0.scope == scope }),
               generation == version, canObserveCache(source, binding: binding, confidential: confidential),
               !Task.isCancelled else { throw ObservationIssue.denied }
         let events = try host.projectCache(cache, binding: binding, now: now)
         try Task.checkCancellation()
         let receipt = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        try requireCurrentObservationProfile()
         guard generation == version, !Task.isCancelled, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
         return receipt
     }
@@ -1561,13 +1596,14 @@ private struct Replica: Codable {
         guard page.status.scope == host.cacheScope(cache.source, binding: binding), ids.isSubset(of: permitted) else { throw ObservationIssue.denied }
         guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
         try await host.service.acknowledge(ids, grant: grant)
+        try requireCurrentObservationProfile()
     }
 
     /// GitHub is a distinct, owner-entered public cache, not an authenticated
     /// account connector. Only an explicit UI fetch can create its transient
     /// cache. These methods do not perform network work or expose it to models.
     package func githubObservationAvailable(confidential: Bool) -> Bool {
-        !confidential && !networked && !busy && approval == nil
+        !confidential && !networked && !busy && approval == nil && observationProfileCurrent
     }
 
     package func githubObservationPage(_ snapshot: GitHubPublicSnapshot, confidential: Bool,
@@ -1575,7 +1611,8 @@ private struct Replica: Codable {
         guard githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
         let scope = host.githubScope(snapshot)
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         let status = journal.statuses.first { $0.scope == scope } ??
             .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
         guard generation == version, !Task.isCancelled,
@@ -1595,12 +1632,14 @@ private struct Replica: Codable {
         guard githubObservationAvailable(confidential: confidential), snapshot.fresh(now: now) else { throw ObservationIssue.denied }
         let host = try observationHost()
         _ = try await host.service.enableCache(scope: host.githubScope(snapshot), kinds: LocalObservationHost.githubKinds)
+        try requireCurrentObservationProfile()
     }
 
     package func disableGitHubObservation(confidential: Bool) async throws {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
         try await host.service.disableCache(source: .github)
+        try requireCurrentObservationProfile()
     }
 
     package func refreshGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool,
@@ -1608,12 +1647,14 @@ private struct Replica: Codable {
         guard githubObservationAvailable(confidential: confidential), snapshot.fresh(now: now) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
         let scope = host.githubScope(snapshot)
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         guard let grant = journal.grants.first(where: { $0.scope == scope }), generation == version,
               !Task.isCancelled, githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.denied }
         let events = try host.projectGitHub(snapshot, now: now)
         try Task.checkCancellation()
         let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        try requireCurrentObservationProfile()
         guard generation == version, githubObservationAvailable(confidential: confidential), !Task.isCancelled else { throw ObservationIssue.staleGrant }
         return result
     }
@@ -1628,13 +1669,14 @@ private struct Replica: Codable {
               ids.isSubset(of: Set(try host.projectGitHub(snapshot, now: now).map(\.id))) else { throw ObservationIssue.denied }
         guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
         try await host.service.acknowledge(ids, grant: grant)
+        try requireCurrentObservationProfile()
     }
 
     /// Local study, diary and goals observation shares existing confirmed
     /// record/category authorization. It is not LMS access, a wearable, a
     /// health inference, an external account connector or an LLM tool.
     package func domainObservationAllowed(_ source: DomainObservationSource, confidential: Bool) -> Bool {
-        !confidential && !networked && !busy && approval == nil && grants.memory &&
+        !confidential && !networked && !busy && approval == nil && grants.memory && observationProfileCurrent &&
             !source.categories.subtracting(grants.blockedContext).isEmpty
     }
 
@@ -1664,7 +1706,8 @@ private struct Replica: Codable {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
         let scope = host.domainScope(source)
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         let status = journal.statuses.first { $0.scope == scope } ??
             .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
         guard generation == version, !Task.isCancelled else { throw ObservationIssue.staleGrant }
@@ -1687,26 +1730,30 @@ private struct Replica: Codable {
     }
 
     package func domainObservationCurrent(_ page: DomainObservationPage, confidential: Bool) -> Bool {
-        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation
+        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation &&
+            observationProfileCurrent
     }
 
     package func enableDomainObservation(_ source: DomainObservationSource, confidential: Bool) async throws {
         guard domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
         let host = try observationHost()
         _ = try await host.service.enableCache(scope: host.domainScope(source), kinds: source.kinds)
+        try requireCurrentObservationProfile()
     }
 
     package func disableDomainObservation(_ source: DomainObservationSource, confidential: Bool) async throws {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
         try await host.service.disableCache(source: source.source)
+        try requireCurrentObservationProfile()
     }
 
     package func refreshDomainObservation(_ source: DomainObservationSource, confidential: Bool,
                                           now: Date = Date()) async throws -> ObservationReceipt {
         guard domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         guard let grant = journal.grants.first(where: { $0.scope == host.domainScope(source) }),
               generation == version, !Task.isCancelled,
               domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
@@ -1715,6 +1762,7 @@ private struct Replica: Codable {
         let events = try host.projectDomain(source, records: input.rows, goals: input.goals, now: now)
         try Task.checkCancellation()
         let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        try requireCurrentObservationProfile()
         guard generation == version, domainObservationAllowed(source, confidential: confidential), !Task.isCancelled
         else { throw ObservationIssue.staleGrant }
         return result
@@ -1732,20 +1780,22 @@ private struct Replica: Codable {
         else { throw ObservationIssue.denied }
         guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
         try await host.service.acknowledge(ids, grant: grant)
+        try requireCurrentObservationProfile()
     }
 
     /// Manual work-category timer only. No OS observer, app activation
     /// metadata or content. The explicit Save button is the only persistence
     /// authority; the last saved aggregate replaces the previous aggregate.
     package func manualActivityAllowed(confidential: Bool) -> Bool {
-        !confidential && !networked && !busy && approval == nil && grants.memory &&
+        !confidential && !networked && !busy && approval == nil && grants.memory && observationProfileCurrent &&
             !grants.blockedContext.contains(.routine)
     }
 
     package func savedManualActivity(confidential: Bool) async throws -> SavedManualActivityDigest? {
         guard manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
-        let journal = await host.service.snapshot()
+        let journal = try await host.service.checkedSnapshot()
+        try requireCurrentObservationProfile()
         guard generation == version, !Task.isCancelled,
               manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
         guard let entry = journal.entries.first(where: { $0.event.scope == host.manualActivityScope }),
@@ -1759,10 +1809,12 @@ private struct Replica: Codable {
               ObservationEvent.validDate(now) else { throw ObservationIssue.denied }
         let version = generation, host = try observationHost()
         let grant = try await host.service.enableCache(scope: host.manualActivityScope, kinds: [.activity])
+        try requireCurrentObservationProfile()
         guard generation == version, !Task.isCancelled,
               manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
         let event = try host.manualActivityEvent(digest, session: session, capturedAt: capturedAt)
         _ = try await host.service.replaceCacheSnapshot([event], grant: grant, now: now)
+        try requireCurrentObservationProfile()
         guard generation == version, !Task.isCancelled,
               manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
     }
@@ -1771,6 +1823,7 @@ private struct Replica: Codable {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
         try await host.service.disableCache(source: .macActivity)
+        try requireCurrentObservationProfile()
     }
 
     /// Snapshot bound to this live Workspace, permission state and generation.
