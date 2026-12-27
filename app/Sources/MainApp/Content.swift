@@ -564,7 +564,17 @@ struct Content: View {
                     if let usage = main.gemini.usage { Text("· последний запрос: \(usage) токенов") }
                 } else if main.mode == .openrouter {
                     Text("OpenRouter Free · память только на Mac")
-                    if !main.openRouter.capabilities.ready { Button("Настроить…") { main.openSettings() }.buttonStyle(.link) }
+                    if main.openRouter.selectedModelUnavailable {
+                        Button("Выбрать модель…") { main.openSettings() }.buttonStyle(.link)
+                    } else if !main.openRouter.capabilities.ready && main.openRouter.hasKey {
+                        Button("Проверить Free") {
+                            guard !main.confidential, !main.inLab else { return }
+                            main.perform { try await main.openRouter.refreshCatalog() }
+                        }.buttonStyle(.link).disabled(main.locked || main.confidential || main.inLab)
+                            .help("Проверить ключ и бесплатный каталог без отправки текста чата")
+                    } else if !main.openRouter.capabilities.ready {
+                        Button("Настроить…") { main.openSettings() }.buttonStyle(.link)
+                    }
                 } else if main.mode == .demo {
                     Text("Диагностика · без модели")
                 } else {

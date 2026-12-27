@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Observation
 #if canImport(CryptoKit)
 import CryptoKit
@@ -25,6 +26,107 @@ package struct OpenRouterUsage: Equatable, Sendable {
     package fileprivate(set) var reportedCostUSD: Decimal = 0
 }
 
+/// A sanitized, read-only snapshot of OpenRouter's current KEY metadata.
+/// No account identifiers, API key label, raw response or headers are retained.
+/// The monetary fields are USD, not account credit balance, token limits or MAIN budgets.
+package struct OpenRouterKeyQuota: Equatable, Sendable {
+    package struct DailyRequests: Equatable, Sendable {
+        package let used: Int
+        package let limit: Int
+        package let remaining: Int
+    }
+    package enum Reset: String, Sendable {
+        case daily, weekly, monthly, lifetime
+    }
+    package struct EffectiveBudget: Equatable, Sendable {
+        package let limitUSD: Decimal?
+        package let spendUSD: Decimal?
+        package let remainingUSD: Decimal?
+        package let reset: Reset?
+        package let resetsAt: Date?
+    }
+    package let checkedAt: Date
+    package let isFreeTier: Bool?
+    package let dailyRequests: DailyRequests?
+    package let limitUSD: Decimal?
+    package let remainingUSD: Decimal?
+    /// true only when the server explicitly reports null; nil means unknown.
+    package let unlimitedKey: Bool?
+    package let limitReset: Reset?
+    package let usageUSD: Decimal?
+    package let usageDailyUSD: Decimal?
+    package let usageWeeklyUSD: Decimal?
+    package let usageMonthlyUSD: Decimal?
+    package let effectiveBudget: EffectiveBudget?
+    package let requestsAtCheck: Int
+
+    private static func number(_ raw: Any?, negative: Bool = false) -> Decimal? {
+        guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+              value.stringValue.utf8.count <= 64,
+              let decimal = Decimal(string: value.stringValue, locale: Locale(identifier: "en_US_POSIX")),
+              !decimal.isNaN, (negative ? decimal >= -1_000_000_000 : decimal >= 0),
+              decimal <= 1_000_000_000 else { return nil }
+        return decimal
+    }
+    private static func integer(_ raw: Any?) -> Int? {
+        guard let value = number(raw), value <= Decimal(Int32.max) else { return nil }
+        let integer = NSDecimalNumber(decimal: value).intValue
+        return Decimal(integer) == value ? integer : nil
+    }
+    private static func bool(_ raw: Any?) -> Bool? {
+        guard let value = raw as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
+    }
+    private static func reset(_ raw: Any?) -> Reset? {
+        if raw is NSNull { return .lifetime }
+        guard let value = raw as? String else { return nil }
+        switch value {
+        case "daily": return .daily
+        case "weekly": return .weekly
+        case "monthly": return .monthly
+        default: return nil
+        }
+    }
+    private static func timestamp(_ raw: Any?) -> Date? {
+        guard let text = raw as? String, text.utf8.count <= 40 else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let parsed = parser.date(from: text)
+        parser.formatOptions = [.withInternetDateTime]
+        guard let date = parsed ?? parser.date(from: text), (0...7_258_118_400).contains(date.timeIntervalSince1970) else { return nil }
+        return date
+    }
+
+    init(_ raw: [String: Any], at checkedAt: Date, requests: Int) {
+        self.checkedAt = checkedAt
+        requestsAtCheck = requests
+        isFreeTier = Self.bool(raw["is_free_tier"])
+        limitUSD = Self.number(raw["limit"])
+        remainingUSD = Self.number(raw["limit_remaining"])
+        unlimitedKey = raw["limit"] is NSNull ? true : limitUSD.map { _ in false }
+        limitReset = Self.reset(raw["limit_reset"])
+        usageUSD = Self.number(raw["usage"])
+        usageDailyUSD = Self.number(raw["usage_daily"])
+        usageWeeklyUSD = Self.number(raw["usage_weekly"])
+        usageMonthlyUSD = Self.number(raw["usage_monthly"])
+        if let counts = raw["free_model_daily_requests"] as? [String: Any],
+           let used = Self.integer(counts["used"]), let limit = Self.integer(counts["limit"]),
+           let remaining = Self.integer(counts["remaining"]), remaining <= limit {
+            // Provider may report used > limit after concurrent requests.
+            dailyRequests = DailyRequests(used: used, limit: limit, remaining: remaining)
+        } else { dailyRequests = nil }
+        if let budget = raw["effective_budget"] as? [String: Any] {
+            effectiveBudget = EffectiveBudget(limitUSD: Self.number(budget["limit_usd"]),
+                spendUSD: Self.number(budget["spend_usd"]), remainingUSD: Self.number(budget["remaining_usd"], negative: true),
+                reset: Self.reset(budget["reset_interval"]), resetsAt: Self.timestamp(budget["resets_at"]))
+        } else { effectiveBudget = nil }
+    }
+}
+
+package enum OpenRouterMetadataPhase: String, Sendable {
+    case key, models
+}
+
 package struct OpenRouterToolDefinition: Sendable {
     package let name: String
     package let description: String
@@ -43,6 +145,7 @@ package struct OpenRouterToolDefinition: Sendable {
     private static let endpoint = "https://openrouter.ai/api/v1"
     private static let catalogLifetime: TimeInterval = 15 * 60
     private let http: any Transport
+    @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private var key: String?
     private var catalogDate: Date?
     @ObservationIgnored private var budgetAuthority: (any ModelBudgetAuthority)?
@@ -57,9 +160,15 @@ package struct OpenRouterToolDefinition: Sendable {
     package private(set) var selectedModelID = "openrouter/free"
     package private(set) var usage = OpenRouterUsage()
     package private(set) var lastIssue: String?
+    package private(set) var keyQuota: OpenRouterKeyQuota?
+    package private(set) var metadataPhase: OpenRouterMetadataPhase?
+    package private(set) var metadataHTTPStatus: Int?
+    package var catalogCheckedAt: Date? { catalogDate }
 
     package convenience init() { self.init(http: HTTP()) }
-    init(http: any Transport) { self.http = http }
+    init(http: any Transport, clock: @escaping @MainActor () -> Date = { .now }) {
+        self.http = http; self.clock = clock
+    }
 
     /// The caller explicitly binds every generation lane to the current
     /// profile. A configured API key alone never authorizes model requests.
@@ -147,13 +256,20 @@ package struct OpenRouterToolDefinition: Sendable {
     package var hasKey: Bool { sessionID != nil }
     private var catalogFresh: Bool {
         guard let catalogDate else { return false }
-        let age = Date().timeIntervalSince(catalogDate)
+        let age = clock().timeIntervalSince(catalogDate)
         return age >= 0 && age < Self.catalogLifetime
     }
     package var catalogNeedsRefresh: Bool { connected && !catalogFresh }
+    package var selectedModelUnavailable: Bool { connected && catalogFresh && !models.contains { $0.id == selectedModelID } }
+    package var quotaSnapshotOutdated: Bool {
+        guard let quota = keyQuota else { return true }
+        let age = clock().timeIntervalSince(quota.checkedAt)
+        return age < 0 || age >= Self.catalogLifetime || quota.requestsAtCheck != usage.requests
+    }
     package var capabilities: Capabilities {
         let problem: Failure?
         if !hasKey { problem = .expired }
+        else if accountingUnavailable { problem = .budget }
         else if !connected || !catalogFresh { problem = .provider }
         else if !models.contains(where: { $0.id == selectedModelID }) { problem = .unsupported }
         else { problem = nil }
@@ -176,6 +292,7 @@ package struct OpenRouterToolDefinition: Sendable {
         models = []
         selectedModelID = Self.freeRouter
         usage = .init()
+        keyQuota = nil; metadataPhase = nil; metadataHTTPStatus = nil
         lastIssue = nil
     }
     package func clear() {
@@ -186,6 +303,7 @@ package struct OpenRouterToolDefinition: Sendable {
         models = []
         selectedModelID = Self.freeRouter
         usage = .init()
+        keyQuota = nil; metadataPhase = nil; metadataHTTPStatus = nil
         lastIssue = nil
     }
     package func choose(_ id: String) throws {
@@ -292,20 +410,39 @@ package struct OpenRouterToolDefinition: Sendable {
         busy = true
         connected = false
         catalogDate = nil
+        models = []
+        keyQuota = nil
+        metadataPhase = .key
+        metadataHTTPStatus = nil
+        lastIssue = nil
         defer { busy = false }
         do {
             let check = try await http.fetch(request(path: "/key", key: key))
             try current(session)
-            guard (try Self.json(Self.checked(check)))["data"] as? [String: Any] != nil else { throw Failure.provider }
+            metadataHTTPStatus = check.status
+            guard let raw = (try Self.json(Self.checked(check)))["data"] as? [String: Any] else { throw Failure.provider }
+            keyQuota = OpenRouterKeyQuota(raw, at: clock(), requests: usage.requests)
+            metadataPhase = .models
+            metadataHTTPStatus = nil
             let reply = try await http.fetch(request(path: "/models", key: key))
             try current(session)
+            metadataHTTPStatus = reply.status
             models = try Self.catalog(Self.checked(reply), key: key)
             guard !models.isEmpty else { throw Failure.unsupported }
-            catalogDate = .now
+            catalogDate = clock()
             connected = true
-            lastIssue = nil
+            // Preserve explicit selection even when the provider removes it
+            // or changes pricing. Owner must select another verified model.
+            lastIssue = selectedModelUnavailable ? "OpenRouter: выбранная модель больше не подтверждена как бесплатная. Выберите другую вручную." : nil
         } catch {
-            if sessionID == session { models = []; throw diagnostic(error) }
+            if sessionID == session {
+                models = []
+                let failure = diagnostic(error)
+                let path = metadataPhase == .key ? "ключ" : "каталог"
+                let status = metadataHTTPStatus.map { " · HTTP " + String($0) } ?? ""
+                lastIssue = (lastIssue ?? failure.message) + " (проверка: " + path + status + ")."
+                throw failure
+            }
             throw Failure.cancelled
         }
     }

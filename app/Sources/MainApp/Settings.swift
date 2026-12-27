@@ -82,8 +82,9 @@ struct ProviderSettings: View {
             case .gemini: geminiSettings
             case .openrouter:
                 OpenRouterSettingsView(provider: main.openRouter, vault: main.openRouterVault,
-                                       onSessionChanged: main.openRouterSessionChanged)
-                    .disabled(main.locked || main.confidential || main.inLab || main.chat.hasDraft)
+                                       onSessionChanged: main.openRouterSessionChanged,
+                                       allowSessionChanges: !main.chat.hasDraft)
+                    .disabled(main.locked || main.confidential || main.inLab)
             }
             if !main.inLab && !main.confidential && main.mode != .demo {
                 Button { main.settings = false; main.cloudflarePreviewOpen = true } label: {
