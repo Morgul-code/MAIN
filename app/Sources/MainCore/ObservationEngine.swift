@@ -6,6 +6,7 @@ package enum ObservationSource: String, Codable, CaseIterable, Sendable {
 }
 package enum ObservationKind: String, Codable, CaseIterable, Sendable {
     case deadline, taskChanged, appointment, message, problem, activity, financialChange, training, dialogue
+    case githubRepository, githubIssue, githubPullRequest
 }
 package enum ObservationPriority: Int, Codable, Sendable {
     case routine, important, urgent
@@ -181,7 +182,7 @@ package actor ObservationService {
     /// One explicitly owner-approved connection per cache source. Replacing
     /// the binding removes its previous scope and all retained metadata.
     @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
-        guard [.calendar, .gmail, .todoist].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
+        guard [.calendar, .gmail, .todoist, .github].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
         if let current = journal.grants.first(where: { $0.scope == scope && $0.allowedKinds == kinds }) { return current }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == scope.source }
@@ -195,7 +196,7 @@ package actor ObservationService {
         return grant
     }
     package func disableCache(source: ObservationSource) throws {
-        guard [.calendar, .gmail, .todoist].contains(source) else { throw ObservationIssue.invalid }
+        guard [.calendar, .gmail, .todoist, .github].contains(source) else { throw ObservationIssue.invalid }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == source }
         next.grants.removeAll { $0.scope.source == source }
@@ -279,7 +280,8 @@ package actor ObservationService {
     /// deletion/read/completion in the external service. Same metadata retains
     /// its first-seen timestamp and ACK even after the cache is fetched again.
     package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
-        guard [.calendar, .gmail, .todoist].contains(grant.scope.source),
+        try Task.checkCancellation()
+        guard [.calendar, .gmail, .todoist, .github].contains(grant.scope.source),
               journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit,
               Set(events.map(\.id)).count == events.count,
@@ -303,6 +305,7 @@ package actor ObservationService {
         }
         guard next.entries.count <= next.limit else { throw ObservationIssue.capacity }
         setStatus(&next, grant.scope, .ready, now, 0)
+        try Task.checkCancellation()
         try commit(next)
         return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
     }

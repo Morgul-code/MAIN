@@ -162,3 +162,47 @@ package struct ObservationCacheOverview: Sendable {
     package let readPermissionExists: Bool
     package let lastReviewedSnapshot: Date?
 }
+
+
+extension LocalObservationHost {
+    package static let githubKinds: Set<ObservationKind> = [.githubRepository, .githubIssue, .githubPullRequest]
+    package func githubScope(_ snapshot: GitHubPublicSnapshot) -> ObservationScope {
+        .init(source: .github, id: Self.opaque("github/public/" + String(snapshot.repositoryID) +
+            "/" + snapshot.repository.fullName, key: identityKey))
+    }
+
+    /// Public inspector cache only, never raw titles, body, branch, owner or
+    /// API identities. The keyed subject and version are profile scoped.
+    package func projectGitHub(_ snapshot: GitHubPublicSnapshot, now: Date) throws -> [ObservationEvent] {
+        guard snapshot.fresh(now: now), snapshot.rows.count <= 40 else { throw ObservationIssue.denied }
+        let scope = githubScope(snapshot)
+        func version(_ date: Date?) -> String { date.map { String($0.timeIntervalSinceReferenceDate.bitPattern) } ?? "none" }
+        func metadata(_ subjectKey: String, _ revision: String, kind: ObservationKind,
+                      priority: ObservationPriority = .routine) -> ObservationEvent {
+            let subject = Self.opaque("github-subject/" + scope.id.uuidString + "/" + subjectKey, key: identityKey)
+            let id = Self.opaque("github-event/" + subject.uuidString + "/" + revision, key: identityKey)
+            return .init(id: id, scope: scope, subject: subject, kind: kind,
+                         observedAt: snapshot.fetched, priority: priority)
+        }
+        let repository = metadata("repo", version(snapshot.updatedAt) + "/" + version(snapshot.pushedAt) +
+            "/" + String(snapshot.archived) + "/" + String(snapshot.openIssueAndPRCount), kind: .githubRepository)
+        var events = [repository]
+        events += snapshot.rows.map { row in
+            metadata(row.id, version(row.updatedAt) + "/" + row.state.rawValue + "/" + String(row.draft ?? false),
+                kind: row.kind == .issue ? .githubIssue : .githubPullRequest,
+                priority: row.kind == .pullRequest && row.state == .open && row.draft != true ? .important : .routine)
+        }
+        guard events.allSatisfy(\.valid), Set(events.map(\.id)).count == events.count,
+              Set(events.map(\.subject)).count == events.count else { throw ObservationIssue.duplicateConflict }
+        return events
+    }
+}
+
+package struct GitHubObservationPage: Sendable {
+    package let status: ObservationSourceStatus
+    package let entries: [ObservationJournalEntry]
+    package let attention: AttentionAssessment
+    package let profile: UUID
+    let generation: Int
+    package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
+}

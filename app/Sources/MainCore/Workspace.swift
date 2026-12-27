@@ -1440,6 +1440,72 @@ private struct Replica: Codable {
         try await host.service.acknowledge(ids)
     }
 
+    /// GitHub is a distinct, owner-entered public cache, not an authenticated
+    /// account connector. Only an explicit UI fetch can create its transient
+    /// cache. These methods do not perform network work or expose it to models.
+    package func githubObservationAvailable(confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil
+    }
+
+    package func githubObservationPage(_ snapshot: GitHubPublicSnapshot, confidential: Bool,
+                                       now: Date = Date()) async throws -> GitHubObservationPage {
+        guard githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.githubScope(snapshot)
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, !Task.isCancelled,
+              githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        var entries: [ObservationJournalEntry] = []
+        if status.health != .disabled, snapshot.fresh(now: now) {
+            let permitted = Set(try host.projectGitHub(snapshot, now: now).map(\.id))
+            entries = journal.entries.filter { $0.event.scope == scope && permitted.contains($0.event.id) }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
+        return .init(status: status, entries: entries, attention: attention, profile: navigationIdentity, generation: version)
+    }
+
+    package func enableGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool, now: Date = Date()) async throws {
+        guard githubObservationAvailable(confidential: confidential), snapshot.fresh(now: now) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        _ = try await host.service.enableCache(scope: host.githubScope(snapshot), kinds: LocalObservationHost.githubKinds)
+    }
+
+    package func disableGitHubObservation(confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: .github)
+    }
+
+    package func refreshGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool,
+                                          now: Date = Date()) async throws -> ObservationReceipt {
+        guard githubObservationAvailable(confidential: confidential), snapshot.fresh(now: now) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.githubScope(snapshot)
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == scope }), generation == version,
+              !Task.isCancelled, githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.denied }
+        let events = try host.projectGitHub(snapshot, now: now)
+        try Task.checkCancellation()
+        let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        guard generation == version, githubObservationAvailable(confidential: confidential), !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        return result
+    }
+
+    package func acknowledgeGitHubObservation(_ ids: Set<UUID>, page: GitHubObservationPage, snapshot: GitHubPublicSnapshot,
+          confidential: Bool, now: Date = Date()) async throws {
+        guard githubObservationAvailable(confidential: confidential), page.profile == navigationIdentity,
+              page.generation == generation, snapshot.fresh(now: now),
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        guard page.status.scope == host.githubScope(snapshot),
+              ids.isSubset(of: Set(try host.projectGitHub(snapshot, now: now).map(\.id))) else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids)
+    }
+
     /// Snapshot bound to this live Workspace, permission state and generation.
     /// No source-navigation capability or external mail is persisted.
     package struct MorningBriefingPage: Sendable {
