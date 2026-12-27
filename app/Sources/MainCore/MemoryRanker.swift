@@ -54,6 +54,27 @@ enum MemoryRanker {
     // to decide which clauses exist.
     private static let clauseLimit = 4
 
+    // A real sentence boundary is stronger than a missing conjunction.
+    // Recognize independent direct questions followed by an explicit polar
+    // (yes/no) question with the same grammatical heads already supported
+    // by retrieval. Do not reinterpret a quotation, hypothetical, command,
+    // or a fragment of a sentence as an independent memory request.
+    private static func standalonePolarBoundaries(_ question: String) -> String {
+        guard !question.contains(where: { "\"«»„“”‘’':!,;".contains($0) }) else { return question }
+        let pieces = question.components(separatedBy: "?")
+        guard pieces.count >= 3, pieces.last?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true else { return question }
+        let sentences = pieces.dropLast().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let polar = #"^(?:(?:ты|вы) (?:помнишь|помните)\b|(?:уже ли я|я уже)\s+[а-я-]+(?:ла|ли|л)\b|[а-я-]+(?:ла|ли|л)\s+ли\s+я\b)"#
+        let interrogative = #"^(?:как\w*|где|когда|зачем|кто|что|кого|кому|кем|ч[её]м|чей|чья|ч[её]е|чьи|куда|откуда|почему|сколько|(?:у|в|во|к|на|из|о|от|по|с|для|за|под|до) (?:кого|кому|кем|что|ч[её]м|ка\w*|чего|сколько))\b"#
+        let heads = sentences.map(\.normalized)
+        guard heads.dropFirst().contains(where: { Intent.capture(polar, $0) != nil }),
+              heads.allSatisfy({ head in
+                  Intent.capture(#"\b(?:если|предположим|допустим|представь|гипотетически)\b"#, head) == nil &&
+                  (Intent.capture(polar, head) != nil || Intent.capture(interrogative, head) != nil)
+              }) else { return question }
+        return sentences.joined(separator: "\n") + "?"
+    }
+
     private static func allClauses(_ question: String) -> [String] {
         // A coordinated second question can start with an explicit subject
         // ("а ты ...?") or an inverted yes/no question ("а мог ли я ...?"),
@@ -61,7 +82,7 @@ enum MemoryRanker {
         // ("а не ...") or an unpunctuated subject/object list.
         // A relative or content clause belongs to its governing request;
         // a comma is not automatically a new independent retrieval slot.
-        let embedded = question.replacingOccurrences(
+        let embedded = standalonePolarBoundaries(question).replacingOccurrences(
             of: #"(о том|не помнишь|не помню),\s+(?=(?:как|что|где|когда)\b)"#,
             with: "$1 ", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(

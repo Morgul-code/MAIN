@@ -873,3 +873,55 @@ extension TypedEvidenceTests {
         #expect(PersonalContext.retrieve("Почему я избегаю мелких деталей рядом с ней?", records: rows, mode: .local, now: f.now).ids == [rows[0].id])
     }
 }
+
+extension TypedEvidenceTests {
+    @Test func explicitPhysicalAttributeNeedsLiteralSubjectAndValue() {
+        let cases: [(String, EvidenceSufficiency.Relation, String, String, String, String, String)] = [
+            ("Сколько весит виолончель?", .mass, "Виолончель весит 3 кг.",
+             "Диктофон весит 300 г.", "виолончель", "Виолончель стоит в чехле.", "5 кг"),
+            ("Какого цвета мой термос?", .attribute, "Мой термос бордовый.",
+             "Мой дождевик бордовый.", "термос", "Мой термос стоит на полке.", "бордовый"),
+            ("Какая марка моего микроскопа?", .brand, "Микроскоп марки Optika.",
+             "Телескоп марки Optika.", "микроскоп", "Микроскоп стоит на полке.", "марка Optika"),
+            ("Какой объем моего аквариума?", .volume, "Объем аквариума 80 литров.",
+             "Объем ведра 10 литров.", "аквариум", "Аквариум стоит на полу.", "80 л"),
+            ("Какая длина моей линейки?", .dimension, "Длина моей линейки 30 см.",
+             "Длина рейки 50 см.", "линейка", "Линейка лежит на столе.", "30 см"),
+            ("Какая температура в парнике?", .temperature, "В парнике 24 градуса.",
+             "В гараже 12 градусов.", "парник", "Парник находится у забора.", "24 градуса")
+        ]
+        for (question, relation, positive, wrongSubject, subjectTag, wrongValue, valueTag) in cases {
+            let proof = EvidenceSufficiency(question)
+            #expect(proof.relation == relation && !proof.subject.isEmpty, "\(question)")
+            var actual = Draft(positive); actual.topic = "Общие заметки"
+            #expect(proof.permits(SearchTerms(actual)), "\(question)")
+            var taggedSubject = Draft(wrongSubject); taggedSubject.topic = subjectTag
+            #expect(!proof.permits(SearchTerms(taggedSubject)), "\(question): subject supplied only by topic")
+            var taggedValue = Draft(wrongValue); taggedValue.topic = valueTag
+            #expect(!proof.permits(SearchTerms(taggedValue)), "\(question): value supplied only by topic")
+        }
+        let proof = EvidenceSufficiency("Сколько весит виолончель?")
+        #expect(!proof.permits(SearchTerms(Draft("Виолончель стоит в чехле, а диктофон весит 300 г."))))
+        #expect(proof.permits(SearchTerms(Draft("Виолончель весит 3 кг, а диктофон находится в чехле."))))
+    }
+
+    @Test func topicCanRetrieveButCannotProveExplicitMass() throws {
+        let f = Examples()
+        let question = "Сколько весит виолончель?"
+        var distractor = Draft("Диктофон весит 300 г."); distractor.topic = "виолончель"
+        var actual = Draft("Виолончель весит 3 кг."); actual.topic = "музыкальные инструменты"
+        let records = try f.snapshot([distractor, actual]).records
+        let misleading = [records[0].id: 0.99, records[1].id: 0.20]
+        func select(_ rows: [Record]) -> PersonalContext {
+            PersonalContext.select(question, PersonalContext.authorizedRows(rows, mode: .local, audience: nil, now: f.now),
+                                   .local, nil, f.now, cached: [:], similarities: [question: misleading])
+        }
+        #expect(PersonalContext.retrieve(question, records: [records[0]], mode: .local, now: f.now) == .empty)
+        #expect(PersonalContext.retrieve(question, records: records, mode: .local, now: f.now).ids == [records[1].id])
+        #expect(select([records[0]]) == .empty)
+        #expect(select(records).ids == [records[1].id])
+        var revoked = records
+        revoked[1].clearRestoredPermissions()
+        #expect(select(revoked) == .empty)
+    }
+}
