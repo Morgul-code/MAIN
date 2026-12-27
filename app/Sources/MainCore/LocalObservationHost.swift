@@ -369,3 +369,40 @@ package struct SavedManualActivityDigest: Equatable, Sendable {
     package let digest: WorkActivityDigest
     package let capturedAt: Date
 }
+
+extension SavedDialogue {
+    /// Existing admission excludes private/reviewed-context turns. Exclude
+    /// entire mixed receipt/attachment archives, never read their text.
+    var dialogueObservationMetadata: DialogueArchiveMetadata {
+        .init(archiveID: id, saved: saved, localRoute: mode == Mode.local.rawValue,
+            hasAudience: audience != nil, containsDisplayOnlyOrAttachments: messages.contains {
+                $0.localOnly == true || $0.files?.isEmpty == false
+            }, pairIDs: messages.map(\.id))
+    }
+}
+extension LocalObservationHost {
+    package var dialogueScope: ObservationScope {
+        .init(source: .dialogue, id: Self.opaque("local-ordinary-archive/v1", key: identityKey))
+    }
+    package func projectDialogue(_ descriptors: [DialogueArchiveMetadata], now: Date) throws -> [ObservationEvent] {
+        let scope = dialogueScope
+        let rows = try DialogueObservationPolicy.eligible(descriptors, now: now)
+        return rows.map { row in
+            let subject = Self.opaque("dialogue-subject/" + scope.id.uuidString + "/" + row.archiveID.uuidString, key: identityKey)
+            let version = String(row.saved.timeIntervalSinceReferenceDate.bitPattern) + "/" +
+                row.pairIDs.map(\.uuidString).joined(separator: "/")
+            let event = Self.opaque("dialogue-event/" + subject.uuidString + "/" + version, key: identityKey)
+            return .init(id: event, scope: scope, subject: subject, kind: .dialogue, observedAt: row.saved)
+        }
+    }
+}
+package struct DialogueObservationPage: Sendable {
+    let grant: ObservationGrant?
+    package let status: ObservationSourceStatus
+    package let allowed: Bool
+    package let entries: [ObservationJournalEntry]
+    package let profile: UUID
+    let generation: Int
+    let archiveEpoch: UUID
+    package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
+}

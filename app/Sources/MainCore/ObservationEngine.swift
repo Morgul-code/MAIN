@@ -299,7 +299,7 @@ package actor ObservationService {
     /// its first-seen timestamp and ACK even after the cache is fetched again.
     package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
         try Task.checkCancellation()
-        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(grant.scope.source),
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity, .dialogue].contains(grant.scope.source),
               journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit,
               Set(events.map(\.id)).count == events.count,

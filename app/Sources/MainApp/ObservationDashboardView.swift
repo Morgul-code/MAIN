@@ -66,6 +66,7 @@ struct ObservationDashboardView: View {
                         pending(page)
                     }
                     DomainObservationsSection(space: space, confidential: confidential)
+                    DialogueObservationSection(space: space, confidential: confidential)
                     futureSources
                 } else {
                     if issue == nil { ProgressView("Открываем локальный журнал…") }
@@ -318,7 +319,7 @@ struct ObservationDashboardView: View {
             }
             Text("Gmail, Календарь и Todoist: откройте соответствующий сервис, разрешите чтение выбранного подключения и обработайте уже загруженный кэш в блоке «Локальное наблюдение». Здесь проверяются только локальные настройки; актуальность подключения не подтверждается.")
                 .font(.caption).foregroundStyle(Theme.secondary)
-            Text("GitHub: ручной обзор публичного репозитория в отдельном экране, без фоновых обращений. Деятельность Mac: только отдельная добровольная ручная сессия. Прямой доступ к LMS, мобильное устройство, финансовые сервисы, внешние фитнес-сервисы и диалоги: пока выключены.")
+            Text("GitHub: ручной обзор публичного репозитория в отдельном экране, без фоновых обращений. Деятельность Mac: только отдельная добровольная ручная сессия. Прямой доступ к LMS, мобильное устройство, финансовые сервисы и внешние фитнес-сервисы: пока выключены. Диалоги: только сохранённый обычный локальный архив.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Button { stopAutomatic(); workActivityOpen = true } label: { Label("Ручной учёт работы", systemImage: "timer") }
                 .buttonStyle(PlanActionStyle()).disabled(confidential || space.networked)
