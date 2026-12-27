@@ -62,12 +62,13 @@ private struct EngineeringReadIdentity: Equatable {
     let device: dev_t
     let inode: ino_t
     let size: off_t
+    let mode: mode_t
     let modifiedSeconds: Int
     let modifiedNano: Int
     let changedSeconds: Int
     let changedNano: Int
     init(_ info: stat) {
-        device = info.st_dev; inode = info.st_ino; size = info.st_size
+        device = info.st_dev; inode = info.st_ino; size = info.st_size; mode = info.st_mode
         #if canImport(Darwin)
         modifiedSeconds = info.st_mtimespec.tv_sec; modifiedNano = info.st_mtimespec.tv_nsec
         changedSeconds = info.st_ctimespec.tv_sec; changedNano = info.st_ctimespec.tv_nsec
@@ -149,6 +150,10 @@ private struct EngineeringReadWalker {
 @Observable @MainActor package final class EngineeringReadSession {
     @ObservationIgnored private var root: EngineeringReadRoot?
     @ObservationIgnored private var identities: [UUID: EngineeringReadIdentity] = [:]
+    @ObservationIgnored private var previewBytes: Data?
+    @ObservationIgnored private var patchBytes: Data?
+    package private(set) var patch: EngineeringPatchPreview?
+    package private(set) var verification: EngineeringPatchVerification?
     package private(set) var index: EngineeringReadIndex?
     package private(set) var preview: EngineeringReadPreview?
     package var isOpen: Bool { index != nil }
@@ -172,7 +177,7 @@ private struct EngineeringReadWalker {
     package func refresh(projectID: UUID, ownerConfirmed: Bool) throws {
         guard ownerConfirmed else { throw EngineeringReadIssue.denied }
         guard index?.projectID == projectID, root != nil else { throw EngineeringReadIssue.staleSelection }
-        preview = nil
+        clearPreview()
         do { try scan(projectID: projectID) }
         catch { revoke(); throw error }
     }
@@ -191,7 +196,7 @@ private struct EngineeringReadWalker {
     /// revoked session, unsupported file, metadata change, or secret-text
     /// screen prevents returning content. Only one preview lives in RAM.
     package func readSelected(scopeID: UUID, projectID: UUID, entryID: UUID, ownerConfirmed: Bool) throws {
-        preview = nil
+        clearPreview()
         guard let index, let root else { throw EngineeringReadIssue.staleSelection }
         let entry = try index.selected(scopeID: scopeID, projectID: projectID, entryID: entryID, ownerConfirmed: ownerConfirmed)
         guard let expected = identities[entry.id],
@@ -201,7 +206,8 @@ private struct EngineeringReadWalker {
         guard self.index?.scopeID == scopeID, self.index?.projectID == projectID else {
             throw EngineeringReadIssue.staleSelection
         }
-        preview = EngineeringReadPreview(scopeID: scopeID, entry: entry, text: text)
+        previewBytes = bytes
+        preview = EngineeringReadPreview(scopeID: scopeID, revision: UUID(), entry: entry, text: text)
     }
 
     /// Traverse again from the pinned root for each explicit read, with no
@@ -260,9 +266,90 @@ private struct EngineeringReadWalker {
         return data
     }
 
-    package func clearPreview() { preview = nil }
-    package func revoke() {
+    /// Construct a complete single-file replacement diff only after the
+    /// owner selects a current read preview and explicitly asks for it.
+    /// No filesystem write, shell, editor invocation, or model exists here.
+    package func preparePatch(scopeID: UUID, projectID: UUID, entryID: UUID, readRevision: UUID,
+                              replacement: String, ownerConfirmed: Bool) throws -> EngineeringPatchPreview {
+        invalidatePatch()
+        guard ownerConfirmed else { throw EngineeringPatchIssue.denied }
+        let base = try currentPatchBase(scopeID: scopeID, projectID: projectID, entryID: entryID, readRevision: readRevision)
+        guard replacement.utf8.count <= EngineeringReadPolicy.fileLimit else { throw EngineeringReadIssue.tooLarge }
+        let candidate = Data(replacement.utf8)
+        let binding = try EngineeringPatchBinding(scopeID: scopeID, projectID: projectID, entryID: entryID,
+            readRevision: readRevision, relativePath: base.entry.relativePath)
+        let proposal = try EngineeringPatchPolicy.prepare(binding: binding, base: base.data, replacement: candidate)
+        patchBytes = candidate
+        patch = proposal
+        return proposal
+    }
+
+    /// Explicit second check of the exact displayed preview. This is only
+    /// an observation that the base still matched at that instant; it does
+    /// not grant a replacement permission, nor perform an atomic rename.
+    package func verifyPatch(previewID: UUID, scopeID: UUID, projectID: UUID, entryID: UUID,
+                             readRevision: UUID, replacement: String, ownerConfirmed: Bool,
+                             now: Date = .now) throws -> EngineeringPatchVerification {
+        verification = nil
+        guard ownerConfirmed else { throw EngineeringPatchIssue.denied }
+        guard let patch, patch.id == previewID, patch.binding.scopeID == scopeID,
+              patch.binding.projectID == projectID, patch.binding.entryID == entryID,
+              patch.binding.readRevision == readRevision, let patchBytes else {
+            invalidatePatch(); throw EngineeringPatchIssue.stalePreview
+        }
+        guard replacement.utf8.count <= EngineeringReadPolicy.fileLimit,
+              Data(replacement.utf8) == patchBytes,
+              EngineeringPatchHash.sha256(patchBytes) == patch.replacementSHA256 else {
+            invalidatePatch(); throw EngineeringPatchIssue.changedReplacement
+        }
+        let base = try currentPatchBase(scopeID: scopeID, projectID: projectID, entryID: entryID, readRevision: readRevision)
+        guard EngineeringPatchHash.sha256(base.data) == patch.baseSHA256 else {
+            clearPreview(); throw EngineeringPatchIssue.changedBase
+        }
+        let checked = EngineeringPatchVerification(previewID: previewID, checkedAt: now,
+            baseSHA256: patch.baseSHA256, replacementSHA256: patch.replacementSHA256)
+        verification = checked
+        return checked
+    }
+
+    private func currentPatchBase(scopeID: UUID, projectID: UUID, entryID: UUID,
+                                  readRevision: UUID) throws -> (data: Data, entry: EngineeringReadEntry) {
+        guard let index, let root, let preview, let previewBytes,
+              preview.scopeID == scopeID, preview.revision == readRevision, preview.entry.id == entryID,
+              let expected = identities[entryID] else {
+            invalidatePatch(); throw EngineeringPatchIssue.stalePreview
+        }
+        let entry: EngineeringReadEntry
+        do {
+            entry = try index.selected(scopeID: scopeID, projectID: projectID, entryID: entryID, ownerConfirmed: true)
+        } catch { invalidatePatch(); throw EngineeringPatchIssue.stalePreview }
+        guard let components = EngineeringReadPolicy.relativeComponents(entry.relativePath),
+              entry == preview.entry else { invalidatePatch(); throw EngineeringPatchIssue.stalePreview }
+        // Never prepare a replacement for existing executable/special-mode
+        // files, even though read-only source inspection can display them.
+        guard expected.mode & 0o7111 == 0 else { invalidatePatch(); throw EngineeringPatchIssue.executable }
+        let bytes: Data
+        do { bytes = try read(root: root, components: components, expected: expected) }
+        catch {
+            clearPreview()
+            throw EngineeringPatchIssue.changedBase
+        }
+        guard bytes == previewBytes else { clearPreview(); throw EngineeringPatchIssue.changedBase }
+        return (bytes, entry)
+    }
+
+    package func invalidatePatch() {
+        verification = nil
+        patch = nil
+        patchBytes = nil
+    }
+    package func clearPreview() {
+        invalidatePatch()
+        previewBytes = nil
         preview = nil
+    }
+    package func revoke() {
+        clearPreview()
         index = nil
         identities = [:]
         root = nil

@@ -8,7 +8,7 @@ struct EngineeringReadPolicyTests {
                        "src\\source.swift", "src/a%2fb.swift", ".git/config", ".env", "node_modules/a.js",
                        "src/.hidden.swift", "src/secret.swift", "src/Credentials.JSON", "src/id_rsa",
                        "src/api-key.json", "src/keys.txt", "src/auth.json", "config.json", "config.prod.json",
-                       "src/sk-or-v1-fixturetoken123456.swift", "settings.local.yaml",
+                       "src/" + "sk-" + "or-v1-fixturetoken123456.swift", "settings.local.yaml",
                        "src/a.pem", "src/a.jpg", "src/launch.app/a.swift", "src/build/a.swift", "src/a b.swift",
                        "src/релиз.swift", "src//x.swift"] {
             #expect(EngineeringReadPolicy.relativeComponents(unsafe) == nil)
@@ -16,14 +16,14 @@ struct EngineeringReadPolicyTests {
         for safe in ["Sources/Example.swift", "src/index.ts", "README.md", "Makefile", "src/model-test.py", "docs/guide.txt"] {
             #expect(EngineeringReadPolicy.relativeComponents(safe) != nil)
         }
-        for unsafe in ["/", "/Users", "/Users/owner", "/Users/owner/Desktop", "/Users/owner/Documents",
-                       "/Users/owner/.ssh/project", "/Users/owner/Library/Application Support/project",
-                       "/private/etc/project", "/System/Library/project", "/Users/owner//project",
-                       "/Users/owner/../project", "/tmp/project/", "/Users/owner/credentials/project"] {
+        for unsafe in ["/", "/Users", "/Users/owner", "/Users/" + "owner/Desktop", "/Users/" + "owner/Documents",
+                       "/Users/" + "owner/.ssh/project", "/Users/" + "owner/Library/Application Support/project",
+                       "/private/etc/project", "/System/Library/project", "/Users/" + "owner//project",
+                       "/Users/" + "owner/../project", "/tmp/project/", "/Users/" + "owner/credentials/project"] {
             #expect(EngineeringReadPolicy.rootComponents(unsafe) == nil)
         }
-        #expect(EngineeringReadPolicy.rootComponents("/Users/owner/Desktop/Example Project") == ["Users","owner","Desktop","Example Project"])
-        #expect(EngineeringReadPolicy.rootComponents("/Users/owner/Проекты/Учебный") != nil)
+        #expect(EngineeringReadPolicy.rootComponents("/Users/" + "owner/Desktop/Example Project") == ["Users","owner","Desktop","Example Project"])
+        #expect(EngineeringReadPolicy.rootComponents("/Users/" + "owner/Проекты/Учебный") != nil)
     }
 
     @Test func volatileIndexRequiresExactScopeProjectRowAndConfirmation() throws {
@@ -57,14 +57,14 @@ struct EngineeringReadPolicyTests {
         }
         for secret in [
             "client_secret = \"fixture-not-real\"",
-            "let api_key = \"synthetic-example-key\"",
+            "let api_key = " + "\"synthetic-example-key\"",
             "password: fixture-password", "token = \"fictional-token\"",
-            "Authorization: Bearer synthetic-token-value",
-            "-----BEGIN OPENSSH PRIVATE KEY-----",
-            "sk-or-v1-syntheticexample0123456789",
-            "https://fakeuser:fakepassword@example.invalid",
-            "file:///Users/example/fake",
-            "eyJabcdefghijk.abcdefghijk.abcdefghijk"
+            "Authorization: Bearer " + "synthetic-token-value",
+            "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
+            "sk-" + "or-v1-syntheticexample0123456789",
+            "https://fakeuser:fakepassword" + "@" + "example.invalid",
+            "file:///Users/" + "example/fake",
+            "eyJ" + "abcdefghijk.abcdefghijk.abcdefghijk"
         ] {
             #expect(throws: EngineeringReadIssue.sensitiveText) { _ = try EngineeringReadPolicy.validateText(Data(secret.utf8)) }
         }

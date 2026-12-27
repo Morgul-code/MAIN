@@ -165,6 +165,7 @@ package struct EngineeringReadIndex: Equatable, Sendable {
 }
 package struct EngineeringReadPreview: Equatable, Sendable {
     package let scopeID: UUID
+    package let revision: UUID
     package let entry: EngineeringReadEntry
     package let text: String
 }
