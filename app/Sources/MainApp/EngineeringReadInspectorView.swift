@@ -133,28 +133,30 @@ import MainCore
                 Text("В пределах текущего безопасного просмотра файлы не найдены.")
                     .font(.caption).foregroundStyle(Theme.secondary)
             } else {
-                LazyVStack(alignment: .leading, spacing: 5) {
-                    ForEach(rows) { entry in
-                        Button {
-                            guard available, index.projectID == projectID else { revoke(); return }
-                            do {
-                                try session.readSelected(scopeID: index.scopeID, projectID: index.projectID,
-                                                         entryID: entry.id, ownerConfirmed: true)
-                                issue = nil
-                            } catch { issue = message(error) }
-                        } label: {
-                            HStack {
-                                Image(systemName: "doc.text")
-                                Text(verbatim: entry.relativePath).font(.system(.callout, design: .monospaced))
-                                    .lineLimit(2)
-                                Spacer()
-                                Text("\(entry.byteCount) Б").font(.caption).foregroundStyle(Theme.secondary)
-                                Image(systemName: "chevron.right").font(.caption)
-                            }
-                            .padding(7).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(rows) { entry in
+                            Button {
+                                guard available, index.projectID == projectID else { revoke(); return }
+                                do {
+                                    try session.readSelected(scopeID: index.scopeID, projectID: index.projectID,
+                                                             entryID: entry.id, ownerConfirmed: true)
+                                    issue = nil
+                                } catch { issue = message(error) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: "doc.text")
+                                    Text(verbatim: entry.relativePath).font(.system(.callout, design: .monospaced))
+                                        .lineLimit(2)
+                                    Spacer()
+                                    Text("\(entry.byteCount) Б").font(.caption).foregroundStyle(Theme.secondary)
+                                    Image(systemName: "chevron.right").font(.caption)
+                                }
+                                .padding(7).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
                     }
-                }.modifier(EngineeringReadListScroll())
+                }.frame(maxHeight: 420)
             }
         }
     }
@@ -194,9 +196,4 @@ import MainCore
         default: "Файл или папка недоступны. Содержимое не сохранено."
         }
     }
-}
-
-/// Keep long metadata lists usable within the larger dashboard.
-private struct EngineeringReadListScroll: ViewModifier {
-    func body(content: Content) -> some View { ScrollView { content }.frame(maxHeight: 420) }
 }
