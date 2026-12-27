@@ -73,29 +73,31 @@ package struct LocalObservationPage: Sendable {
 
 
 package enum ObservationCacheSource: String, CaseIterable, Hashable, Sendable {
-    case gmail, calendar
+    case gmail, calendar, todoist
     package var source: ObservationSource {
-        switch self { case .gmail: .gmail; case .calendar: .calendar }
+        switch self { case .gmail: .gmail; case .calendar: .calendar; case .todoist: .todoist }
     }
     package var readSource: AgentServiceSource {
-        switch self { case .gmail: .gmail; case .calendar: .calendar }
+        switch self { case .gmail: .gmail; case .calendar: .calendar; case .todoist: .todoist }
     }
     package var kinds: Set<ObservationKind> {
-        switch self { case .gmail: [.message]; case .calendar: [.appointment] }
+        switch self { case .gmail: [.message]; case .calendar: [.appointment]; case .todoist: [.taskChanged] }
     }
 }
 package enum ObservationCache: Sendable {
     case gmail(GmailInbox)
     case calendar(CalendarReadPage, fetched: Date)
+    case todoist(TodoistSnapshot)
     package var source: ObservationCacheSource {
-        switch self { case .gmail: .gmail; case .calendar: .calendar }
+        switch self { case .gmail: .gmail; case .calendar: .calendar; case .todoist: .todoist }
     }
     package var fetched: Date {
-        switch self { case .gmail(let page): page.fetched; case .calendar(_, let fetched): fetched }
+        switch self { case .gmail(let page): page.fetched; case .calendar(_, let fetched): fetched; case .todoist(let snapshot): snapshot.fetched }
     }
     package var partial: Bool {
         switch self { case .gmail(let page): page.hasMore || page.messages.count > 10
-        case .calendar(let page, _): page.additional > 0 || page.rows.count > 20 }
+        case .calendar(let page, _): page.additional > 0 || page.rows.count > 20
+        case .todoist(let snapshot): snapshot.tasks.count > 20 }
     }
     package func fresh(now: Date) -> Bool {
         let age = now.timeIntervalSince(fetched)
@@ -135,6 +137,20 @@ extension LocalObservationHost {
                 let version = String(row.start.timeIntervalSinceReferenceDate.bitPattern) + "/" +
                     String(row.end.timeIntervalSinceReferenceDate.bitPattern)
                 return identity(fingerprint, version: version)
+            }
+        case .todoist(let snapshot):
+            // Existing agent read scope limits the local result to 20 rows
+            // from the explicitly fetched today/overdue list.
+            let limited = TodoistSnapshot(tasks: Array(snapshot.tasks.prefix(20)), fetched: snapshot.fetched)
+            projected = ObservationProjection.todoist(limited, scope: scope) { task in
+                guard !task.id.isEmpty, task.id.utf8.count <= 100,
+                      task.id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                          (97...122).contains($0) || [45, 95].contains($0) }) else { return nil }
+                let due = task.deadlineAt ?? task.dueAt
+                let time = due.map { String($0.timeIntervalSinceReferenceDate.bitPattern) } ?? "unknown"
+                let band = LocalDomainObservationRules.deadlineBand(due, now: now)
+                return identity(task.id, version: (task.priority >= 3 ? "important" : "routine") +
+                    "/" + time + "/" + band.rawValue)
             }
         }
         // Duplicate opaque identity in a source page is ambiguous: do not

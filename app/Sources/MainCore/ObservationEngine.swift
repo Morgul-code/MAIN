@@ -190,6 +190,7 @@ package actor ObservationService {
     /// One explicitly owner-approved connection per cache source. Replacing
     /// the binding removes its previous scope and all retained metadata.
     @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
+        try Task.checkCancellation()
         guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
         if let current = journal.grants.first(where: { $0.scope == scope && $0.allowedKinds == kinds }) { return current }
         var next = journal
@@ -200,6 +201,7 @@ package actor ObservationService {
         let grant = ObservationGrant(scope: scope, allowedKinds: kinds)
         next.grants.append(grant)
         next.statuses.append(.init(scope: scope, health: .idle, lastAttempt: nil, failures: 0))
+        try Task.checkCancellation()
         try commit(next)
         return grant
     }
@@ -217,11 +219,13 @@ package actor ObservationService {
     /// Acknowledge only after deterministic processing has completed. Pending
     /// events survive restart. ACK is idempotent while entry retained.
     package func acknowledge(_ ids: Set<UUID>) throws {
+        try Task.checkCancellation()
         guard ids.isSubset(of: Set(journal.entries.map { $0.event.id })) else { throw ObservationIssue.invalid }
         var next = journal
         for index in next.entries.indices where ids.contains(next.entries[index].event.id) {
             next.entries[index].acknowledged = true
         }
+        try Task.checkCancellation()
         try commit(next)
     }
 

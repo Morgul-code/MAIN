@@ -1424,8 +1424,9 @@ private struct Replica: Codable {
               generation == version, canObserveCache(source, binding: binding, confidential: confidential),
               !Task.isCancelled else { throw ObservationIssue.denied }
         let events = try host.projectCache(cache, binding: binding, now: now)
+        try Task.checkCancellation()
         let receipt = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
-        guard generation == version, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
+        guard generation == version, !Task.isCancelled, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
         return receipt
     }
 
