@@ -91,6 +91,7 @@ private struct Replica: Codable {
     private let cipher: Cipher
     private let server: any ServerConnection
     @ObservationIgnored private var localObservationHost: LocalObservationHost?
+    @ObservationIgnored private var localEngineeringHost: EngineeringDryRunHost?
     private var replica: Replica
     package var networked: Bool { server.networked }
     package var cursor: Int { replica.canonical.cursor }
@@ -608,7 +609,7 @@ private struct Replica: Codable {
         generation += 1
     }
 
-    package enum AgentChatReadScope: Equatable, Sendable { case today, tasks, projects }
+    package enum AgentChatReadScope: Equatable, Sendable { case today, tasks, projects, project(String), projectFile(AgentProjectReadIntent.FileSelection) }
 
     /// The agent sees a limited, version-bound local projection, instead of
     /// unrestricted dayBrief or project files. A separate opt-in covers titles
@@ -646,6 +647,25 @@ private struct Replica: Codable {
                 return description + detail + (state.isEmpty ? "" : " · " + state)
             }
             lines.insert("Подтверждённые доступные задачи: " + String(eligible.count) + "; показано " + String(lines.count) + ". Не полный список всех задач.", at: 0)
+        case .projectFile(let selection):
+            guard agentLoopProjectRead else { throw DomainError.forbidden }
+            if let scoped = AgentProjectReadIntent.fileProjection(selection, projects: projects(confidential: false)) {
+                lines = scoped
+                eligibleCount = 1
+            } else {
+                lines = ["Точная импортированная копия или указанная страница недоступна."]
+                eligibleCount = 0
+            }
+        case .project(let title):
+            guard agentLoopProjectRead else { throw DomainError.forbidden }
+            let available = projects(confidential: false)
+            if let scoped = AgentProjectReadIntent.projection(title: title, projects: available) {
+                lines = scoped
+                eligibleCount = 1
+            } else {
+                lines = ["Проект с таким точным доступным названием не найден."]
+                eligibleCount = 0
+            }
         case .projects:
             guard agentLoopProjectRead else { throw DomainError.forbidden }
             let available = projects(confidential: false).filter { !AgentMissionModelContract.suspect($0.title) }
@@ -1275,6 +1295,16 @@ private struct Replica: Codable {
         return active + done
     }
 
+    /// Dry-run only: profile-scoped, encrypted, no live file or model access.
+    package func engineeringHost(confidential: Bool) throws -> EngineeringDryRunHost {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        if let localEngineeringHost { return localEngineeringHost }
+        let storage = EncryptedEngineeringStorage(directory: cache.deletingLastPathComponent().appendingPathComponent("engineering-v1", isDirectory: true), keys: keys)
+        let host = EngineeringDryRunHost(repository: storage)
+        localEngineeringHost = host
+        return host
+    }
+
     /// Manual observation dashboard; no connector, model or scheduling calls.
     package var localObservationAvailable: Bool { !networked && !busy && approval == nil && grants.tasks }
 
@@ -1346,6 +1376,94 @@ private struct Replica: Codable {
         guard localObservationAvailable, localObservationCurrent(page, confidential: confidential),
               ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
         let host = try observationHost()
+        try await host.service.acknowledge(ids)
+    }
+
+    /// Connection-bound cache observation requires both the existing exact
+    /// read grant and a separate explicit observation grant. Only trusted UI
+    /// passes a digest of its live credential/selected calendars; no network.
+    package func canObserveCache(_ source: ObservationCacheSource, binding: String,
+                                 confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil &&
+            agentServiceReadGrants.contains { $0.matches(source.readSource, binding: binding) }
+    }
+
+    package func observationCacheOverview(confidential: Bool) async throws -> [ObservationCacheOverview] {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        let journal = await host.service.snapshot()
+        return ObservationCacheSource.allCases.map { source in
+            let grant = agentServiceReadGrants.first { $0.source == source.readSource }
+            let exact = grant.map { host.cacheScope(source, binding: $0.binding) }
+            let active = journal.grants.first { $0.scope.source == source.source }
+            let status = journal.statuses.first { $0.scope == exact }
+            return .init(source: source, enabled: active != nil, readPermissionExists: exact != nil && active?.scope == exact,
+                         lastReviewedSnapshot: status?.lastAttempt)
+        }
+    }
+
+    package func enableObservationCache(_ source: ObservationCacheSource, binding: String,
+                                        confidential: Bool) async throws {
+        guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        _ = try await host.service.enableCache(scope: host.cacheScope(source, binding: binding), kinds: source.kinds)
+    }
+
+    package func disableObservationCache(_ source: ObservationCacheSource, confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: source.source)
+    }
+
+    package func observationCachePage(_ source: ObservationCacheSource, binding: String,
+           cache: ObservationCache?, confidential: Bool, now: Date = Date()) async throws -> ObservationCachePage {
+        guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.cacheScope(source, binding: binding)
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, canObserveCache(source, binding: binding, confidential: confidential),
+              !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        // Only currently present, freshly verified, unchanged cache rows are
+        // visible. Stale or revoked snapshots restore no source details.
+        var entries: [ObservationJournalEntry] = []
+        let fresh = cache?.source == source && cache?.fresh(now: now) == true
+        if let cache, fresh, status.health != .disabled {
+            let ids = Set(try host.projectCache(cache, binding: binding, now: now).map(\.id))
+            entries = journal.entries.filter { $0.event.scope == scope && ids.contains($0.event.id) }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
+        return .init(source: source, status: status, entries: entries, attention: attention,
+            partial: cache?.partial ?? false, cacheFresh: fresh, profile: navigationIdentity, generation: version)
+    }
+
+    package func refreshObservationCache(_ cache: ObservationCache, binding: String,
+                      confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
+        let source = cache.source
+        guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.cacheScope(source, binding: binding)
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == scope }),
+              generation == version, canObserveCache(source, binding: binding, confidential: confidential),
+              !Task.isCancelled else { throw ObservationIssue.denied }
+        let events = try host.projectCache(cache, binding: binding, now: now)
+        let receipt = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        guard generation == version, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
+        return receipt
+    }
+
+    package func acknowledgeObservationCache(_ ids: Set<UUID>, page: ObservationCachePage, binding: String,
+                         cache: ObservationCache, confidential: Bool, now: Date = Date()) async throws {
+        guard page.profile == navigationIdentity, page.generation == generation, page.source == cache.source,
+              canObserveCache(cache.source, binding: binding, confidential: confidential),
+              cache.fresh(now: now), ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        let permitted = Set(try host.projectCache(cache, binding: binding, now: now).map(\.id))
+        guard page.status.scope == host.cacheScope(cache.source, binding: binding), ids.isSubset(of: permitted) else { throw ObservationIssue.denied }
         try await host.service.acknowledge(ids)
     }
 

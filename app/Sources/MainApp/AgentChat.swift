@@ -35,20 +35,31 @@ extension Client {
         let useLocalContext = space.agentUseLocalContext
         let readTasks = useLocalContext && space.grants.tasks
         let readProjects = space.agentLoopProjectRead
-        let explicitMemory = ownerGoal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
+        let exactFile = AgentProjectReadIntent.file(ownerGoal) ?? previousGoal.flatMap(AgentProjectReadIntent.file)
+        let exactProjectTitle = AgentProjectReadIntent.title(ownerGoal) ?? previousGoal.flatMap(AgentProjectReadIntent.title)
+        let scopedProject = exactFile != nil || exactProjectTitle != nil
+        if AgentProjectReadIntent.matchesFile(ownerGoal) && exactFile == nil {
+            chat.localReply("Поручение MAIN", "Укажи имя импортированной копии и точное название проекта в кавычках. Ничего не прочитано и не отправлено.")
+            return
+        }
+        if AgentProjectReadIntent.matches(ownerGoal) && exactProjectTitle == nil {
+            chat.localReply("Поручение MAIN", "Укажи точное название одного проекта в кавычках. Ничего не прочитано и не отправлено.")
+            return
+        }
+        let explicitMemory = !scopedProject && ownerGoal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
                                         options: .regularExpression) != nil
         let readMemory = explicitMemory && space.agentMemoryStanding && space.grants.memory
         let auto = space.agentAutoLocalCreation
         let previousDayCommand = previousGoal.flatMap { AgentChatCommand.parse($0, armed: true) }
-        let dayCommand = command.wantsDayContext ? command :
-            (previousDayCommand?.wantsDayContext == true && !command.executeRequested ? previousDayCommand : nil)
-        let requested = dayCommand?.requestedServices ?? command.requestedServices
+        let dayCommand = scopedProject ? nil : (command.wantsDayContext ? command :
+            (previousDayCommand?.wantsDayContext == true && !command.executeRequested ? previousDayCommand : nil))
+        let requested: Set<String> = scopedProject ? [] : (dayCommand?.requestedServices ?? command.requestedServices)
         let allServiceGrants = space.agentChatServiceAnalysisGrants
         let services: [(String, AgentServiceSource, AgentLoopTool)] = [
             ("gmail", .gmail, .readGmail), ("todoist", .todoist, .readTodoist), ("calendar", .calendar, .readCalendar)
         ]
-        let writeLocal = command.executeRequested && (requested.isEmpty || command.explicitlyLocalWrite)
-        if command.executeRequested && !requested.isEmpty && !command.explicitlyLocalWrite {
+        let writeLocal = !scopedProject && command.executeRequested && (requested.isEmpty || command.explicitlyLocalWrite)
+        if !scopedProject && command.executeRequested && !requested.isEmpty && !command.explicitlyLocalWrite {
             chat.localReply("Поручение MAIN", "Для записи во внешнем сервисе используй «Действия с сервисами» или точную команду «Добавь задачу в Todoist: название». Если нужна задача именно на Mac, укажи это явно.")
             return
         }
@@ -62,6 +73,9 @@ extension Client {
         if readTasks { tools.formUnion([.readToday, .readTasks]) }
         if readProjects { tools.insert(.readProjects) }
         if readMemory { tools.insert(.readMemory) }
+        if scopedProject {
+            tools = readProjects ? [.readProjects, .finish] : [.finish]
+        }
         if writeLocal && space.grants.tasks {
             if goal.range(of: #"(?i)\b(?:создай|добавь|запиши|выполни)\b"#, options: .regularExpression) != nil { tools.insert(.createTask) }
             if goal.range(of: #"(?i)\b(?:заверши|отметь|закрой|выполни)\b"#, options: .regularExpression) != nil { tools.insert(.completeTask) }
@@ -70,7 +84,7 @@ extension Client {
         }
         if writeLocal && AgentMissionDraft.explicitlyRequestsProject(ownerGoal) { tools.insert(.createProject) }
         tools.formUnion(requestedReads.map { $0.2 })
-        if command.wantsProjectStepCompletion {
+        if !scopedProject && command.wantsProjectStepCompletion {
             guard writeLocal, requested.isEmpty, space.grants.tasks else {
                 chat.localReply(ownerGoal, "Завершение шага доступно только в локальном проекте с разрешением на задачи. Ничего не изменено.")
                 return
@@ -92,7 +106,7 @@ extension Client {
             chat.localReply("Поручение MAIN", "Для работы с памятью включи постоянное локальное разрешение в настройках агента. Запрос модели не отправлен.")
             return
         }
-        if tools == [.finish] && (AgentChatCommand.matches(goal) || command.executeRequested) {
+        if tools == [.finish] && (scopedProject || AgentChatCommand.matches(goal) || command.executeRequested) {
             chat.localReply("Поручение MAIN", "Включи доступ к задачам или проектам в настройках агента. Обычная модель не получила этот запрос.")
             return
         }
@@ -278,7 +292,7 @@ extension Client {
                     if !bindings.isEmpty { service = (step.key, bindings) }
                     return .read(try AgentDayContext.combine(sections, key: step.key))
                 case .readToday, .readTasks, .readProjects:
-                    let kind: Workspace.AgentChatReadScope = step.action == .readToday ? .today : step.action == .readTasks ? .tasks : .projects
+                    let kind: Workspace.AgentChatReadScope = step.action == .readToday ? .today : step.action == .readTasks ? .tasks : (exactFile.map { .projectFile($0) } ?? exactProjectTitle.map { .project($0) } ?? .projects)
                     let read = try space.agentChatRead(kind, confidential: false)
                     snapshot = (step.key, read)
                     return .read(.init(key: step.key, tool: step.action.tool,

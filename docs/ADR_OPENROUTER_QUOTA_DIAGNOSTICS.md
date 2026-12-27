@@ -1,0 +1,9 @@
+# ADR — Explicit OpenRouter key quota and catalog diagnostics
+
+Source of the quota contract: [OpenRouter limits and key metadata](https://openrouter.ai/docs/api_reference/limits), checked 2026-12-27. The authenticated `GET /api/v1/key` provides key-level USD spend and active cap fields, an effective budget when applicable, and `free_model_daily_requests` when the service reports it. This is not account credit balance, a model token limit, or the MAIN durable local ledger.
+
+The client holds a typed timestamped snapshot in memory only. Absent, malformed or unsupported fields remain unknown; null key cap explicitly means unlimited *key cap*, not unlimited requests or permission to spend. No raw metadata body, label, organization ID, key identifier, arbitrary error text, or secret is retained. The UI shows the last metadata endpoint/status and snapshot freshness; successful calls or elapsed time may make the snapshot stale. No server counters are inferred or decremented locally because other panels and applications share quotas.
+
+On explicit refresh, old catalog and quota state are discarded, then the client fetches the key metadata and free catalog in sequence. A successful key response can still be displayed if catalog retrieval fails. Refresh never calls a model, reserves inference budget, sends messages, retries, silently changes selection or resets chat. A formerly selected model removed or no longer verified free remains selected but unavailable; model selection requires explicit action. Catalog validity remains bounded by the existing local freshness window, not a purported provider quota reset. The user can refresh with a draft open without changing credentials or switching models. No background polling and no automatic inference retries.
+
+Tests use only synthetic transports; no live account or paid request is used.

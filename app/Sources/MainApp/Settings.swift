@@ -7,6 +7,8 @@ struct ProviderSettings: View {
     @State private var voiceOpen = false
     @State private var observationOpen = false
     @State private var budgetsOpen = false
+    @State private var engineeringOpen = false
+    @State private var routingOpen = false
     @State private var diagnostics = false
     @State private var geminiOpen = false
     @State private var geminiKey = ""
@@ -24,7 +26,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.10")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.11")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -82,8 +84,9 @@ struct ProviderSettings: View {
             case .gemini: geminiSettings
             case .openrouter:
                 OpenRouterSettingsView(provider: main.openRouter, vault: main.openRouterVault,
-                                       onSessionChanged: main.openRouterSessionChanged)
-                    .disabled(main.locked || main.confidential || main.inLab || main.chat.hasDraft)
+                                       onSessionChanged: main.openRouterSessionChanged,
+                                       allowSessionChanges: !main.chat.hasDraft)
+                    .disabled(main.locked || main.confidential || main.inLab)
             }
             if !main.inLab && !main.confidential && main.mode != .demo {
                 Button { main.settings = false; main.cloudflarePreviewOpen = true } label: {
@@ -94,6 +97,10 @@ struct ProviderSettings: View {
                 HStack {
                     Button { budgetsOpen = true } label: { Label("Лимиты моделей", systemImage: "gauge.with.dots.needle.67percent") }
                     Button { observationOpen = true } label: { Label("Наблюдение", systemImage: "waveform.path.ecg") }
+                }.buttonStyle(PlanActionStyle()).disabled(main.locked)
+                HStack {
+                    Button { routingOpen = true } label: { Label("Подбор модели", systemImage: "point.3.filled.connected.trianglepath.dotted") }
+                    Button { engineeringOpen = true } label: { Label("Инженерный контур", systemImage: "hammer") }
                 }.buttonStyle(PlanActionStyle()).disabled(main.locked)
                 AgentChatPermissions(space: space, main: main)
             }
@@ -153,6 +160,20 @@ struct ProviderSettings: View {
                     })
                 }
             }.frame(width: 760, height: 620).background(Theme.background)
+        }
+        .sheet(isPresented: $engineeringOpen) {
+            VStack(alignment: .leading) {
+                HStack {
+                    Spacer()
+                    Button("Готово") { engineeringOpen = false }.keyboardShortcut(.cancelAction)
+                }.padding()
+                if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
+                    EngineeringDashboardView(space: space, confidential: main.confidential)
+                }
+            }.frame(width: 780, height: 660).background(Theme.background)
+        }
+        .sheet(isPresented: $routingOpen) {
+            ModelRoutingAdvisorView(main: main, close: { routingOpen = false })
         }
         .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
         .alert("Очистить текущий диалог?", isPresented: Binding(

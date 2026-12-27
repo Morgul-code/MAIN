@@ -178,6 +178,31 @@ package actor ObservationService {
         try commit(next)
     }
 
+    /// One explicitly owner-approved connection per cache source. Replacing
+    /// the binding removes its previous scope and all retained metadata.
+    @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
+        guard [.calendar, .gmail, .todoist].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
+        if let current = journal.grants.first(where: { $0.scope == scope && $0.allowedKinds == kinds }) { return current }
+        var next = journal
+        next.entries.removeAll { $0.event.scope.source == scope.source }
+        next.grants.removeAll { $0.scope.source == scope.source }
+        next.statuses.removeAll { $0.scope.source == scope.source }
+        guard next.grants.count < 64 else { throw ObservationIssue.capacity }
+        let grant = ObservationGrant(scope: scope, allowedKinds: kinds)
+        next.grants.append(grant)
+        next.statuses.append(.init(scope: scope, health: .idle, lastAttempt: nil, failures: 0))
+        try commit(next)
+        return grant
+    }
+    package func disableCache(source: ObservationSource) throws {
+        guard [.calendar, .gmail, .todoist].contains(source) else { throw ObservationIssue.invalid }
+        var next = journal
+        next.entries.removeAll { $0.event.scope.source == source }
+        next.grants.removeAll { $0.scope.source == source }
+        next.statuses.removeAll { $0.scope.source == source }
+        try commit(next)
+    }
+
     package func pending() -> [ObservationEvent] { journal.pending }
 
     /// Acknowledge only after deterministic processing has completed. Pending
@@ -237,6 +262,38 @@ package actor ObservationService {
         for event in events {
             if let prior = previous[event.id] {
                 guard prior.event == event else { throw ObservationIssue.duplicateConflict }
+                next.entries.append(prior); duplicates += 1
+            } else {
+                next.entries.append(.init(event: event, acknowledged: false)); accepted += 1
+            }
+        }
+        guard next.entries.count <= next.limit else { throw ObservationIssue.capacity }
+        setStatus(&next, grant.scope, .ready, now, 0)
+        try commit(next)
+        return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
+    }
+
+    /// Replace the bounded *visible* cache only. Absence does not imply
+    /// deletion/read/completion in the external service. Same metadata retains
+    /// its first-seen timestamp and ACK even after the cache is fetched again.
+    package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
+        guard [.calendar, .gmail, .todoist].contains(grant.scope.source),
+              journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
+        guard ObservationEvent.validDate(now), events.count <= journal.limit,
+              Set(events.map(\.id)).count == events.count,
+              events.allSatisfy({ $0.valid && $0.scope == grant.scope &&
+                  grant.allowedKinds.contains($0.kind) && $0.observedAt <= now }) else { throw ObservationIssue.invalid }
+        var next = journal
+        let previous = Dictionary(uniqueKeysWithValues: journal.entries.map { ($0.event.id, $0) })
+        next.entries.removeAll { $0.event.scope == grant.scope }
+        var accepted = 0, duplicates = 0
+        for event in events {
+            if let prior = previous[event.id] {
+                let normalized = ObservationEvent(id: event.id, scope: event.scope, subject: event.subject,
+                    kind: event.kind, observedAt: prior.event.observedAt, priority: event.priority,
+                    dueAt: event.dueAt, startsAt: event.startsAt, endsAt: event.endsAt,
+                    relatedGoal: event.relatedGoal, needsInterpretation: event.needsInterpretation)
+                guard prior.event == normalized, prior.event.observedAt <= event.observedAt else { throw ObservationIssue.duplicateConflict }
                 next.entries.append(prior); duplicates += 1
             } else {
                 next.entries.append(.init(event: event, acknowledged: false)); accepted += 1

@@ -3,11 +3,13 @@ import SwiftUI
 import MainCore
 
 /// Embedded in ProviderSettings. The parent must disable this view during
-/// confidential/lab mode, an in-flight chat, or an unfinished draft.
+/// confidential/lab mode or an in-flight chat. An unfinished draft blocks
+/// credential/model changes but never the read-only metadata refresh.
 @MainActor struct OpenRouterSettingsView: View {
     @Bindable var provider: OpenRouterProvider
     let vault: OpenRouterKeychain
     let onSessionChanged: @MainActor () -> Void
+    var allowSessionChanges = true
     @State private var key = ""
     @State private var notice: String?
     @State private var refreshTask: Task<Void, Never>?
@@ -25,30 +27,58 @@ import MainCore
         }
     }
 
+    private var statusText: String {
+        if provider.selectedModelUnavailable { return "Выбранная модель недоступна" }
+        if provider.catalogNeedsRefresh { return "Каталог устарел — обновите список" }
+        if provider.connected { return "Подключение проверено" }
+        return provider.hasKey ? "Ключ введён, подключение не подтверждено" : "Нет ключа в текущем сеансе"
+    }
+    private var staleOrMissing: Bool { provider.catalogNeedsRefresh || provider.selectedModelUnavailable }
+
     var body: some View {
+        // Local repaint only: elapsed freshness becomes visible even when the
+        // window is idle. No network request is tied to this timeline.
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            settingsContent
+        }
+    }
+
+    private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("OpenRouter · бесплатные модели", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
-            Label(provider.catalogNeedsRefresh ? "Каталог устарел — обновите список" : provider.connected ? "Подключение проверено" :
-                provider.hasKey ? "Ключ введён, подключение не подтверждено" : "Нет ключа в текущем сеансе",
-                systemImage: provider.connected && !provider.catalogNeedsRefresh ? "checkmark.circle" : "exclamationmark.circle")
-                .foregroundStyle(provider.catalogNeedsRefresh ? Theme.warning : provider.connected ? Theme.accent : Theme.secondary)
+            Label(statusText, systemImage: provider.connected && !staleOrMissing ? "checkmark.circle" : "exclamationmark.circle")
+                .foregroundStyle(staleOrMissing ? Theme.warning : provider.connected ? Theme.accent : Theme.secondary)
             Text("При запуске запросы не выполняются. MAIN показывает бесплатные варианты из проверенного каталога; платный маршрут автоматически не выбирается.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             SecureField("API-ключ OpenRouter", text: $key)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.roundedBorder).disabled(!allowSessionChanges)
             HStack {
                 Button("Использовать в сеансе") { configure(save: false) }
                 Button("Сохранить на Mac") { configure(save: true) }
-            }.font(.caption).disabled(!OpenRouterKeychain.isValidKey(key))
+            }.font(.caption).disabled(!allowSessionChanges || !OpenRouterKeychain.isValidKey(key))
             HStack {
                 Button("Загрузить сохранённый") { load() }
                 Button("Удалить локальный ключ…", role: .destructive) { removeConfirmation = true }
-            }.font(.caption)
+            }.font(.caption).disabled(!allowSessionChanges)
             Text("Ключ хранится только в отдельной Связке ключей этого профиля. При смене ключа или модели диалог сбрасывается.")
                 .font(.caption).foregroundStyle(Theme.secondary)
-            Button(provider.connected ? "Обновить бесплатные модели" : "Проверить подключение и модели") {
+            if !allowSessionChanges {
+                Text("Черновик сохранён. Можно обновить каталог и квоту; для смены ключа или модели сначала отправьте, скопируйте или очистите черновик.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+            }
+            Button(provider.connected ? "Обновить каталог и квоту" : "Проверить подключение, каталог и квоту") {
                 refresh()
             }.disabled(!provider.hasKey)
+            Text("Только GET /key и GET /models. Текст чата не передаётся, модель не вызывается, бюджет MAIN не расходуется.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            if let checked = provider.catalogCheckedAt {
+                Text("Каталог проверен: " + checked.formatted(date: .abbreviated, time: .standard))
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            }
+            if provider.selectedModelUnavailable {
+                Text("Модель удалена из бесплатного каталога или больше не подтверждена как бесплатная. MAIN не отправит запрос, пока вы не выберете модель вручную.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+            }
 
             if !provider.models.isEmpty {
                 TextField("Поиск по бесплатному каталогу", text: $modelFilter)
@@ -56,6 +86,7 @@ import MainCore
                 Picker("Модель", selection: Binding(
                     get: { provider.selectedModelID },
                     set: { id in
+                        guard allowSessionChanges else { return }
                         do {
                             let old = provider.selectedModelID
                             try provider.choose(id)
@@ -64,14 +95,13 @@ import MainCore
                         } catch { notice = "Модель недоступна в проверенном бесплатном каталоге." }
                     }
                 )) {
-                    if !visibleModels.contains(where: { $0.id == "openrouter/free" }) &&
-                        provider.selectedModelID == "openrouter/free" {
-                        Text("openrouter/free · ожидает проверки каталога").tag("openrouter/free")
+                    if !visibleModels.contains(where: { $0.id == provider.selectedModelID }) {
+                        Text(provider.selectedModelID + " · не подтверждена").tag(provider.selectedModelID)
                     }
                     ForEach(visibleModels) { model in
                         Text(model.name + " · " + model.id).tag(model.id)
                     }
-                }.disabled(!provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
+                }.disabled(!allowSessionChanges || !provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
                 if let model = provider.models.first(where: { $0.id == provider.selectedModelID }) {
                     Text("Контекст: " + (model.contextLength > 0 ? String(model.contextLength) + " токенов" : "не указан") +
                         " · инструменты: " + (model.supportsTools ? "указаны в каталоге" : "не подтверждены"))
@@ -85,6 +115,8 @@ import MainCore
             }
 
             Divider()
+            quotaView
+            Divider()
             VStack(alignment: .leading, spacing: 4) {
                 Text("Диагностика текущего сеанса").font(.subheadline.bold())
                 Text("Запросы: \(provider.usage.requests) · завершено: \(provider.usage.completed) · ошибки: \(provider.usage.failed)")
@@ -94,6 +126,11 @@ import MainCore
                 Text("Это известные данные API, а не гарантия фактического счёта или остатка квоты.")
                     .foregroundStyle(Theme.secondary)
             }.font(.caption)
+            if let phase = provider.metadataPhase {
+                let request = phase == .key ? "GET /key" : "GET /models"
+                Text(request + (provider.metadataHTTPStatus.map { " · HTTP " + String($0) } ?? " · нет ответа"))
+                    .font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled)
+            }
             if let issue = provider.lastIssue {
                 Label(issue, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(Theme.warning)
@@ -123,8 +160,67 @@ import MainCore
         }
     }
 
+    private func usd(_ value: Decimal?) -> String {
+        guard let value else { return "нет данных" }
+        return "$" + NSDecimalNumber(decimal: value).stringValue
+    }
+
+    private func resetLabel(_ reset: OpenRouterKeyQuota.Reset?) -> String {
+        switch reset {
+        case .daily: "день"
+        case .weekly: "неделя"
+        case .monthly: "месяц"
+        case .lifetime: "без сброса"
+        case nil: "нет данных"
+        }
+    }
+
+    @ViewBuilder private var quotaView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Квота по данным OpenRouter").font(.subheadline.bold())
+            if let quota = provider.keyQuota {
+                Text("Снимок: " + quota.checkedAt.formatted(date: .abbreviated, time: .standard))
+                    .foregroundStyle(Theme.secondary)
+                if let daily = quota.dailyRequests {
+                    Label("Бесплатных запросов за день (UTC): " + String(daily.used) + " / " + String(daily.limit) +
+                        " · осталось " + String(daily.remaining), systemImage: "gauge.with.dots.needle.67percent")
+                        .foregroundStyle(daily.remaining == 0 ? Theme.warning : Theme.accent)
+                } else {
+                    Text("Дневной лимит бесплатных запросов: API не сообщил счётчик.")
+                        .foregroundStyle(Theme.secondary)
+                }
+                if let free = quota.isFreeTier {
+                    Text(free ? "OpenRouter сообщает: кредиты ранее не покупались." : "OpenRouter сообщает: ранее покупались кредиты. В MAIN по-прежнему только бесплатные маршруты.")
+                }
+                if quota.unlimitedKey == true {
+                    Text("Лимит расходов этого ключа: без установленного ограничения.")
+                } else {
+                    Text("Лимит ключа: " + usd(quota.limitUSD) + " · осталось " + usd(quota.remainingUSD) + " · " + resetLabel(quota.limitReset))
+                }
+                Text("Расходы ключа (USD): день " + usd(quota.usageDailyUSD) + " · неделя " + usd(quota.usageWeeklyUSD) +
+                    " · месяц " + usd(quota.usageMonthlyUSD) + " · всего " + usd(quota.usageUSD))
+                if let budget = quota.effectiveBudget {
+                    Text("Применяемый лимит OpenRouter: " + usd(budget.limitUSD) +
+                        " · израсходовано " + usd(budget.spendUSD) + " · осталось " + usd(budget.remainingUSD) +
+                        " · " + resetLabel(budget.reset))
+                    if let reset = budget.resetsAt {
+                        Text("Следующий сброс: " + reset.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+                if provider.quotaSnapshotOutdated {
+                    Text("Снимок мог устареть. Обновите вручную.").foregroundStyle(Theme.warning)
+                }
+                Text("Это снимок квот ключа, не баланс счёта или бюджет MAIN. Другие приложения и панели могут уже использовать ту же квоту.")
+                    .foregroundStyle(Theme.secondary)
+            } else {
+                Text("Пока нет ответа /key. Нажмите проверку подключения.")
+                    .foregroundStyle(Theme.secondary)
+            }
+        }.font(.caption)
+    }
+
     private func configure(save: Bool) {
-        guard !running, OpenRouterKeychain.isValidKey(key) else { return }
+        guard allowSessionChanges, !running, OpenRouterKeychain.isValidKey(key) else { return }
         let entered = key
         do {
             try provider.configure(key: entered)
@@ -146,7 +242,7 @@ import MainCore
     }
 
     private func load() {
-        guard !running else { return }
+        guard allowSessionChanges, !running else { return }
         do {
             guard let saved = try vault.load() else {
                 notice = "Нет сохранённого ключа для этого профиля."; return
@@ -161,7 +257,7 @@ import MainCore
     }
 
     private func erase() {
-        guard !running else { return }
+        guard allowSessionChanges, !running else { return }
         key = ""
         provider.clear()
         onSessionChanged()
@@ -175,7 +271,6 @@ import MainCore
 
     private func refresh() {
         guard !running, provider.hasKey else { return }
-        let selected = provider.selectedModelID
         let session = provider.sessionID
         notice = nil
         refreshTask = Task { @MainActor in
@@ -183,8 +278,7 @@ import MainCore
             do {
                 try await provider.refreshCatalog()
                 guard !Task.isCancelled, provider.sessionID == session else { return }
-                if selected != provider.selectedModelID { onSessionChanged() }
-                notice = provider.connected ? "Подключение и бесплатный каталог проверены." :
+                notice = provider.selectedModelUnavailable ? "Каталог обновлён. Выбранная модель недоступна; диалог сохранён." : provider.connected ? "Подключение, квота и бесплатный каталог проверены." :
                     "Подключение не подтверждено."
             } catch {
                 guard !Task.isCancelled else { return }

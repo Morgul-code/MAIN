@@ -108,6 +108,35 @@ import Testing
         #expect(throws: DomainError.forbidden) { _ = try ws.agentChatRead(.projects, confidential: false) }
     }
 
+    @Test func scopedProjectReadShowsOnlyOneProjectAndNoStoredTextOrOtherProject() throws {
+        let lab = Lab()
+        defer { lab.clean() }
+        let ws = try lab.workspace(lab.server())
+        let id = try ws.createProject(title: "Fixture Alpha", goal: "Hidden alpha goal", confidential: false)
+        _ = try ws.createProject(title: "Fixture Beta", goal: "Hidden beta goal", confidential: false)
+        let project = try #require(ws.projects(confidential: false).first(where: { $0.id == id }))
+        try ws.editProject(id, revision: project.revision, edit: .addStep("Fixture first step"), chat: Dialogue(LocalProvider()), confidential: false)
+        #expect(throws: DomainError.forbidden) { _ = try ws.agentChatRead(.project("Fixture Alpha"), confidential: false) }
+        try ws.setAgentLoopProjectRead(true)
+        let scoped = try ws.agentChatRead(.project("fixture alpha"), confidential: false)
+        let text = scoped.lines.joined(separator: " ")
+        #expect(scoped.eligibleCount == 1)
+        #expect(text.contains("Fixture Alpha") && text.contains("Fixture first step"))
+        #expect(!text.contains("Fixture Beta") && !text.contains("Hidden alpha goal"))
+        #expect(try ws.agentChatRead(.project("Fixture"), confidential: false).eligibleCount == 0)
+        #expect(ws.isAgentChatReadCurrent(scoped, confidential: false))
+        #expect(throws: DomainError.forbidden) { _ = try ws.agentChatRead(.project("Fixture Alpha"), confidential: true) }
+        let current = try #require(ws.projects(confidential: false).first(where: { $0.id == id }))
+        try ws.editProject(id, revision: current.revision, edit: .addFile(try ProjectTextCopy(name: "README.md", text: "Synthetic body")), chat: Dialogue(LocalProvider()), confidential: false)
+        let selection = try #require(AgentProjectReadIntent.file("Покажи файл «README.md» проекта «Fixture Alpha»"))
+        let file = try ws.agentChatRead(.projectFile(selection), confidential: false)
+        #expect(file.lines.joined().contains("Synthetic body"))
+        #expect(ws.isAgentChatReadCurrent(file, confidential: false))
+        try ws.setAgentLoopProjectRead(false)
+        #expect(!ws.isAgentChatReadCurrent(scoped, confidential: false))
+        #expect(!ws.isAgentChatReadCurrent(file, confidential: false))
+    }
+
     @Test func standingOptInCreatesProjectAndTasksTogetherWithoutAllowingOtherOperations() throws {
         let lab = Lab()
         defer { lab.clean() }

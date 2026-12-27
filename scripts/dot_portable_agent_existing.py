@@ -17,11 +17,12 @@ with tempfile.TemporaryDirectory(prefix="main-agent-existing-") as name:
     for path in (work / "tests").glob("*.swift"):
         if path.name != "Examples.swift":
             path.unlink()
-    for name in ("ProjectBoard", "AgentExistingAction", "AgentMissionModelContract"):
+    for name in ("ProjectBoard", "AgentExistingAction", "AgentMissionModelContract", "AgentProjectReadIntent"):
         shutil.copyfile(CORE / (name + ".swift"), work / "core" / (name + ".swift"))
     attachment = (CORE / "Attachment.swift").read_text()
     (work / "core/AttachmentFilter.swift").write_text(
         "import Foundation\nenum Attachment {\n" + between(attachment, "    static func suspect(", "    package static func read(") + "}\n"
     )
     shutil.copyfile(TESTS / "AgentExistingActionTests.swift", work / "tests/AgentExistingActionTests.swift")
-    subprocess.run(["swift", "test", "--jobs", "2", "--filter", "AgentExistingActionTests", *sys.argv[1:]], cwd=work, check=True)
+    shutil.copyfile(TESTS / "AgentProjectReadIntentTests.swift", work / "tests/AgentProjectReadIntentTests.swift")
+    subprocess.run(["swift", "test", "--jobs", "2", "--filter", "AgentExistingActionTests|AgentProjectReadIntentTests", *sys.argv[1:]], cwd=work, check=True)

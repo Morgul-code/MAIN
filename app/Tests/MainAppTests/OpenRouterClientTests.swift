@@ -138,4 +138,31 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         #expect(localHTTP.requests.allSatisfy { $0.url?.path == "/api/tags" })
         #expect(main.local.capabilities.ready && main.chat.exchanges.isEmpty)
     }
+    @Test func explicitProjectAndImportedCopyStayLocalWithOpenRouterSelected() async throws {
+        let http = OpenRouterAppTransport(), provider = try await ready(http)
+        let main = Client(openRouter: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-openrouter-project-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: OpenRouterAppOfflineServer())
+        main.workspace = space
+        main.chat.reset(to: provider)
+        let id = try space.createProject(title: "Fixture Alpha", goal: "Hidden synthetic goal", confidential: false)
+        let project = try #require(space.projects(confidential: false).first)
+        try space.editProject(id, revision: project.revision, edit: .addFile(try ProjectTextCopy(name: "README.md", text: "Synthetic confidential source fixture")), chat: Dialogue(LocalProvider()), confidential: false)
+        try space.setAgentLoopProjectRead(true)
+        main.chat.draft = "Покажи файл «README.md» проекта «Fixture Alpha»"
+        #expect(main.canSubmit)
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true)
+        #expect(main.chat.exchanges.last?.answer.contains("Synthetic confidential source fixture") == true)
+        #expect(http.requests.count == 2)
+        main.chat.draft = "Расскажи анекдот."
+        main.submit()
+        try await wait { !main.chat.streaming }
+        let body = try #require(http.requests.last?.httpBody)
+        let text = String(decoding: body, as: UTF8.self)
+        #expect(http.requests.count == 3)
+        #expect(!text.contains("Synthetic confidential source fixture") && !text.contains("Fixture Alpha"))
+    }
+
 }

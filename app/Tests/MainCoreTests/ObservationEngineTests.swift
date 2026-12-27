@@ -95,6 +95,35 @@ struct ObservationEngineTests {
         #expect(await restarted.snapshot().entries.isEmpty)
     }
 
+    @Test func cacheSnapshotPreservesFirstSeenAndACKAndReplacesBinding() async throws {
+        let store = ObservationFixtureStore()
+        let scope = ObservationScope(source: .gmail, id: UUID())
+        let service = try ObservationService(storage: store, limit: 3)
+        let grant = try await service.enableCache(scope: scope, kinds: [.message])
+        let event = event(scope, kind: .message)
+        _ = try await service.replaceCacheSnapshot([event], grant: grant, now: now)
+        try await service.acknowledge([event.id])
+        let later = now.addingTimeInterval(60)
+        let same = ObservationEvent(id: event.id, scope: scope, subject: event.subject, kind: .message, observedAt: later)
+        let receipt = try await service.replaceCacheSnapshot([same], grant: grant, now: later)
+        #expect(receipt.duplicates == 1 && receipt.pending == 0)
+        let restarted = try ObservationService(storage: store, limit: 3)
+        #expect(await restarted.snapshot().entries.first?.event.observedAt == now)
+        #expect(await restarted.pending().isEmpty)
+        let newScope = ObservationScope(source: .gmail, id: UUID())
+        let replacement = try await restarted.enableCache(scope: newScope, kinds: [.message])
+        #expect(await restarted.snapshot().entries.isEmpty)
+        await #expect(throws: ObservationIssue.staleGrant) {
+            _ = try await restarted.replaceCacheSnapshot([same], grant: grant, now: later)
+        }
+        let fresh = ObservationEvent(id: UUID(), scope: newScope, subject: UUID(), kind: .message, observedAt: later)
+        _ = try await restarted.replaceCacheSnapshot([fresh], grant: replacement, now: later)
+        _ = try await restarted.replaceCacheSnapshot([], grant: replacement, now: later)
+        #expect(await restarted.pending().isEmpty)
+        try await restarted.disableCache(source: .gmail)
+        #expect(await restarted.status(newScope).health == .disabled)
+    }
+
     @Test func capacityAndStorageFailureNeverDropPending() async throws {
         let store = ObservationFixtureStore(), scope = ObservationScope(source: .calendar, id: UUID())
         let service = try ObservationService(storage: store, limit: 2)

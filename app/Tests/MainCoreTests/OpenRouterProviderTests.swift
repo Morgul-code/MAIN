@@ -74,6 +74,94 @@ import Testing
             "data: [DONE]"
         ]
     }
+    @Test func keyQuotaUsesOnlyTypedProviderSnapshotWithoutInferenceOrBudget() async throws {
+        let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
+        let budget = OpenRouterBudgetFixture()
+        provider.bindBudget(to: budget)
+        try provider.configure(key: key)
+        #expect(provider.keyQuota == nil && mock.requests.isEmpty)
+        try mock.enqueue(["data": [
+            "label": key, "organization_id": "unretained", "workspace_id": "unretained",
+            "limit": 4.5, "limit_remaining": 2.25, "limit_reset": "weekly",
+            "usage": 6.0, "usage_daily": 0.125, "usage_weekly": 2.25, "usage_monthly": 3.5,
+            "is_free_tier": true,
+            "free_model_daily_requests": ["used": 19, "limit": 17, "remaining": 0],
+            "effective_budget": ["scope": key, "budget_id": key, "limit_usd": 3.0,
+                                 "spend_usd": 3.25, "remaining_usd": -0.25, "reset_interval": "daily",
+                                 "resets_at": "2026-12-28T00:00:00.000Z"]
+        ]])
+        try mock.enqueue(["data": [entry("openrouter/free"), entry(chosen)]])
+        try await provider.refreshCatalog()
+        let quota = try #require(provider.keyQuota)
+        #expect(quota.limitUSD == Decimal(string: "4.5") && quota.remainingUSD == Decimal(string: "2.25"))
+        #expect(quota.limitReset == .weekly && quota.unlimitedKey == false && quota.isFreeTier == true)
+        #expect(quota.usageDailyUSD == Decimal(string: "0.125") && quota.usageUSD == Decimal(6))
+        #expect(quota.dailyRequests == .init(used: 19, limit: 17, remaining: 0))
+        #expect(quota.effectiveBudget?.remainingUSD == Decimal(string: "-0.25"))
+        #expect(quota.effectiveBudget?.reset == .daily && quota.effectiveBudget?.resetsAt != nil)
+        #expect(!String(describing: quota).contains(key) && !String(describing: quota).contains("unretained"))
+        #expect(provider.metadataPhase == .models && provider.metadataHTTPStatus == 200)
+        #expect(provider.usage.requests == 0 && budget.reserveCount == 0 && budget.settleCount == 0)
+        #expect(mock.requests.map(\.httpMethod) == ["GET","GET"] && mock.requests.allSatisfy { $0.httpBody == nil })
+        #expect(!provider.quotaSnapshotOutdated)
+        try provider.configure(key: "another-fixture-key")
+        #expect(provider.keyQuota == nil && provider.metadataPhase == nil && provider.metadataHTTPStatus == nil)
+    }
+
+    @Test func malformedQuotaFieldsRemainUnknownAndCatalogFailureIsSafe() async throws {
+        let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
+        try provider.configure(key: key)
+        try mock.enqueue(["data": [
+            "limit": NSNull(), "limit_remaining": key, "limit_reset": key,
+            "is_free_tier": 1, "usage": true, "usage_daily": -4,
+            "usage_weekly": "3.2", "free_model_daily_requests": ["used": 0.5, "limit": true, "remaining": 100]
+        ]])
+        try mock.enqueue(["error": ["message": key]], status: 503)
+        await #expect(throws: Failure.provider) { try await provider.refreshCatalog() }
+        let quota = try #require(provider.keyQuota)
+        #expect(quota.unlimitedKey == true && quota.remainingUSD == nil && quota.limitReset == nil)
+        #expect(quota.usageUSD == nil && quota.usageDailyUSD == nil && quota.usageWeeklyUSD == nil &&
+            quota.isFreeTier == nil && quota.dailyRequests == nil)
+        #expect(!provider.capabilities.ready && provider.models.isEmpty)
+        #expect(provider.metadataPhase == .models && provider.metadataHTTPStatus == 503)
+        #expect(provider.lastIssue?.contains("HTTP 503") == true && provider.lastIssue?.contains(key) == false)
+        try mock.enqueue(["error": ["message": key]], status: 401)
+        await #expect(throws: Failure.expired) { try await provider.refreshCatalog() }
+        #expect(provider.keyQuota == nil && provider.metadataPhase == .key && provider.metadataHTTPStatus == 401)
+        #expect(provider.lastIssue?.contains(key) == false)
+        provider.clear()
+        #expect(provider.lastIssue == nil && provider.metadataPhase == nil && provider.metadataHTTPStatus == nil)
+    }
+
+    @Test func expiredCatalogDisablesSendWithoutPollingAndRefreshPreservesSelection() async throws {
+        var time = Date(timeIntervalSince1970: 1_798_000_000)
+        let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock, clock: { time })
+        let budget = OpenRouterBudgetFixture()
+        provider.bindBudget(to: budget)
+        try provider.configure(key: key)
+        try mock.enqueue(["data": [:]])
+        try mock.enqueue(["data": [entry("openrouter/free"), entry(chosen)]])
+        try await provider.refreshCatalog()
+        try provider.choose(chosen)
+        #expect(provider.capabilities.ready && provider.catalogCheckedAt == time)
+        time += 901
+        #expect(provider.catalogNeedsRefresh && provider.quotaSnapshotOutdated && !provider.capabilities.ready)
+        await #expect(throws: Failure.provider) {
+            try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+        }
+        #expect(mock.requests.count == 2 && budget.reserveCount == 0)
+        try mock.enqueue(["data": [:]])
+        // Same model ID is now paid; never switch to router automatically.
+        try mock.enqueue(["data": [entry("openrouter/free"), entry(chosen, prices: ["prompt": "1", "completion": "0"])]])
+        try await provider.refreshCatalog()
+        #expect(provider.connected && provider.selectedModelUnavailable && !provider.capabilities.ready)
+        #expect(provider.selectedModelID == chosen && provider.models.map(\.id) == ["openrouter/free"])
+        #expect(mock.requests.count == 4 && budget.reserveCount == 0)
+        try provider.choose("openrouter/free")
+        #expect(provider.capabilities.ready && !provider.selectedModelUnavailable)
+        #expect(mock.requests.count == 4 && budget.reserveCount == 0)
+    }
+
     @Test func keyAndCatalogOnlyFree() async throws {
         let mock = OpenRouterMock(), fresh = OpenRouterProvider(http: mock)
         #expect(!fresh.hasKey && !fresh.capabilities.ready)
