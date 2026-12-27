@@ -174,16 +174,21 @@ struct Content: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: main.archive.first(where: { $0.id == chat.conversationID })?.displayTitle ??
                      chat.exchanges.first?.prompt ?? "Новый чат")
-                    .font(.headline).lineLimit(1)
-                Text(copied ? "Скопировано" : main.confidential ? "Приватный режим" : main.mode == .demo ? "Диагностика" :
-                     main.busy ? "Подключение…" : status.ready ? status.model : "Нет подключения")
-                    .foregroundStyle(Theme.secondary).font(.caption).lineLimit(1)
-            }
-            Spacer()
+                    .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 5) {
+                    if main.confidential {
+                        Image(systemName: "lock.fill").foregroundStyle(Theme.signal)
+                    }
+                    Text(copied ? "Скопировано" : main.confidential ? "Приватный режим" : main.mode == .demo ? "Диагностика" :
+                         main.busy ? "Подключение…" : status.ready ? main.mode.rawValue : "Нет подключения")
+                        .lineLimit(1)
+                }.foregroundStyle(Theme.secondary).font(.caption)
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 ForEach(LocalProvider.Model.allCases) { model in
                     Button { main.chooseLocal(model) } label: {
@@ -208,65 +213,85 @@ struct Content: View {
                 }
                 Button("Модели и голос…") { main.openSettings() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Circle().fill(status.ready && main.mode != .demo ? Theme.accent : Theme.warning)
                         .frame(width: 7, height: 7)
-                    Text(main.mode.rawValue).fontWeight(.medium)
-                    Image(systemName: "chevron.down").font(.caption2)
-                }.padding(.horizontal, 12).frame(height: 34)
-                    .background(Color.white.opacity(0.055), in: Capsule())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(main.locked || main.confidential).help("Выбрать модель")
-            Button { copyText(chat.transcript) } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label("Копировать чат", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .fixedSize()
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                }
-            }
-            .buttonStyle(PlanActionStyle())
-            .controlSize(.regular)
-            .disabled(main.locked || chat.exchanges.isEmpty)
-            .help("Копировать весь текущий диалог, включая ваши реплики и ответы моделей")
-            .accessibilityLabel("Копировать весь текущий чат")
+                    Text(status.ready ? status.model : main.mode.rawValue)
+                        .font(.callout.weight(.semibold)).lineLimit(1)
+                        .truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }.padding(.horizontal, 10).frame(height: 34)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.accent)
+                .frame(maxWidth: 188)
+                .disabled(main.locked || main.confidential)
+                .accessibilityLabel("Выбрать модель").accessibilityValue(status.model)
+                .help("Выбрать модель · " + status.model)
             Menu {
-                Button("Разделить экран") { main.openWorkPair() }.disabled(main.confidential || main.inLab || main.locked)
-                Button("Копировать весь чат") { copyText(chat.transcript) }.disabled(main.locked || chat.exchanges.isEmpty)
-            } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Рабочая пара и копирование")
-                .help("Рабочая пара и копирование")
-            Button { main.showCommandHelp() } label: { Image(systemName: "questionmark") }
-                .buttonStyle(RoundButton()).help("Примеры диалогов и команд MAIN")
-                .disabled(main.locked).accessibilityLabel("Команды")
-            Button { main.togglePrivate() } label: {
-                Image(systemName: main.confidential ? "lock.shield.fill" : "lock.shield")
-            }.buttonStyle(RoundButton(highlighted: main.confidential))
-                .disabled(main.locked || !chat.exchanges.isEmpty || chat.hasDraft)
-                .help("Приватный чат на Mac без архива. Доступно в пустом чате.")
-                .accessibilityLabel("Приватный режим")
-        }.padding(.horizontal, 18).frame(height: 62)
+                Button("Копировать весь чат") { copyText(chat.transcript) }
+                    .disabled(main.locked || chat.exchanges.isEmpty)
+                Button("Разделить экран") { main.openWorkPair() }
+                    .disabled(main.confidential || main.inLab || main.locked)
+                Divider()
+                Button("Примеры команд MAIN") { main.showCommandHelp() }
+                    .disabled(main.locked)
+                Button(main.confidential ? "Выйти из приватного режима" : "Приватный чат") { main.togglePrivate() }
+                    .disabled(main.locked || !chat.exchanges.isEmpty || chat.hasDraft)
+                Button("Настройки") { main.openSettings() }.disabled(main.locked)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 34, height: 34)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Действия с чатом")
+                .help("Копирование, рабочая пара, команды и приватность")
+        }.padding(.horizontal, 20).frame(minHeight: 62)
+            .background(Theme.background.opacity(0.9))
     }
 
     private var welcome: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                Mark().frame(width: 64).shadow(color: Theme.accent.opacity(0.45), radius: 16)
-                Text(main.searching ? "Ищу в памяти…" : main.busy ? "Подключаюсь…" : "С чего начнём?")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                Text(welcomeText).font(.system(size: 14)).foregroundStyle(Theme.secondary)
-                    .multilineTextAlignment(.center).frame(maxWidth: 430).fixedSize(horizontal: false, vertical: true)
-                if !main.busy {
-                    if !status.ready {
-                        Button("Настроить модель") { main.openSettings() }.controlSize(.large)
+        GeometryReader { geo in
+            let compact = geo.size.width < 580
+            ScrollView {
+                VStack(alignment: .leading, spacing: compact ? 12 : 20) {
+                    VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+                        HStack(spacing: 10) {
+                            Mark().frame(width: compact ? 30 : 40)
+                                .shadow(color: Theme.accent.opacity(0.3), radius: 10)
+                            Text("MAIN").font(.system(size: 13, weight: .bold)).tracking(2.2)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        Text(main.searching ? "Ищу в памяти…" : main.busy ? "Подключаюсь…" : "С чего начнём?")
+                            .font(.system(size: compact ? 26 : 32, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(welcomeText).font(.callout).foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !main.busy && !status.ready {
+                            Button("Настроить модель") { main.openSettings() }
+                                .buttonStyle(PlanActionStyle(primary: true))
+                        }
                     }
-                    HStack(spacing: 8) {
-                        suggestion("calendar", "План дня", "Что сегодня делать?")
-                        suggestion("checklist", "Задача", "Создай задачу ")
-                        suggestion("bookmark", "Память", "Запомни: ")
-                    }.padding(.top, 6)
-                }
-            }.frame(maxWidth: .infinity).padding(18)
-        }.defaultScrollAnchor(.center, for: .alignment)
+                    if !main.busy {
+                        Text("Быстрый старт").font(.headline).foregroundStyle(Theme.secondary)
+                        if compact {
+                            VStack(spacing: 6) { quickStarts(compact: true) }
+                        } else {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                                quickStarts(compact: false)
+                            }
+                        }
+                    }
+                }.frame(maxWidth: 650, alignment: .leading)
+                    .padding(compact ? 16 : 24)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }.defaultScrollAnchor(.center, for: .alignment)
+        }
+    }
+
+    @ViewBuilder private func quickStarts(compact: Bool) -> some View {
+        suggestion("calendar", "Спланировать день", "Распределить дела", "Что сегодня делать?", compact: compact)
+        suggestion("checklist", "Создать задачу", "Записать следующее дело", "Создай задачу ", compact: compact)
+        suggestion("bookmark", "Запомнить", "Сохранить важный факт", "Запомни: ", compact: compact)
     }
 
     private var welcomeText: String {
@@ -285,18 +310,45 @@ struct Content: View {
         }
     }
 
-    private func suggestion(_ icon: String, _ label: String, _ draft: String) -> some View {
+    private func suggestion(_ icon: String, _ label: String, _ detail: String, _ draft: String, compact: Bool) -> some View {
         Button {
             chat.draft = draft
             focused = true
         } label: {
-            HStack(spacing: 7) {
-                Image(systemName: icon).foregroundStyle(Theme.accent)
-                Text(label)
-            }.padding(.horizontal, 13).frame(height: 38)
-                .background(Theme.panel, in: Capsule())
-                .overlay(Capsule().stroke(Theme.stroke))
-        }.buttonStyle(.plain).disabled(main.locked || main.voice.preview || chat.hasDraft)
+            Group {
+                if compact {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon).foregroundStyle(Theme.accent)
+                            .font(.system(size: 17, weight: .semibold)).frame(width: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(label).font(.callout.weight(.semibold))
+                            Text(detail).font(.caption).foregroundStyle(Theme.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.secondary)
+                    }.padding(.horizontal, 12).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            Image(systemName: icon).foregroundStyle(Theme.accent)
+                                .font(.system(size: 19, weight: .semibold))
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        Text(label).font(.callout.weight(.semibold))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Text(detail).font(.caption).foregroundStyle(Theme.secondary)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }.padding(13).frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                }
+            }.background(Theme.panel, in: RoundedRectangle(cornerRadius: 11))
+                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke) }
+        }.buttonStyle(WorkspaceRowButtonStyle())
+            .disabled(main.locked || main.voice.preview || chat.hasDraft)
+            .accessibilityLabel(label).accessibilityHint(detail)
     }
 
     // Support emphasis only. Do not interpret links, images, HTML or other
@@ -316,23 +368,32 @@ struct Content: View {
     private var history: some View {
         ChatFollowScroll(scroll: mainScroll, conversationID: chat.conversationID,
                          lastTurnID: chat.exchanges.last?.id) {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: 30) {
                     ForEach(chat.exchanges) { item in
-                        VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 18) {
                             AttachmentStrip(files: item.attachments)
                             HStack(alignment: .bottom, spacing: 7) {
                                 Spacer(minLength: 10)
                                 Button { copyText(item.prompt) } label: { Image(systemName: "doc.on.doc").font(.caption) }
                                     .buttonStyle(.plain).foregroundStyle(Theme.secondary).help("Копировать моё сообщение")
                                     .accessibilityLabel("Копировать сообщение пользователя")
-                                Text(verbatim: item.prompt).textSelection(.enabled).padding(.horizontal, 17).padding(.vertical, 12)
-                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
-                            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 45)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("Вы").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                                    Text(verbatim: item.prompt).textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }.padding(.horizontal, 15).padding(.vertical, 11)
+                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
+                                    .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.stroke) }
+                            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 26)
                             HStack(alignment: .top, spacing: 12) {
-                                Mark().frame(width: 24)
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(item.localOperation ? "MAIN  ·  НА MAC" : main.mode == .demo ? "MAIN  ·  ДИАГНОСТИКА" : "МЭЙН  ·  ОТВЕТ МОДЕЛИ")
-                                        .font(.system(size: 12, weight: .bold)).tracking(1).foregroundStyle(Theme.accent)
+                                Mark().frame(width: 24).padding(5)
+                                    .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 7) {
+                                        Text("MAIN").font(.callout.weight(.semibold))
+                                        Text(item.localOperation ? "На Mac" : main.mode == .demo ? "Диагностика" : "Ответ модели")
+                                            .font(.caption).foregroundStyle(Theme.secondary)
+                                    }.accessibilityElement(children: .combine)
                                     if let proof = item.receipt {
                                         Label(proof.label, systemImage: "checkmark.seal.fill")
                                             .font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
@@ -411,7 +472,7 @@ struct Content: View {
                         }
                     }
                 }
-                .font(.system(size: 16)).frame(maxWidth: 720).padding(.horizontal, 20).padding(.top, 24)
+                .font(.system(size: 15)).frame(maxWidth: 740).padding(.horizontal, 22).padding(.vertical, 24)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -535,56 +596,60 @@ struct Content: View {
                 }.buttonStyle(.plain).foregroundStyle(Theme.accent)
                     .help("Ручная проверка контекста нового облачного чата · без отправки")
             }
-            HStack(alignment: .bottom, spacing: 9) {
-                Button { main.agentChatArmed.toggle() } label: {
-                    Image(systemName: main.agentChatEnabled ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
-                }.buttonStyle(RoundButton(highlighted: main.agentChatEnabled))
-                    .disabled(main.locked || main.confidential || main.inLab || main.mode == .demo || main.workspace?.networked != false)
-                    .help(main.agentChatEnabled ? "Выключить локальный агентный режим" : "Включить локальный агентный режим для этого чата")
-                    .accessibilityLabel("Локальный агентный режим")
-                Button { main.chooseFiles() } label: { Image(systemName: "paperclip") }
-                    .buttonStyle(RoundButton()).disabled(main.locked)
-                    .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
+            VStack(alignment: .leading, spacing: 5) {
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
                     .disabled(main.remoteAgentPreview != nil || main.agentOrderedRemotePreview != nil || main.agentChatTask != nil || main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
-                    .focused($focused).padding(.vertical, 10).onSubmit { send() }
+                    .focused($focused).padding(.horizontal, 4).padding(.vertical, 10).onSubmit { send() }
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }
                         send()
                         return .handled
                     }
-                VoiceControls(main: main)
-                if main.agentOrderedRemotePreview != nil || main.agentChatTask != nil || main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
-                    Button { main.interrupt() } label: {
-                        Image(systemName: main.voice.capturing ? "xmark" : "stop.fill")
+                HStack(alignment: .center, spacing: 6) {
+                    Button { main.agentChatArmed.toggle() } label: {
+                        Image(systemName: main.agentChatEnabled ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+                    }.buttonStyle(RoundButton(highlighted: main.agentChatEnabled))
+                        .disabled(main.locked || main.confidential || main.inLab || main.mode == .demo || main.workspace?.networked != false)
+                        .help(main.agentChatEnabled ? "Выключить локальный агентный режим" : "Включить локальный агентный режим для этого чата")
+                        .accessibilityLabel("Локальный агентный режим")
+                    Button { main.chooseFiles() } label: { Image(systemName: "paperclip") }
+                        .buttonStyle(RoundButton()).disabled(main.locked)
+                        .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
+                    Spacer(minLength: 0)
+                    VoiceControls(main: main)
+                    if main.agentOrderedRemotePreview != nil || main.agentChatTask != nil || main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
+                        Button { main.interrupt() } label: {
+                            Image(systemName: main.voice.capturing ? "xmark" : "stop.fill")
+                        }
+                        .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
+                        .help("Остановить и отменить (Esc)").accessibilityLabel("Остановить и отменить")
                     }
-                    .buttonStyle(RoundButton(highlighted: true)).keyboardShortcut(.cancelAction)
-                    .help("Остановить и отменить (Esc)").accessibilityLabel("Остановить и отменить")
+                    if main.extraction == nil && !chat.streaming && (!main.voice.capturing || main.voice.phase == .recording) {
+                        if !main.voice.capturing && chat.attachments.isEmpty && main.mode != .demo && !main.mode.isolatedCloud && chat.hasDraft && !CandidateReader.readOnly(chat.draft) {
+                            Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
+                                .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                                .disabled(!chat.canSend || main.locked || main.workspace == nil)
+                                .help(main.mode == .cloud ? "Предложить запись или задачу · один запрос ChatGPT" : "Разобрать реплику с локальной моделью")
+                                .accessibilityLabel("Предложить запись или задачу")
+                        }
+                        if !main.voice.capturing && main.mode == .gemini && chat.canSend && !main.agentChatEnabled {
+                            Button { main.previewGeminiDraft() } label: { Image(systemName: "eye") }
+                                .buttonStyle(.plain).foregroundStyle(Theme.secondary)
+                                .disabled(main.locked).help("Посмотреть точный запрос Gemini перед отправкой")
+                                .accessibilityLabel("Просмотреть запрос Gemini")
+                        }
+                        Button { send() } label: {
+                            Label(main.voice.phase == .recording ? "Завершить" : "Отправить", systemImage: "arrow.up")
+                        }.buttonStyle(PlanActionStyle(primary: true))
+                            .disabled(!main.canSubmit && main.voice.phase != .recording).keyboardShortcut(.return, modifiers: .command)
+                            .help(main.voice.phase == .recording ? "Завершить запись и отправить (⌘↩)" : "Отправить (↩)")
+                            .accessibilityLabel(main.voice.phase == .recording ? "Завершить запись и отправить" : "Отправить")
+                    }
                 }
-                if main.extraction == nil && !chat.streaming && (!main.voice.capturing || main.voice.phase == .recording) {
-                    if !main.voice.capturing && chat.attachments.isEmpty && main.mode != .demo && !main.mode.isolatedCloud && chat.hasDraft && !CandidateReader.readOnly(chat.draft) {
-                        Button { main.extractProposal() } label: { Image(systemName: "sparkles") }
-                            .buttonStyle(.plain).foregroundStyle(Theme.accent)
-                            .disabled(!chat.canSend || main.locked || main.workspace == nil)
-                            .help(main.mode == .cloud ? "Предложить запись или задачу · один запрос ChatGPT" : "Разобрать реплику с локальной моделью")
-                            .accessibilityLabel("Предложить запись или задачу")
-                    }
-                    if !main.voice.capturing && main.mode == .gemini && chat.canSend && !main.agentChatEnabled {
-                        Button { main.previewGeminiDraft() } label: { Image(systemName: "eye") }
-                            .buttonStyle(.plain).foregroundStyle(Theme.secondary)
-                            .disabled(main.locked).help("Посмотреть точный запрос Gemini перед отправкой")
-                            .accessibilityLabel("Просмотреть запрос Gemini")
-                    }
-                    Button { send() } label: { Image(systemName: "arrow.up").bold() }
-                        .buttonStyle(RoundButton(highlighted: true)).opacity(main.canSubmit || main.voice.phase == .recording ? 1 : 0.4)
-                        .disabled(!main.canSubmit && main.voice.phase != .recording).keyboardShortcut(.return, modifiers: .command)
-                        .help(main.voice.phase == .recording ? "Завершить запись и отправить (⌘↩)" : "Отправить (↩)")
-                        .accessibilityLabel(main.voice.phase == .recording ? "Завершить запись и отправить" : "Отправить")
-                }
-            }.padding(.leading, 21).padding(.trailing, 12).padding(.vertical, 13)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Theme.accent.opacity(0.45) : Theme.stroke))
+            }.padding(12)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 15))
+                .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(focused ? Theme.accent.opacity(0.52) : Theme.stroke) }
             HStack(spacing: 6) {
                 if chat.draft.count > 4000 {
                     Text("Сократите сообщение до 4 000 символов").foregroundStyle(Theme.warning)
@@ -621,9 +686,12 @@ struct Content: View {
                     Label("Только на Mac", systemImage: "lock")
                 }
                 Spacer()
-                Text("↩ Отправить     ⇧↩ Новая строка").lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text("↩ Отправить · ⇧↩ Новая строка").fixedSize()
+                    Text("↩ Отправить").fixedSize()
+                }
             }.padding(.horizontal, 6).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-        }.frame(maxWidth: 720).padding(.horizontal, 18).padding(.bottom, 18).padding(.top, 10)
+        }.frame(maxWidth: 740).padding(.horizontal, 20).padding(.bottom, 16).padding(.top, 10)
     }
 
     private func copyText(_ value: String) {

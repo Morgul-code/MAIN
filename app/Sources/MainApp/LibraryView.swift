@@ -67,6 +67,40 @@ struct LibraryView: View {
         }
     }
 
+    private var headerLead: some View {
+        HStack(spacing: 9) {
+            Button { back() } label: {
+                Label(panel.editing || panel.current != nil || summary ? "Назад" : "Чат", systemImage: "chevron.left")
+                    .font(.callout.weight(.medium))
+            }.buttonStyle(PlanActionStyle()).keyboardShortcut(.cancelAction).help("Назад · Esc")
+            Text(panel.section.rawValue).font(.callout.weight(.semibold))
+                .foregroundStyle(Theme.secondary)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var overviewControl: some View {
+        HStack(spacing: 3) {
+            Button { summary = false } label: {
+                Label("Список", systemImage: "list.bullet")
+            }.buttonStyle(PlanActionStyle(selected: !summary))
+                .accessibilityAddTraits(!summary ? .isSelected : [])
+            Button { panel.select(nil); summary = true; panel.message = nil } label: {
+                Label(isTaskList ? "Приоритеты" : "Обзор", systemImage: "chart.bar.xaxis")
+            }.buttonStyle(PlanActionStyle(selected: summary))
+                .accessibilityAddTraits(summary ? .isSelected : [])
+        }
+    }
+
+    @ViewBuilder private var baseStatus: some View {
+        if panel.section != .sync {
+            Button { panel.switchTo(.sync) } label: {
+                Label(space.connected ? "На Mac" : "Офлайн", systemImage: "internaldrive")
+                    .font(.caption)
+            }.disabled(panel.editing).buttonStyle(.plain).foregroundStyle(Theme.secondary)
+        }
+    }
+
     private func back() {
         if panel.editing { leaveEditor = true }
         else if panel.current != nil || summary { panel.select(nil); summary = false }
@@ -80,31 +114,25 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
-                    HStack {
-                        Button { back() } label: {
-                            Label(panel.editing || panel.current != nil || summary ? "Назад" : "В чат", systemImage: "chevron.left")
-                        }.buttonStyle(PlanActionStyle()).keyboardShortcut(.cancelAction).help("Назад · Esc")
-                        Text(panel.section == .integrations ? "Сервисы" : panel.section.rawValue)
-                            .font(.title2.bold()).padding(.leading, 6)
-                        Spacer()
-                        if panel.section != .sync {
-                            Button { panel.switchTo(.sync) } label: {
-                                Label(space.connected ? "На Mac" : "Офлайн", systemImage: "internaldrive")
-                            }.disabled(panel.editing).buttonStyle(.plain).foregroundStyle(Theme.secondary)
-                        }
-                    }.frame(minHeight: 54).padding(.horizontal, 20)
-                    if listSection && !panel.editing && panel.current == nil {
-                        HStack(spacing: 8) {
-                            Button { summary = false } label: { Label("Список", systemImage: "list.bullet") }
-                                .buttonStyle(PlanActionStyle(selected: !summary))
-                                .accessibilityAddTraits(!summary ? .isSelected : [])
-                            Button { panel.select(nil); summary = true; panel.message = nil } label: {
-                                Label(isTaskList ? "Приоритеты" : "Обзор", systemImage: "chart.bar.xaxis")
-                            }.buttonStyle(PlanActionStyle(selected: summary))
-                                .accessibilityAddTraits(summary ? .isSelected : [])
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            headerLead.fixedSize(horizontal: true, vertical: false)
                             Spacer(minLength: 0)
-                        }.padding(.horizontal, 20).padding(.bottom, 10)
-                    }
+                            if listSection && !panel.editing && panel.current == nil {
+                                overviewControl.fixedSize(horizontal: true, vertical: false)
+                            }
+                            baseStatus.fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                headerLead
+                                Spacer(minLength: 0)
+                                baseStatus
+                            }
+                            if listSection && !panel.editing && panel.current == nil { overviewControl }
+                        }
+                    }.frame(minHeight: 46).padding(.horizontal, 20).padding(.vertical, 7)
+                        .background(Theme.background.opacity(0.92))
                     Divider()
                     switch panel.section {
                     case .memories, .tasks, .study, .jobs, .sport:
@@ -255,7 +283,7 @@ struct LibraryView: View {
             if isTaskList {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 4) { taskScopes }
-                    VStack(alignment: .leading, spacing: 4) { taskScopes }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 4)], spacing: 4) { taskScopes }
                 }.padding(.top, 10)
             }
             if hasAdvancedFilters {
@@ -297,10 +325,33 @@ struct LibraryView: View {
 
     @ViewBuilder private var taskScopes: some View {
         ForEach(TaskScope.allCases, id: \.self) { option in
-            Button { scope = option } label: { Text(option.rawValue).fixedSize() }
-                .buttonStyle(PlanActionStyle(selected: scope == option))
+            Button { scope = option } label: {
+                HStack(spacing: 5) {
+                    Text(option.rawValue).font(.callout.weight(scope == option ? .semibold : .regular))
+                    Text(String(taskCount(option))).font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.secondary)
+                }.fixedSize().padding(.horizontal, 8).padding(.vertical, 8)
+                    .foregroundStyle(scope == option ? Theme.accent : Theme.secondary)
+                    .overlay(alignment: .bottom) {
+                        if scope == option { Capsule().fill(Theme.signal).frame(height: 2) }
+                    }
+            }.buttonStyle(.plain)
                 .accessibilityAddTraits(scope == option ? .isSelected : [])
         }
+    }
+
+    private func taskCount(_ option: TaskScope) -> Int {
+        let now = Date()
+        return results.filter { item in
+            guard let draft = item.current else { return false }
+            let group = taskGroup(draft, now: now)
+            switch option {
+            case .open: return group != .completed
+            case .today: return group == .today || group == .overdue
+            case .completed: return group == .completed
+            case .all: return true
+            }
+        }.count
     }
 
     private func clearFilters() {
@@ -498,8 +549,9 @@ struct LibraryView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(WorkspaceRowButtonStyle(selected: selected)).accessibilityAddTraits(selected ? .isSelected : [])
         }.padding(.horizontal, 9).padding(.vertical, 10)
-            .background(selected ? Theme.accent.opacity(0.12) : Theme.rail.opacity(0.65),
-                        in: RoundedRectangle(cornerRadius: 10))
+            .background(selected ? Theme.accent.opacity(0.09) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
     }
 
     @ViewBuilder private func taskMetadata(_ d: Draft, group: TaskGroup, blocked: Bool, queued: Bool) -> some View {
