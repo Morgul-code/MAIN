@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m73-native]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Exact candidate
+        run: git checkout --detach 54382e2094c52749dde37fead8ffbeaa622cdaaa
       - name: Toolchain
         id: toolchain
         run: |
