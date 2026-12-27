@@ -9,6 +9,7 @@ struct ObservationDashboardView: View {
     var openTasks: () -> Void = {}
 
     @State private var page: LocalObservationPage?
+    @State private var cacheOverview: [ObservationCacheOverview] = []
     @State private var working = false
     @State private var issue: String?
     @State private var report: String?
@@ -62,7 +63,7 @@ struct ObservationDashboardView: View {
             .frame(maxWidth: .infinity, alignment: .top)
         }
         .task(id: key) {
-            page = nil; report = nil; issue = nil
+            page = nil; cacheOverview = []; report = nil; issue = nil
             if !confidential && !space.networked {
                 do { try await reload() }
                 catch { if !Task.isCancelled { issue = message(error) } }
@@ -169,7 +170,30 @@ struct ObservationDashboardView: View {
     private var futureSources: some View {
         DashboardCard {
             Text("Другие источники").font(.headline)
-            Text("Календарь, Gmail и Todoist: адаптеры метаданных подготовлены, но не подключены к наблюдению. GitHub, университет, macOS, мобильное устройство, финансы, тренировки и диалоги: пока выключены.")
+            ForEach(cacheOverview, id: \.source) { item in
+                HStack {
+                    Label(item.source == .gmail ? "Gmail" : "Календарь",
+                          systemImage: item.source == .gmail ? "envelope" : "calendar")
+                    Spacer()
+                    Text(item.enabled ? (item.readPermissionExists ? "Разрешено · ручной кэш" : "Доступ изменился") : "Выключено")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                    if item.enabled {
+                        Button("Очистить") {
+                            launch {
+                                try await space.disableObservationCache(item.source, confidential: confidential)
+                                try await reload()
+                            }
+                        }.disabled(working)
+                    }
+                }
+                if let at = item.lastReviewedSnapshot, item.enabled, item.readPermissionExists {
+                    Text("Последняя обработка: " + at.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption2).foregroundStyle(Theme.secondary)
+                }
+            }
+            Text("Gmail и Календарь: откройте соответствующий сервис, разрешите чтение выбранного подключения и обработайте уже загруженный кэш в блоке «Локальное наблюдение». Здесь проверяются только локальные настройки; актуальность подключения не подтверждается.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            Text("Todoist, GitHub, университет, macOS, мобильное устройство, финансы, тренировки и диалоги: пока выключены.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Text("Нет записи экрана, клавиатуры или микрофона. Нет автоматических уведомлений и действий.").font(.caption)
         }
@@ -192,8 +216,9 @@ struct ObservationDashboardView: View {
     @MainActor private func reload() async throws {
         let request = key
         let result = try await space.localObservationPage(confidential: confidential)
+        let overview = try await space.observationCacheOverview(confidential: confidential)
         guard !Task.isCancelled, key == request else { return }
-        page = result
+        page = result; cacheOverview = overview
     }
     @MainActor private func launch(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }

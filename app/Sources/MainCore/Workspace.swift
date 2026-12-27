@@ -1349,6 +1349,94 @@ private struct Replica: Codable {
         try await host.service.acknowledge(ids)
     }
 
+    /// Connection-bound cache observation requires both the existing exact
+    /// read grant and a separate explicit observation grant. Only trusted UI
+    /// passes a digest of its live credential/selected calendars; no network.
+    package func canObserveCache(_ source: ObservationCacheSource, binding: String,
+                                 confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil &&
+            agentServiceReadGrants.contains { $0.matches(source.readSource, binding: binding) }
+    }
+
+    package func observationCacheOverview(confidential: Bool) async throws -> [ObservationCacheOverview] {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        let journal = await host.service.snapshot()
+        return ObservationCacheSource.allCases.map { source in
+            let grant = agentServiceReadGrants.first { $0.source == source.readSource }
+            let exact = grant.map { host.cacheScope(source, binding: $0.binding) }
+            let active = journal.grants.first { $0.scope.source == source.source }
+            let status = journal.statuses.first { $0.scope == exact }
+            return .init(source: source, enabled: active != nil, readPermissionExists: exact != nil && active?.scope == exact,
+                         lastReviewedSnapshot: status?.lastAttempt)
+        }
+    }
+
+    package func enableObservationCache(_ source: ObservationCacheSource, binding: String,
+                                        confidential: Bool) async throws {
+        guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        _ = try await host.service.enableCache(scope: host.cacheScope(source, binding: binding), kinds: source.kinds)
+    }
+
+    package func disableObservationCache(_ source: ObservationCacheSource, confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: source.source)
+    }
+
+    package func observationCachePage(_ source: ObservationCacheSource, binding: String,
+           cache: ObservationCache?, confidential: Bool, now: Date = Date()) async throws -> ObservationCachePage {
+        guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.cacheScope(source, binding: binding)
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, canObserveCache(source, binding: binding, confidential: confidential),
+              !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        // Only currently present, freshly verified, unchanged cache rows are
+        // visible. Stale or revoked snapshots restore no source details.
+        var entries: [ObservationJournalEntry] = []
+        let fresh = cache?.source == source && cache?.fresh(now: now) == true
+        if let cache, fresh, status.health != .disabled {
+            let ids = Set(try host.projectCache(cache, binding: binding, now: now).map(\.id))
+            entries = journal.entries.filter { $0.event.scope == scope && ids.contains($0.event.id) }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
+        return .init(source: source, status: status, entries: entries, attention: attention,
+            partial: cache?.partial ?? false, cacheFresh: fresh, profile: navigationIdentity, generation: version)
+    }
+
+    package func refreshObservationCache(_ cache: ObservationCache, binding: String,
+                      confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
+        let source = cache.source
+        guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.cacheScope(source, binding: binding)
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == scope }),
+              generation == version, canObserveCache(source, binding: binding, confidential: confidential),
+              !Task.isCancelled else { throw ObservationIssue.denied }
+        let events = try host.projectCache(cache, binding: binding, now: now)
+        let receipt = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        guard generation == version, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
+        return receipt
+    }
+
+    package func acknowledgeObservationCache(_ ids: Set<UUID>, page: ObservationCachePage, binding: String,
+                         cache: ObservationCache, confidential: Bool, now: Date = Date()) async throws {
+        guard page.profile == navigationIdentity, page.generation == generation, page.source == cache.source,
+              canObserveCache(cache.source, binding: binding, confidential: confidential),
+              cache.fresh(now: now), ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        let permitted = Set(try host.projectCache(cache, binding: binding, now: now).map(\.id))
+        guard page.status.scope == host.cacheScope(cache.source, binding: binding), ids.isSubset(of: permitted) else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids)
+    }
+
     /// Snapshot bound to this live Workspace, permission state and generation.
     /// No source-navigation capability or external mail is persisted.
     package struct MorningBriefingPage: Sendable {

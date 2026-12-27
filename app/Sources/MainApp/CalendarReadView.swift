@@ -33,6 +33,17 @@ struct CalendarReadView: View {
     @State private var chatReviewResolved = false
     private var allowed: Bool { !main.inLab && !main.confidential }
 
+    @ViewBuilder private var observationPanel: some View {
+        if allowed, main.mode != .demo, main.workspace === space, !space.networked {
+            let binding = reader.canRead && reader.applied(space: space) ?
+                space.calendarSelection.flatMap { AgentServiceBinding.calendar($0, profile: main.profileNamespace.scope) } : nil
+            let cache = reader.page.flatMap { page in reader.fetched.map { ObservationCache.calendar(page, fetched: $0) } }
+            ObservationCachePanel(source: .calendar, space: space, binding: binding,
+                cache: binding != nil ? cache : nil, confidential: main.confidential)
+                .disabled(reader.connecting || main.locked)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
@@ -57,6 +68,7 @@ struct CalendarReadView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(9).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
                     }
+                    observationPanel
                     if let page = reader.page { eventContent(page) }
                     else if reader.connected && !creating {
                         Label("Сохраните выбор календарей, чтобы увидеть события.", systemImage: "calendar")

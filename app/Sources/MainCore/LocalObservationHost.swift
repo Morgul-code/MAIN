@@ -63,3 +63,95 @@ package struct LocalObservationPage: Sendable {
 
     package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
 }
+
+
+package enum ObservationCacheSource: String, CaseIterable, Hashable, Sendable {
+    case gmail, calendar
+    package var source: ObservationSource {
+        switch self { case .gmail: .gmail; case .calendar: .calendar }
+    }
+    package var readSource: AgentServiceSource {
+        switch self { case .gmail: .gmail; case .calendar: .calendar }
+    }
+    package var kinds: Set<ObservationKind> {
+        switch self { case .gmail: [.message]; case .calendar: [.appointment] }
+    }
+}
+package enum ObservationCache: Sendable {
+    case gmail(GmailInbox)
+    case calendar(CalendarReadPage, fetched: Date)
+    package var source: ObservationCacheSource {
+        switch self { case .gmail: .gmail; case .calendar: .calendar }
+    }
+    package var fetched: Date {
+        switch self { case .gmail(let page): page.fetched; case .calendar(_, let fetched): fetched }
+    }
+    package var partial: Bool {
+        switch self { case .gmail(let page): page.hasMore || page.messages.count > 10
+        case .calendar(let page, _): page.additional > 0 || page.rows.count > 20 }
+    }
+    package func fresh(now: Date) -> Bool {
+        let age = now.timeIntervalSince(fetched)
+        return ObservationEvent.validDate(fetched) && age >= 0 && age < 300
+    }
+}
+
+extension LocalObservationHost {
+    package func cacheScope(_ source: ObservationCacheSource, binding: String) -> ObservationScope {
+        .init(source: source.source, id: Self.opaque("cache/" + source.rawValue + "/" + binding, key: identityKey))
+    }
+
+    /// The cache is obtained in its existing authorized UI. No read is issued.
+    /// Use the profile HMAC over the binding and provider identity, plus fixed
+    /// metadata version values. Neither provider ID nor text leaves this stack.
+    package func projectCache(_ cache: ObservationCache, binding: String, now: Date) throws -> [ObservationEvent] {
+        guard cache.fresh(now: now) else { throw ObservationIssue.denied }
+        let scope = cacheScope(cache.source, binding: binding)
+        func identity(_ raw: String, version: String) -> ObservationIdentity {
+            let subject = Self.opaque("cache-subject/" + scope.id.uuidString + "/" + raw, key: identityKey)
+            let event = Self.opaque("cache-event/" + subject.uuidString + "/" + version, key: identityKey)
+            return .init(eventID: event, subjectID: subject, observedAt: cache.fetched)
+        }
+        let projected: [ObservationEvent]
+        switch cache {
+        case .gmail(let inbox):
+            let bounded = GmailInbox(messages: Array(inbox.messages.prefix(10)), hasMore: inbox.hasMore || inbox.messages.count > 10, fetched: inbox.fetched)
+            projected = ObservationProjection.gmail(bounded, scope: scope) { header in
+                guard !header.id.isEmpty, header.id.utf8.count <= 4096 else { return nil }
+                return identity(header.id, version: header.important ? "important-unread" : "unread")
+            }
+        case .calendar(let page, _):
+            let bounded = CalendarReadPage(window: page.window, rows: Array(page.rows.prefix(20)), additional: page.additional + max(0, page.rows.count - 20))
+            projected = ObservationProjection.calendar(bounded, scope: scope) { row in
+                guard let fingerprint = row.fingerprint, fingerprint.utf8.count == 64,
+                      fingerprint.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+                let version = String(row.start.timeIntervalSinceReferenceDate.bitPattern) + "/" +
+                    String(row.end.timeIntervalSinceReferenceDate.bitPattern)
+                return identity(fingerprint, version: version)
+            }
+        }
+        // Duplicate opaque identity in a source page is ambiguous: do not
+        // silently replace the prior snapshot.
+        guard Set(projected.map(\.id)).count == projected.count,
+              Set(projected.map(\.subject)).count == projected.count else { throw ObservationIssue.duplicateConflict }
+        return projected
+    }
+}
+
+package struct ObservationCachePage: Sendable {
+    package let source: ObservationCacheSource
+    package let status: ObservationSourceStatus
+    package let entries: [ObservationJournalEntry]
+    package let attention: AttentionAssessment
+    package let partial: Bool
+    package let cacheFresh: Bool
+    package let profile: UUID
+    let generation: Int
+    package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
+}
+package struct ObservationCacheOverview: Sendable {
+    package let source: ObservationCacheSource
+    package let enabled: Bool
+    package let readPermissionExists: Bool
+    package let lastReviewedSnapshot: Date?
+}

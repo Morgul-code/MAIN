@@ -34,6 +34,17 @@ struct GmailView: View {
                                 clientSecret: clientSecret.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    @ViewBuilder private var observationPanel: some View {
+        if let space = main.workspace, allowed, main.mode != .demo, !space.networked {
+            let binding = !session.needsReauth ? credential.flatMap {
+                AgentServiceBinding.gmail($0, profile: main.profileNamespace.scope)
+            } : nil
+            ObservationCachePanel(source: .gmail, space: space, binding: binding,
+                cache: session.hasFreshInbox() ? inbox.map(ObservationCache.gmail) : nil,
+                confidential: main.confidential).disabled(busy || main.locked)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -76,6 +87,7 @@ struct GmailView: View {
                 Text(verbatim: message).font(.caption).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            observationPanel
             if let inbox {
                 HStack {
                     Text("Писем: \(inbox.messages.count)" + (inbox.hasMore ? " · есть ещё, не загружены" : ""))
