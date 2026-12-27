@@ -1,0 +1,33 @@
+name: Public web search native audit
+on:
+  push:
+    branches: ['dot/public-web-search-audit*']
+permissions:
+  contents: read
+jobs:
+  macos-audit:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          xcodebuild -version
+          [[ "$(xcodebuild -version | head -n 1)" == "Xcode 27.2" ]]
+          python3 -B scripts/check_privacy.py
+      - name: Native targeted tests
+        run: scripts/test.sh --no-parallel --filter 'PublicWebSearch|EngineeringFileChecksTests|ModelBudgetWorkspaceTests|DirectTaskCompletionTests'
+      - run: scripts/build.sh
+      - run: scripts/check_restart.sh
+      - name: Native public search UI smoke
+        timeout-minutes: 4
+        run: MAIN.app/Contents/MacOS/MAIN --ux-audit --public-web-search
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: public-web-search-native
+          path: artifacts/m5/web-search-*.png
+          if-no-files-found: warn
