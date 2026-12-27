@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix="main-budget-replica-") as name:
         + domain[domain.index("package enum DomainError:"):domain.index("package enum MemoryCategory:")]
         + wire[wire.index("package enum ProtectedFiles"):wire.index("package enum Packet")]
     )
-    for file in ("WorkspaceReplicaGate", "ModelBudgetAuthority", "ModelBudgetLedger", "ModelRouting"):
+    for file in ("WorkspaceReplicaGate", "ModelBudgetAuthority", "ModelBudgetLedger", "ModelRouting", "ModelUsageTelemetry"):
         shutil.copyfile(ROOT / f"app/Sources/MainCore/{file}.swift", work / f"core/{file}.swift")
     source = (ROOT / "app/Sources/MainCore/Workspace.swift").read_text()
     methods = source[source.index("    private func persist(_ candidate: Replica"):source.index("    /// Must be called after explicit Keychain save/load")]
@@ -35,8 +35,11 @@ private struct Replica: Codable {
     var personal: Snapshot
     var preferred = Mode.cloud.rawValue
     var modelBudgetState: ModelBudgetState?
+    var manualDeadlineTaskLinks: [UUID: UUID]?
 }
 private struct Cipher {
+    init() {}
+    init(_ fixture: Data, label: String) {} // test shim, deliberately not encryption
     func seal<T: Encodable>(_ value: T, context: String) throws -> Data {
         try JSONEncoder().encode(value)
     }
@@ -45,7 +48,7 @@ private struct Cipher {
     }
 }
 package enum Mode: String { case local, cloud }
-package struct ProfileKeys { let owner = UUID() }
+package struct ProfileKeys { let owner = UUID(); func scoped(_ name: String) -> Data { Data(name.utf8) } }
 @MainActor protocol ServerConnection: Sendable { }
 @MainActor package final class Workspace: ModelBudgetAuthority {
     private let keys: ProfileKeys
@@ -55,6 +58,8 @@ package struct ProfileKeys { let owner = UUID() }
     private var persistedReplicaData: Data?
     private var dialogueObservationEpoch = UUID() // unrelated volatile archive UI invalidation
     private let busy = false
+    private let networked = false
+    package let navigationIdentity = UUID()
     private let approval: Int? = nil
     package var preferred: Mode { Mode(rawValue: replica.preferred)! }
     init(directory: URL, keys: ProfileKeys, server: any ServerConnection) throws {
@@ -98,6 +103,16 @@ package struct ProfileKeys { let owner = UUID() }
             raise RuntimeError("expected another native budget test after migration fixture")
         test = test[:start] + test[end:]
     (work / "tests/WorkspaceBudgetTests.swift").write_text(test)
+    passive = (ROOT / "app/Tests/MainCoreTests/PassiveUsageWorkspaceTests.swift").read_text()
+    passive = passive.replace(
+        "private actor PassiveUsageOfflineServer: ServerConnection {\n"
+        "    func configure(_ grants: Grants) {}\n"
+        "    func disconnect() {}\n"
+        "    func call(_ route: Request.Route) async throws -> Response { throw DomainError.unavailable }\n}",
+        "@MainActor private final class PassiveUsageOfflineServer: ServerConnection {}"
+    )
+    passive = passive.replace('        #expect(!String(decoding: sealed, as: UTF8.self).contains("gemini"))\n', "")
+    (work / "tests/PassiveUsageWorkspaceTests.swift").write_text(passive)
     (work / "Package.swift").write_text('''// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name:"PortableReplicaBudget", targets:[

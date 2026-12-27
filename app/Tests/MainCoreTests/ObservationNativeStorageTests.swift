@@ -133,6 +133,41 @@ struct ObservationNativeStorageTests {
         #expect(await service.pending().isEmpty)
     }
 
+    @Test func pendingDeadlineReadUnderSharedLockRejectsChangedOrAcknowledgedGrant() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("main-deadline-lock-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = EncryptedObservationStorage(directory: directory, keys: ProfileKeys())
+        let observer = try ObservationService(storage: storage, limit: 1024)
+        let scope = ObservationScope(source: .finance, id: UUID())
+        let grant = try await observer.enable(scope: scope, kinds: [.deadline])
+        let now = Date()
+        let event = ObservationEvent(id: UUID(), scope: scope, subject: UUID(),
+            kind: .deadline, observedAt: now, dueAt: now.addingTimeInterval(3600))
+        _ = try await observer.ingest([event], grant: grant, now: now)
+        let original = try storage.load()
+        try WorkspaceReplicaGate.locked(directory: directory) {
+            try storage.validatePendingDeadlineWhileLocked(event, grant: grant)
+        }
+        #expect(try storage.load() == original)
+        try await observer.acknowledge([event.id], grant: grant)
+        #expect(throws: ObservationIssue.staleGrant) {
+            try WorkspaceReplicaGate.locked(directory: directory) {
+                try storage.validatePendingDeadlineWhileLocked(event, grant: grant)
+            }
+        }
+        try await observer.disable(scope: scope)
+        let renewed = try await observer.enable(scope: scope, kinds: [.deadline])
+        _ = try await observer.ingest([event], grant: renewed, now: now)
+        #expect(throws: ObservationIssue.staleGrant) {
+            try WorkspaceReplicaGate.locked(directory: directory) {
+                try storage.validatePendingDeadlineWhileLocked(event, grant: grant)
+            }
+        }
+        try WorkspaceReplicaGate.locked(directory: directory) {
+            try storage.validatePendingDeadlineWhileLocked(event, grant: renewed)
+        }
+    }
+
     @Test func pureProjectionsRetainNoProviderRecordTextOrIdentifiers() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let ids = ObservationIdentity(eventID: UUID(), subjectID: UUID(), observedAt: now)

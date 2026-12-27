@@ -124,6 +124,16 @@ import MainCore
                 ForEach(Array(page.pending.suffix(32)), id: \.event.id) { row in
                     VStack(alignment: .leading) {
                         if let due = row.event.dueAt { Text("Срок: " + utc(due)) }
+                        if let task = space.manualDeadlineTaskPreview(row, page: page, confidential: confidential) {
+                            Text("Локальная задача: " + task.title)
+                                .font(.caption.weight(.medium))
+                            Button("Создать эту задачу на Mac") {
+                                perform {
+                                    let receipt = try space.createManualDeadlineTask(task, ownerConfirmed: true, confidential: confidential)
+                                    notice = receipt.label
+                                }
+                            }.buttonStyle(.bordered).disabled(busy)
+                        }
                         if let start = row.event.startsAt, let end = row.event.endsAt { Text("Встреча: " + utc(start) + " — " + utc(end)) }
                     }.font(.caption)
                 }

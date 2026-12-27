@@ -38,4 +38,52 @@ import Testing
         meter.finish(late, completion: .completed, sample: .init(inputTokens: 9))
         #expect(meter.summaries.isEmpty)
     }
+    @Test func durableUTCPeriodsSeparateProviderContourAndUnknownCounts() throws {
+        let clock = ISO8601DateFormatter()
+        let jan = try #require(clock.date(from: "2026-01-31T23:59:00Z"))
+        let feb = try #require(clock.date(from: "2026-02-01T00:01:00Z"))
+        let febEnd = feb.addingTimeInterval(86_400)
+        var ledger = DurableProviderUsage()
+        try ledger.record(provider: .gemini, contour: .personal, module: .chat,
+            completion: .completed, sample: .init(inputTokens: 7, totalTokens: 9), started: jan, settled: feb)
+        try ledger.record(provider: .chatGPTPlan, contour: .personal, module: .memory,
+            completion: .failed, sample: .init(), started: feb, settled: feb)
+        try ledger.record(provider: .ollama, contour: .engineering, module: .engineering,
+            completion: .cancelled, sample: .init(inputTokens: 1, outputTokens: 2, totalTokens: 3), started: febEnd, settled: febEnd)
+        let reopened = try JSONDecoder().decode(DurableProviderUsage.self, from: JSONEncoder().encode(ledger))
+        try reopened.validate()
+        #expect(reopened == ledger)
+        let today = reopened.summaries(at: febEnd)
+        #expect(today.count == 1 && today.first?.totals.totalTokens == 3 && today.first?.totals.unknownCost == 0)
+        let month = reopened.summaries(at: febEnd, monthly: true)
+        #expect(month.count == 2)
+        #expect(month.first { $0.provider == .chatGPTPlan }?.totals.unknownCost == 1)
+        #expect(month.first { $0.provider == .chatGPTPlan }?.totals.unknownTotal == 1)
+        #expect(reopened.summaries(at: jan).first?.totals.unknownOutput == 1)
+        #expect(throws: DurableProviderUsageIssue.self) {
+            try ledger.record(provider: .gemini, contour: .personal, module: .chat,
+                completion: .completed, sample: .init(), started: jan, settled: jan)
+        }
+        let later = febEnd.addingTimeInterval(94 * 86_400)
+        try ledger.record(provider: .ollama, contour: .personal, module: .chat,
+            completion: .completed, sample: .init(), started: later, settled: later)
+        #expect(ledger.summaries(at: febEnd, monthly: true).isEmpty)
+    }
+
+    @Test func sinkCapturedAtBeginExactlyOnceAndResetDiscardsLateSettlement() {
+        let meter = ModelUsageTelemetry(provider: .gemini)
+        var first = 0, second = 0
+        meter.bindPersistence { { _, _, _, _, _, _ in first += 1; return true } }
+        let a = meter.begin(.chat)
+        meter.bindPersistence { { _, _, _, _, _, _ in second += 1; return false } }
+        let b = meter.begin(.memory)
+        meter.finish(a, completion: .completed, sample: .init(inputTokens: 1))
+        meter.finish(a, completion: .completed, sample: .init(inputTokens: 2))
+        meter.finish(b, completion: .failed, sample: .init())
+        #expect(first == 1 && second == 1 && meter.persistenceDropped)
+        let c = meter.begin(.chat)
+        meter.reset()
+        meter.finish(c, completion: .completed, sample: .init())
+        #expect(first == 1 && second == 1 && !meter.persistenceDropped)
+    }
 }

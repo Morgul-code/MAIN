@@ -24,6 +24,18 @@ package struct EncryptedObservationStorage: ObservationStorage {
         return try cipher.open(Data.self, raw, context: context)
     }
 
+    /// Called only by the Workspace transaction while holding the same
+    /// directory lock; do not re-enter flock or mutate the journal here.
+    func validatePendingDeadlineWhileLocked(_ event: ObservationEvent, grant: ObservationGrant) throws {
+        guard event.kind == .deadline, event.valid, grant.scope == event.scope,
+              let bytes = try readLocked(), bytes.count <= 8_000_000,
+              let journal = try? JSONDecoder().decode(ObservationJournal.self, from: bytes),
+              journal.valid, journal.limit == 1024,
+              journal.grants.contains(grant),
+              journal.entries.contains(where: { $0.event == event && !$0.acknowledged })
+        else { throw ObservationIssue.staleGrant }
+    }
+
     package func load() throws -> Data? {
         try WorkspaceReplicaGate.locked(directory: file.deletingLastPathComponent()) {
             try readLocked()

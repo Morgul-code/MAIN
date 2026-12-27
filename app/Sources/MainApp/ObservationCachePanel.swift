@@ -9,7 +9,11 @@ struct ObservationCachePanel: View {
     let binding: String?
     let cache: ObservationCache?
     let confidential: Bool
+    var manualLoadInProgress = false
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var autoSession: ForegroundCacheSession?
+    @State private var autoRunning = false
     @State private var page: ObservationCachePage?
     @State private var pageKey: Key?
     @State private var working = false
@@ -25,18 +29,33 @@ struct ObservationCachePanel: View {
         let binding: String?
         let fetched: Date?
         let confidential: Bool
+        let loading: Bool
     }
     private var key: Key { .init(identity: space.navigationIdentity, generation: space.generation,
-                                binding: binding, fetched: cache?.fetched, confidential: confidential) }
+                                binding: binding, fetched: cache?.fetched, confidential: confidential, loading: manualLoadInProgress) }
     private var permitted: Bool {
         guard let binding else { return false }
         return space.canObserveCache(source, binding: binding, confidential: confidential)
+    }
+
+    private var autoActive: Bool { expanded && scenePhase == .active && permitted }
+    private func scope(_ page: ObservationCachePage) -> ForegroundCacheSession.Scope? {
+        guard let binding, let grant = page.grantGeneration else { return nil }
+        return .init(profile: space.navigationIdentity, generation: space.generation,
+                     binding: binding, grant: grant)
     }
 
     var body: some View {
         // Repaint only; expired metadata disappears without an API call.
         TimelineView(.periodic(from: .now, by: 15)) { context in
             content(now: context.date)
+                .onChange(of: context.date) {
+                    if let session = autoSession,
+                       !session.current(scope: session.scope, active: autoActive,
+                                        monotonic: ProcessInfo.processInfo.systemUptime) {
+                        stopAuto(); cancelAction()
+                    }
+                }
         }
     }
 
@@ -62,7 +81,7 @@ struct ObservationCachePanel: View {
                     } else {
                         HStack {
                             Button("Обработать загруженный кэш") {
-                                run {
+                                stopAuto(); run {
                                     guard let cache, let binding else { throw ObservationIssue.denied }
                                     let receipt = try await space.refreshObservationCache(cache, binding: binding, confidential: confidential)
                                     report = "Новых: \(receipt.accepted), без изменений: \(receipt.duplicates)"
@@ -70,6 +89,20 @@ struct ObservationCachePanel: View {
                                 }
                             }.buttonStyle(.borderedProminent).disabled(!fresh)
                             Text(fresh ? "Кэш загружен" : "Сначала обновите список в сервисе")
+                                .font(.caption).foregroundStyle(Theme.secondary)
+                        }
+                        if let session = autoSession {
+                            Button("Остановить автообработку") { stopAuto(); cancelAction() }
+                                .buttonStyle(.bordered)
+                            Text("Сессия обработки: \(session.attempts)/12. До 30 минут. Только новые вручную загруженные списки, без сети.")
+                                .font(.caption).foregroundStyle(Theme.secondary)
+                        } else {
+                            Button("Автообработка новых загрузок · 30 мин") {
+                                guard autoActive, fresh, let cache, let scope = scope(page) else { return }
+                                autoSession = .init(scope: scope, initialFetched: cache.fetched,
+                                                    monotonic: ProcessInfo.processInfo.systemUptime)
+                            }.buttonStyle(.bordered).disabled(!fresh || !autoActive)
+                            Text("При следующей ручной загрузке MAIN обработает метаданные автоматически, пока панель открыта. Не обновляет сам сервис.")
                                 .font(.caption).foregroundStyle(Theme.secondary)
                         }
                         if let at = page.status.lastAttempt {
@@ -92,7 +125,7 @@ struct ObservationCachePanel: View {
                 // Owner can clear old/revoked connections even when the current
                 // read grant or the fresh cache is no longer available.
                 Button("Отключить и очистить наблюдение") {
-                    run { try await space.disableObservationCache(source, confidential: confidential); try await reload() }
+                    stopAuto(); run { try await space.disableObservationCache(source, confidential: confidential); try await reload() }
                 }.disabled(confidential)
                 if let error { Text(error).font(.caption).foregroundStyle(Theme.warning) }
                 if let report { Text(report).font(.caption).foregroundStyle(Theme.secondary) }
@@ -101,11 +134,55 @@ struct ObservationCachePanel: View {
             .padding(.top, 6)
         } label: { Label("Локальное наблюдение · без сети", systemImage: "waveform.path.ecg").font(.caption.weight(.medium)) }
         .task(id: key) {
-            cancelAction()
+            if autoRunning { stopAuto() }; cancelAction()
             page = nil; pageKey = nil; report = nil; error = nil
-            try? await reload()
+            do {
+                try await reload()
+                try Task.checkCancellation()
+                autoProcess()
+            } catch { if !Task.isCancelled { stopAuto() } }
         }
-        .onDisappear { cancelAction(); page = nil; pageKey = nil }
+        .onChange(of: scenePhase) { if scenePhase != .active { stopAuto(); cancelAction() } }
+        .onChange(of: expanded) { if !expanded { stopAuto(); cancelAction() } }
+        .onChange(of: permitted) { if !permitted { stopAuto(); cancelAction(); page = nil; pageKey = nil } }
+        .onDisappear { stopAuto(); cancelAction(); page = nil; pageKey = nil }
+    }
+
+    @MainActor private func stopAuto() { autoSession = nil; autoRunning = false }
+
+    @MainActor private func autoProcess() {
+        guard var session = autoSession else { return }
+        guard !working, let page, pageKey == key, let scope = scope(page), let binding,
+              session.current(scope: scope, active: autoActive, monotonic: ProcessInfo.processInfo.systemUptime),
+              page.status.health == .ready || page.status.health == .idle else { stopAuto(); return }
+        // A manually started read may temporarily clear its cache. Never
+        // process during that transition or recover an obsolete snapshot.
+        if manualLoadInProgress { return }
+        guard let cache, cache.source == source, cache.fresh(now: Date()), page.cacheFresh else {
+            stopAuto(); return
+        }
+        guard session.admit(fetched: cache.fetched, scope: scope, active: autoActive,
+                            monotonic: ProcessInfo.processInfo.systemUptime) else {
+            autoSession = session; return
+        }
+        autoSession = session; autoRunning = true
+        let admittedKey = key
+        run {
+            defer { autoRunning = false }
+            guard autoActive, key == admittedKey, autoSession?.scope == scope else {
+                stopAuto(); throw CancellationError()
+            }
+            do {
+                let receipt = try await space.refreshObservationCache(cache, binding: binding,
+                    confidential: confidential, expectedGrantGeneration: scope.grant)
+                guard !Task.isCancelled, autoActive, key == admittedKey, autoSession?.scope == scope else {
+                    stopAuto(); return
+                }
+                report = "Автообработка: новых \(receipt.accepted), без изменений \(receipt.duplicates)"
+                try await reload()
+                if session.attempts >= ForegroundCacheSession.limit { stopAuto() }
+            } catch { stopAuto(); throw error }
+        }
     }
 
     @MainActor private func reload() async throws {
