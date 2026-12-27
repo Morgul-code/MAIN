@@ -84,20 +84,19 @@ struct LocalTaskNavigation {
     private func localTaskScopeValid(_ state: LocalTaskNavigation) -> Bool {
         guard let space = workspace else { return false }
         let account = chat.provider as? PlanProvider
-        let gemini = chat.provider as? GeminiChatProvider
         return state.conversationID == chat.conversationID && state.profile == space.navigationIdentity &&
             state.provider == ObjectIdentifier(chat.provider) && state.mode == mode &&
             state.model == chat.provider.capabilities.model && state.registration == account?.audience &&
-            state.session == (account?.sessionID ?? gemini?.sessionID ?? chat.provider.isolatedSessionID) && state.generation == space.generation &&
+            state.session == chat.session && state.generation == space.generation &&
             state.grants == space.grants && state.confidential == confidential && state.flow.expires > Date()
     }
 
     private func beginLocalTaskScope(_ rows: [TaskTriage.Item], space: Workspace, now: Date) {
-        let account = chat.provider as? PlanProvider, gemini = chat.provider as? GeminiChatProvider
+        let account = chat.provider as? PlanProvider
         localTaskNavigation = .init(flow: .init(rows, now: now), conversationID: chat.conversationID,
             profile: space.navigationIdentity, provider: ObjectIdentifier(chat.provider), mode: mode,
             model: chat.provider.capabilities.model, registration: account?.audience,
-            session: account?.sessionID ?? gemini?.sessionID ?? chat.provider.isolatedSessionID, generation: space.generation,
+            session: chat.session, generation: space.generation,
             grants: space.grants, confidential: confidential)
     }
 

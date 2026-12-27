@@ -253,12 +253,17 @@ enum Persona {
 
     package init(_ provider: any AIProvider) { self.provider = provider }
     var registration: String? { Self.providerRegistration(provider) }
-    var session: UUID? { Self.providerSession(provider) }
+    package var session: UUID? { Self.providerSession(provider) }
     private static func providerRegistration(_ provider: any AIProvider) -> String? {
         (provider as? PlanProvider)?.audience ?? provider.isolatedArchiveAudience
     }
     private static func providerSession(_ provider: any AIProvider) -> UUID? {
-        (provider as? PlanProvider)?.sessionID ?? (provider as? GeminiChatProvider)?.sessionID ?? provider.isolatedSessionID
+        // Match concrete providers before the isolated-provider fallback.
+        // One explicitly typed accessor avoids contextual Optional inference
+        // differences between capturing and comparing a navigation scope.
+        if let plan = provider as? PlanProvider { return plan.sessionID }
+        if let gemini = provider as? GeminiChatProvider { return gemini.sessionID }
+        return provider.isolatedSessionID
     }
     package private(set) var restoredTitle: String?
     package var streaming: Bool { exchanges.last?.state == .streaming }

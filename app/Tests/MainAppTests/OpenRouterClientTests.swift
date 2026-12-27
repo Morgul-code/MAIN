@@ -219,6 +219,8 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         main.submit()
         #expect(main.chat.exchanges.last?.localOperation == true)
         #expect(main.chat.exchanges.last?.answer.contains(preview.title) == true)
+        let session = try #require(provider.sessionID)
+        #expect(main.chat.session == session && main.localTaskNavigation?.session == session)
         main.chat.draft = "Из чего бы ты предложил начать"
         main.submit()
         #expect(main.chat.exchanges.last?.localOperation == true)
@@ -238,6 +240,19 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         #expect(totals.requests == 1 && totals.pendingRequests == 0 &&
                 totals.knownInputTokens == 4 && totals.knownOutputTokens == 2)
         #expect(restored.modelBudgetState.ledger.totals(contour: .engineering, at: Date(), monthly: true).requests == 0)
+        // Reopening the exact same visible list is safe, but changing the
+        // provider credential must invalidate that local navigation scope.
+        main.chat.draft = "Покажи задачи"
+        main.submit()
+        #expect(main.localTaskNavigation?.session == session)
+        try provider.configure(key: "fixture-" + UUID().uuidString)
+        #expect(provider.sessionID != session && main.chat.session == provider.sessionID)
+        main.chat.draft = "Из чего бы ты предложил начать"
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true)
+        #expect(main.chat.exchanges.last?.answer.contains("Контекст задач изменился") == true)
+        #expect(main.chat.exchanges.last?.answer.contains(preview.title) == false && http.requests.count == 3)
+        #expect(main.localTaskNavigation == nil)
     }
 
 }
