@@ -20,12 +20,11 @@ struct ChatRail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Spacer()
-                Mark().frame(width: 23)
-                Text("MAIN").tracking(2.4).font(.system(size: 14, weight: .bold))
-                Spacer()
-            }.padding(.top, 5).frame(height: 38)
+            HStack(spacing: 9) {
+                Mark().frame(width: 24)
+                Text("MAIN").tracking(2.1).font(.system(size: 15, weight: .bold))
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 6).padding(.top, 5).frame(height: 38)
             Button {
                 main.switchChat()
             } label: {
@@ -38,43 +37,57 @@ struct ChatRail: View {
             // supported heights. No separate nested scroll steals space.
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text("РАБОЧЕЕ ПРОСТРАНСТВО").font(.system(size: 9, weight: .semibold))
-                        .tracking(0.7).foregroundStyle(Theme.secondary).padding(.leading, 7)
-                        .accessibilityAddTraits(.isHeader)
-                    VStack(spacing: 1) {
-                        link(.today, "sun.max")
-                        link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
-                        link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
-                        link(.projects, "folder")
-                        if !main.confidential && !main.inLab && main.mode != .demo {
-                            Button { main.voice.stop(); main.agentMissionRequest = AgentMissionRequest() } label: {
-                                row("Поручения", "checklist.checked", active: false)
+                    VStack(alignment: .leading, spacing: 7) {
+                        railLabel("ПЛАНИРОВАНИЕ")
+                        VStack(spacing: 1) {
+                            link(.today, "sun.max")
+                            link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
+                            link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
+                        }
+                        railLabel("РАБОЧЕЕ ПРОСТРАНСТВО").padding(.top, 4)
+                        LazyVGrid(columns: [GridItem(.flexible(minimum: 65), spacing: 6),
+                                            GridItem(.flexible(minimum: 65), spacing: 6)], spacing: 6) {
+                            tileLink(.projects, "folder")
+                            Button { modules = true } label: {
+                                tile("Модули", "square.grid.2x2", active: moduleActive)
+                            }.buttonStyle(WorkspaceRowButtonStyle(selected: moduleActive)).accessibilityAddTraits(moduleActive ? .isSelected : [])
+                                .popover(isPresented: $modules, arrowEdge: .trailing) {
+                                let entries: [(LibraryModel.Section, String)] = [
+                                    (.memories, "books.vertical"), (.study, "graduationcap"), (.jobs, "briefcase"),
+                                    (.sport, "figure.wrestling"), (.automations, "clock.badge.checkmark"), (.journal, "clock.arrow.circlepath")
+                                ]
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(entries, id: \.0) { section, icon in
+                                        Button {
+                                            modules = false
+                                            main.openLibrary(section)
+                                        } label: { row(section.rawValue, icon, active: main.libraryOpen && main.panel.section == section) }
+                                    }
+                                }.frame(width: 185).padding(10).onExitCommand { modules = false }
+                            }
+                            if !main.confidential && !main.inLab {
+                                tileLink(.integrations, "link")
+                                Button { main.openWorkPair() } label: {
+                                    tile("Два чата", "rectangle.split.2x1", active: main.workPairOpen && !main.libraryOpen)
+                                }.buttonStyle(WorkspaceRowButtonStyle(selected: main.workPairOpen && !main.libraryOpen))
+                                    .accessibilityAddTraits(main.workPairOpen && !main.libraryOpen ? .isSelected : [])
                             }
                         }
-                        Button { main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest() } label: {
-                            row("Инбокс мыслей", "tray.and.arrow.down", active: false)
-                        }
-                        if !main.confidential && !main.inLab {
-                            Button { main.openWorkPair() } label: { row("Два чата", "rectangle.split.2x1", active: main.workPairOpen && !main.libraryOpen) }
-                        }
-                        Button { modules = true } label: {
-                            row("Модули", "square.grid.2x2", active: moduleActive)
-                        }.accessibilityAddTraits(moduleActive ? .isSelected : [])
-                            .popover(isPresented: $modules, arrowEdge: .trailing) {
-                            let entries: [(LibraryModel.Section, String)] = [
-                                (.memories, "books.vertical"), (.study, "graduationcap"), (.jobs, "briefcase"),
-                                (.sport, "figure.wrestling"), (.automations, "clock.badge.checkmark"), (.journal, "clock.arrow.circlepath")
-                            ]
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(entries, id: \.0) { section, icon in
-                                    Button {
-                                        modules = false
-                                        main.openLibrary(section)
-                                    } label: { row(section.rawValue, icon, active: main.libraryOpen && main.panel.section == section) }
-                                }
-                            }.frame(width: 185).padding(10).onExitCommand { modules = false }
-                        }
-                        if !main.confidential && !main.inLab { link(.integrations, "link") }
+                        Menu {
+                            if !main.confidential && !main.inLab && main.mode != .demo {
+                                Button("Поручения") { main.voice.stop(); main.agentMissionRequest = AgentMissionRequest() }
+                            }
+                            Button("Инбокс мыслей") { main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bolt.horizontal").foregroundStyle(Theme.accent)
+                                Text("Быстрые действия").font(.caption.weight(.medium))
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.down").font(.caption2)
+                            }.padding(.horizontal, 7).frame(height: 27)
+                                .foregroundStyle(Theme.secondary)
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+                            .accessibilityLabel("Поручения и инбокс мыслей")
                     }.disabled(main.workspace == nil)
                     Divider()
                     HStack {
@@ -151,22 +164,19 @@ struct ChatRail: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: .infinity)
             Divider()
-            HStack {
-                Button { main.openSettings() } label: { Label("Настройки", systemImage: "gearshape") }
-                Spacer()
-                Button { main.openCommandPalette() } label: { Image(systemName: "magnifyingglass.circle") }
-                    .help("Палитра команд · ⌘K").accessibilityLabel("Палитра команд")
-                Button { main.voice.stop(); main.voiceSettings = true } label: { Image(systemName: "waveform") }
-                    .help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
-                Button { main.openLibrary(.sync) } label: {
-                    Image(systemName: main.workspace?.queue.isEmpty == false ? "clock.badge.exclamationmark" : "internaldrive")
-                        .foregroundStyle(baseActive ? Theme.signal :
-                            main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
-                        .frame(width: 20, height: 22).background(baseActive ? Theme.accent.opacity(0.13) : Color.clear,
-                                               in: RoundedRectangle(cornerRadius: 5))
-                }.help("База и очередь изменений").accessibilityLabel("База и очередь")
-                    .accessibilityAddTraits(baseActive ? .isSelected : [])
-            }.frame(height: 28)
+            // Prefer a single compact row; narrow or enlarged-text layouts
+            // stack the label above the icon tools rather than abbreviate it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    settingsButton.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    footerTools.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    settingsButton
+                    footerTools
+                }
+            }.padding(.vertical, 2)
         }.padding(.horizontal, 12).padding(.bottom, 12)
         .buttonStyle(.plain).disabled(unavailable)
         .background(Theme.rail.ignoresSafeArea())
@@ -183,6 +193,33 @@ struct ChatRail: View {
 
     }
 
+    private var settingsButton: some View {
+        Button { main.openSettings() } label: {
+            Label("Настройки", systemImage: "gearshape").font(.callout.weight(.medium))
+                .fixedSize(horizontal: true, vertical: false).frame(minHeight: 24)
+        }
+    }
+
+    private var footerTools: some View {
+        HStack(spacing: 4) {
+            Button { main.openCommandPalette() } label: {
+                Image(systemName: "magnifyingglass.circle").frame(width: 22, height: 24)
+            }.help("Палитра команд · ⌘K").accessibilityLabel("Палитра команд")
+            Button { main.voice.stop(); main.voiceSettings = true } label: {
+                Image(systemName: "waveform").frame(width: 22, height: 24)
+            }.help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
+            Button { main.openLibrary(.sync) } label: {
+                Image(systemName: main.workspace?.queue.isEmpty == false ? "clock.badge.exclamationmark" : "internaldrive")
+                    .foregroundStyle(baseActive ? Theme.signal :
+                        main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
+                    .frame(width: 22, height: 24)
+                    .background(baseActive ? Theme.accent.opacity(0.13) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5))
+            }.help("База и очередь изменений").accessibilityLabel("База и очередь")
+                .accessibilityAddTraits(baseActive ? .isSelected : [])
+        }
+    }
+
     private func present(_ item: Binding<SavedDialogue?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
@@ -192,6 +229,33 @@ struct ChatRail: View {
         main.selectedDialogue = id ?? main.chat.conversationID
         main.archiveMessage = nil
         main.historyOpen = true
+    }
+
+    private func railLabel(_ title: String) -> some View {
+        Text(title).font(.system(size: 10, weight: .semibold)).tracking(0.5)
+            .foregroundStyle(Theme.secondary).padding(.leading, 5)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func tileLink(_ section: LibraryModel.Section, _ icon: String) -> some View {
+        let active = main.libraryOpen && main.panel.section == section
+        return Button { main.openLibrary(section) } label: {
+            tile(section.rawValue, icon, active: active)
+        }.buttonStyle(WorkspaceRowButtonStyle(selected: active))
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func tile(_ title: String, _ icon: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(active ? Theme.signal : Theme.accent)
+                .accessibilityHidden(true)
+            Text(title).font(.caption.weight(.medium))
+                .lineLimit(1).minimumScaleFactor(0.78)
+                .foregroundStyle(active ? Color.primary : Theme.secondary)
+        }.padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 34)
+            .background(Theme.panel.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
     }
 
     private func link(_ section: LibraryModel.Section, _ icon: String) -> some View {

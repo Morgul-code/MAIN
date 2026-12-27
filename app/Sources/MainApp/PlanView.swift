@@ -17,16 +17,24 @@ struct PlanView: View {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     toolbar(agenda)
                     DashboardSection("Расписание", count: agenda.items.count)
-                    if panel.days == 7 {
-                        weeklyReview(space.weekReview(confidential: main.confidential))
-                    }
                     if agenda.items.isEmpty {
                         DashboardEmpty(title: "Свободное расписание", subtitle: "Добавьте событие или задайте длительность задачи, чтобы MAIN предложил подходящее время.", icon: "calendar.badge.plus")
                     }
                     ForEach(agenda.items) { item in
+                        if panel.days == 7, let start = item.booking.start,
+                           agenda.items.first(where: { row in
+                               row.booking.start.map { Schedule.day($0) == Schedule.day(start) } ?? false
+                           })?.id == item.id {
+                            DashboardSection(Planner.dateLabel(start))
+                                .padding(.top, 5)
+                        }
                         row(item, focusSources: focusSources)
                     }
                     planningIssues(agenda, records: visible)
+                    if panel.days == 7 {
+                        DashboardSection("Итоги недели")
+                        weeklyReview(space.weekReview(confidential: main.confidential))
+                    }
                     DashboardSection("Рабочий ритм")
                     FocusView(main: main)
                     DisclosureGroup("Нагрузка и свободное время") { PlanLoadView(agenda: agenda) }
@@ -46,7 +54,7 @@ struct PlanView: View {
 
     private func toolbar(_ agenda: Agenda) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            DashboardTitle(title: panel.days == 1 ? "Ваш день" : "Ваша неделя", subtitle: "Расписание, задачи и время для работы", icon: "calendar")
+            DashboardTitle(title: panel.days == 1 ? "План дня" : "План недели", subtitle: "Расписание, задачи и время для работы", icon: "calendar")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { dateControls; planControls }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 8) { dateControls; planControls }
@@ -193,7 +201,7 @@ struct PlanView: View {
                         Text(Planner.time(end)).monospacedDigit().bold()
                     }
                 }.frame(width: 100, alignment: .leading)
-                Rectangle().fill(item.suggestion ? Theme.accent : Theme.secondary).frame(width: 3)
+                Capsule().fill(item.suggestion ? Theme.accent : Theme.secondary.opacity(0.65)).frame(width: 3)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: d.text).font(.headline)
                     Text(verbatim: (item.suggestion ? "Предложение · " : "") + item.reason).font(.callout)
@@ -225,7 +233,9 @@ struct PlanView: View {
                     }.buttonStyle(PlanActionStyle(primary: true)).disabled(space.isQueued(item.id) || (main.confidential && d.sensitivity != .device))
                 }
             }
-            }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+            }.padding(12)
+                .background(Theme.panel.opacity(0.64), in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.stroke) }
         }
     }
 }

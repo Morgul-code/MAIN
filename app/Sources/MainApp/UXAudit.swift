@@ -12,6 +12,28 @@ import MainDomain
         }
     }
 
+    private final class RedesignFixture: AIProvider {
+        let capabilities = Capabilities(mode: .local, model: "Qwen · локально", problem: nil)
+        func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
+            emit("""
+            **План подготовки**
+
+            Сначала разбери одну тему и проверь себя на коротком примере.
+
+            - Повтори условия задачи.
+            - Напиши небольшое решение.
+            - Проверь края массива и пустой ввод.
+
+            ```javascript
+            const values = [1, 2, 3];
+            const total = values.reduce((a, b) => a + b, 0);
+            ```
+
+            После этого сделай короткий перерыв и отметь прогресс.
+            """)
+        }
+    }
+
     // The audit never creates a microphone capture session.
     private final class SilentInput: DictationInput {
         func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {
@@ -112,6 +134,25 @@ import MainDomain
                         try await Task.sleep(for: .milliseconds(150))
                         guard !client.libraryOpen else { print("Esc failed", section); throw Failure.input }
                     }
+                }
+            }
+            if CommandLine.arguments.contains("--redesign") {
+                client.libraryOpen = false
+                client.chat.reset(to: RedesignFixture())
+                for width in [660.0, 1040.0] {
+                    window.setContentSize(NSSize(width: width, height: width < 800 ? 540 : 720))
+                    try await shot("redesign-\(Int(width))-empty")
+                }
+                client.chat.draft = "Как подготовиться к короткому собеседованию?"
+                await client.chat.send()?.value
+                guard !client.chat.exchanges.isEmpty else { throw Failure.input }
+                let identity = client.chat.conversationID
+                let draft = "Синтетический незавершённый черновик"
+                client.chat.draft = draft
+                for width in [660.0, 1040.0] {
+                    window.setContentSize(NSSize(width: width, height: width < 800 ? 540 : 720))
+                    try await shot("redesign-\(Int(width))-history")
+                    guard client.chat.draft == draft, client.chat.conversationID == identity else { throw Failure.input }
                 }
             }
             if CommandLine.arguments.contains("--extended") {

@@ -14,14 +14,15 @@ struct IntegrationView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                DashboardTitle(title: "Подключения", subtitle: "Вы сами выбираете доступ и действия для каждого сервиса.", icon: "link")
+                DashboardTitle(title: "Сервисы", subtitle: "Открывайте нужный сервис. Доступ и действия подтверждаются отдельно.", icon: "link")
+                DashboardSection("Доступные подключения")
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 10, alignment: .top)], spacing: 10) {
-                service("Todoist", subtitle: "Задачи на сегодня и просроченные. Импорт в MAIN и создание задач по явной команде.", icon: "checklist", action: "Открыть Todoist") { todoistOpen = true }
-                service("Календарь", subtitle: "Выберите календари macOS, добавляйте события в план и создавайте их после проверки. Google Calendar — через системную синхронизацию.", icon: "calendar.badge.clock", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
-                service("Gmail", subtitle: "Входящие и отдельное разрешение для сохранения черновиков Gmail. Отправка писем отключена; текст не передаётся модели.", icon: "envelope", action: "Открыть Gmail") { gmailOpen = true }
-                service("GitHub", subtitle: "Публичный репозиторий: последние задачи и PR, ручной просмотр и отдельное наблюдение. Без токена и изменений GitHub.", icon: "chevron.left.forwardslash.chevron.right", action: "Открыть GitHub") { githubOpen = true }
+                service("Todoist", subtitle: "Сегодня и просроченные. Импорт и создание задач по вашей команде.", icon: "checklist", scope: "Задачи", action: "Открыть Todoist") { todoistOpen = true }
+                service("Календарь", subtitle: "Календари macOS, включая синхронизированные Google. События после проверки.", icon: "calendar.badge.clock", scope: space.calendarSelection == nil ? "Выбрать календари" : "Выбор сохранён", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
+                service("Gmail", subtitle: "Входящие и черновики с отдельным доступом. Без отправки писем и передачи текста модели.", icon: "envelope", scope: "Письма и черновики", action: "Открыть Gmail") { gmailOpen = true }
+                service("GitHub", subtitle: "Задачи и PR публичных репозиториев. Без токена и изменений GitHub.", icon: "chevron.left.forwardslash.chevron.right", scope: "Только публичные", action: "Открыть GitHub") { githubOpen = true }
                 }
-                DashboardSection("Дополнительно")
+                DashboardSection("Инструменты разработчика")
                 DisclosureGroup("Диагностика · только симуляторы Calendar и Gmail") {
                     if let preview = hub.pending {
                         review(preview)
@@ -59,23 +60,30 @@ struct IntegrationView: View {
             .onDisappear { hub.cancel() }
     }
 
-    private func service(_ title: String, subtitle: String, icon: String, action: String, open: @escaping () -> Void) -> some View {
+    private func service(_ title: String, subtitle: String, icon: String, scope: String, action: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             DashboardCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                Image(systemName: icon).font(.title2).foregroundStyle(Theme.accent)
-                    .frame(width: 42, height: 42).background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                    Text(title).font(.headline)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: icon).font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Theme.accent).frame(width: 34, height: 34)
+                            .background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                        Text(title).font(.headline)
+                        Spacer(minLength: 0)
+                    }
+                    Text(scope).font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                    Text(subtitle).font(.callout).foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
-                }
-                Text(subtitle).font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                Text(action).font(.callout.weight(.semibold)).foregroundStyle(Theme.accent)
-            }
+                    HStack {
+                        Text(action).font(.callout.weight(.semibold))
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
+                    }.foregroundStyle(Theme.accent)
+                }.frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
             }.contentShape(Rectangle())
         }.buttonStyle(WorkspaceRowButtonStyle())
-            .accessibilityLabel(action).accessibilityHint(subtitle)
+            .accessibilityLabel(action).accessibilityHint(scope + ". " + subtitle)
             .disabled(main.inLab || main.confidential)
     }
 
