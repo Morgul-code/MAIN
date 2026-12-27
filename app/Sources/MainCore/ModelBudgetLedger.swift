@@ -28,6 +28,39 @@ package struct ModelBudgetLimits: Codable, Equatable, Sendable {
     }
 }
 
+/// Additional limits owned by a module. Nil means the parent's contour
+/// ceiling still applies; zero explicitly prevents this module from
+/// dispatching that kind of request. No separate monetary authorization.
+package struct ModelModuleBudgetCap: Codable, Equatable, Sendable {
+    package let requests: Int64?
+    package let tokens: Int64?
+    package init(requests: Int64? = nil, tokens: Int64? = nil) {
+        self.requests = requests; self.tokens = tokens
+    }
+    private enum CodingKeys: String, CodingKey { case requests, tokens }
+    package init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requests = c.contains(.requests) ? try c.decode(Int64.self, forKey: .requests) : nil
+        tokens = c.contains(.tokens) ? try c.decode(Int64.self, forKey: .tokens) : nil
+        guard valid else { throw ModelBudgetError.invalid }
+    }
+    var valid: Bool { [requests, tokens].compactMap { $0 }.allSatisfy { $0 >= 0 } }
+    var empty: Bool { requests == nil && tokens == nil }
+    fileprivate var asBudgetCap: ModelBudgetCap {
+        .init(requests: requests, tokens: tokens)
+    }
+}
+
+package struct ModelModuleBudgetLimits: Codable, Equatable, Sendable {
+    package let daily: ModelModuleBudgetCap
+    package let monthly: ModelModuleBudgetCap
+    package init(daily: ModelModuleBudgetCap = .init(), monthly: ModelModuleBudgetCap = .init()) {
+        self.daily = daily; self.monthly = monthly
+    }
+    var valid: Bool { daily.valid && monthly.valid }
+    package var isEmpty: Bool { daily.empty && monthly.empty }
+}
+
 /// Reserve the conservative upper bound BEFORE contacting a provider.
 /// These values must come from the trusted tokenizer/context and max-output
 /// parameter, not a model's estimate of its own usage.
@@ -82,6 +115,7 @@ package struct ModelBudgetTotals: Equatable, Sendable {
 package enum ModelBudgetError: Error, Equatable, Sendable {
     case invalid
     case exhausted
+    case stalePolicy
     case unknownPrice
     case paidWithoutMonetaryCaps
     case invalidTicket
@@ -178,9 +212,11 @@ package struct ModelBudgetLedger: Codable, Equatable, Sendable {
     /// estimate unbound to the actual model and max output request.
     package mutating func reserve(estimate: ModelUsageEstimate, module: ModelUsageModule,
                                   contour: IntelligenceContour, limits: ModelBudgetLimits,
+                                  moduleLimits: ModelModuleBudgetLimits? = nil,
                                   at: Date = Date()) throws -> ModelBudgetTicket {
         guard at.timeIntervalSinceReferenceDate.isFinite, estimate.total != nil,
-              limits.daily.valid, limits.monthly.valid else { throw ModelBudgetError.invalid }
+              limits.daily.valid, limits.monthly.valid,
+              moduleLimits?.valid ?? true else { throw ModelBudgetError.invalid }
         guard let cost = estimate.price.ceilingMicros(input: estimate.inputBound,
                                                        output: estimate.outputBound)
         else { throw ModelBudgetError.unknownPrice }
@@ -196,6 +232,15 @@ package struct ModelBudgetLedger: Codable, Equatable, Sendable {
               Self.permits(totals(contour: contour, at: at, monthly: true),
                            estimate: estimate, cost: cost, cap: limits.monthly)
         else { throw ModelBudgetError.exhausted }
+        // Both limits consume the very same reservation, not two ledger
+        // entries. Check the trusted current module totals before appending.
+        if let moduleLimits {
+            guard Self.permits(totals(contour: contour, module: module, at: at),
+                               estimate: estimate, cost: cost, cap: moduleLimits.daily.asBudgetCap),
+                  Self.permits(totals(contour: contour, module: module, at: at, monthly: true),
+                               estimate: estimate, cost: cost, cap: moduleLimits.monthly.asBudgetCap)
+            else { throw ModelBudgetError.exhausted }
+        }
         let ticket = ModelBudgetTicket()
         entries.append(.init(ticket: ticket, reservedAt: at, contour: contour, module: module,
                              estimate: estimate, reservedMicros: cost, actual: nil))
@@ -211,6 +256,23 @@ package struct ModelBudgetLedger: Codable, Equatable, Sendable {
         else { throw ModelBudgetError.invalidTicket }
         guard entries[index].actual == nil else { throw ModelBudgetError.alreadyFinished }
         entries[index].actual = usage
+    }
+
+    // The enforcing OpenRouter profile state never persists a paid estimate
+    // or a module assigned to the wrong contour. General ledger educational
+    // tests may still exercise explicit paid pricing in standalone instances.
+    var validFreeProfile: Bool {
+        entries.allSatisfy {
+            $0.estimate.price == .free &&
+                ($0.contour == .engineering) == ($0.module == .engineering)
+        }
+    }
+    var hasPositiveReportedCost: Bool {
+        entries.contains { ($0.actual?.costMicros ?? 0) > 0 }
+    }
+    func hasUsableCapacity(at: Date) -> Bool {
+        at.timeIntervalSinceReferenceDate.isFinite && entries.count < 100_000 &&
+            (entries.last.map { at >= $0.reservedAt } ?? true)
     }
 
     private enum CodingKeys: String, CodingKey { case entries }

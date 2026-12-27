@@ -90,6 +90,8 @@ import SwiftUI
             Divider()
             summary("Сегодня", monthly: false)
             summary("Этот месяц", monthly: true)
+            Divider()
+            ModelModuleBudgetSettingsView(workspace: workspace, contour: contour)
             if workspace.modelBudgetState.unexpectedCost {
                 Label("Обнаружена неожиданная стоимость. Облачные запросы этого профиля заблокированы.",
                       systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)

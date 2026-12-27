@@ -70,4 +70,20 @@ struct ModelRoutingAdvisorTests {
         #expect(ModelRoutingAdvisor.preview(plan(), inventory: inventory, budget: nil).cloudStatus == .noBudget)
         #expect(ModelRoutingAdvisor.preview(plan(), inventory: inventory + [inventory[0]], budget: budget).item == nil)
     }
+    @Test func modulePreviewMatchesTrustedDispatchRatherThanPromptTopic() throws {
+        let catalog = [row("free", local: false, capabilities: [.text, .streaming, .code, .tools])]
+        var budget = ModelBudgetState()
+        try budget.setModuleLimits(.init(daily: .init(requests: 0)), contour: .personal,
+                                   module: .planning, expected: nil)
+        #expect(ModelRoutingAdvisor.preview(plan(workload: .planning), inventory: catalog,
+            budget: budget).item?.candidate.id.model == "free")
+        #expect(ModelRoutingAdvisor.preview(plan(workload: .planning, capability: .toolProposal),
+            inventory: catalog, budget: budget).cloudStatus == .budgetDenied)
+        try budget.setModuleLimits(.init(daily: .init(requests: 0)), contour: .personal,
+                                   module: .chat, expected: nil)
+        #expect(ModelRoutingAdvisor.preview(plan(workload: .planning),
+            inventory: catalog, budget: budget).cloudStatus == .budgetDenied)
+        #expect(budget.ledger.totals(contour: .personal, at: Date()).requests == 0)
+    }
+
 }

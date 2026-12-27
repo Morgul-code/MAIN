@@ -87,7 +87,7 @@ package enum ModelRoutingAdvisor {
         else if var copy = budget, valid {
             // Simulate only on a discarded value copy; owner journal unchanged.
             let module: ModelUsageModule = plan.contour == .engineering ? .engineering :
-                (plan.workload == .planning || plan.capability == .toolProposal) ? .planning : .chat
+                plan.capability == .toolProposal ? .planning : .chat
             let estimate = ModelUsageEstimate(inputBound: plan.inputTokens, outputBound: plan.outputTokens, price: .free)
             cloud = (try? copy.reserve(estimate: estimate, module: module, contour: plan.contour, at: at)) == nil
                 ? .budgetDenied : .available

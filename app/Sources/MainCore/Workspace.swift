@@ -473,6 +473,17 @@ private struct Replica: Codable {
         try persist(copy, committingModelBudget: true)
     }
 
+    package func setModelModuleBudgetLimits(_ limits: ModelModuleBudgetLimits?,
+                                            contour: IntelligenceContour, module: ModelUsageModule,
+                                            expected: ModelModuleBudgetLimits?) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        var state = modelBudgetState
+        try state.setModuleLimits(limits, contour: contour, module: module, expected: expected)
+        copy.modelBudgetState = state
+        try persist(copy, committingModelBudget: true)
+    }
+
     package func reserveModelCall(estimate: ModelUsageEstimate, module: ModelUsageModule,
                                   contour: IntelligenceContour) throws -> ModelBudgetTicket {
         guard !busy, approval == nil else { throw DomainError.pending }
