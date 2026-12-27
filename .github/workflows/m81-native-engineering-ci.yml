@@ -1,0 +1,46 @@
+name: MAIN M8.1 native engineering interface
+on:
+  push:
+    branches: [dot/m81-native-engineering-ci]
+permissions:
+  contents: read
+jobs:
+  macos-audit:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 4b716b8f6c448b0190b3972fb7d885c13ce39b18
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pinned candidate and interpreter
+        run: |
+          test "$(git rev-parse HEAD)" = "4b716b8f6c448b0190b3972fb7d885c13ce39b18"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 27.2"
+          test -x /usr/bin/sandbox-exec
+          test -x /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
+          swift --version
+      - name: Privacy checks
+        run: python3 -B scripts/check_privacy.py
+      - name: Native coordinator and engine tests
+        run: scripts/test.sh --no-parallel --filter 'EngineeringAgentCoordinatorTests|EngineeringAgentTests'
+      - name: CLI compatibility and exact patch lifecycle
+        run: |
+          swift build --product MAINEngineer
+          python3 -B scripts/check_engineering_m8.py
+      - name: Signed native release build
+        run: scripts/build.sh
+      - name: Synthetic native sheet and narrow wide screenshots
+        timeout-minutes: 3
+        run: MAIN.app/Contents/MacOS/MAIN --check-m81
+      - name: Store synthetic UI screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m81-native-screens
+          path: artifacts/m81/*.png
+          if-no-files-found: warn
