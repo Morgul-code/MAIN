@@ -368,4 +368,24 @@ import Testing
         #expect(blocked.end == .permissionDenied && denied.executed.isEmpty)
     }
 
+    @Test func modelOrderedPacketStrictlyParsesActionsAndRejectsAuthorityExpansion() throws {
+        let goal = "Создай проект Керамика и разбей его на шаги"
+        let raw = #"[{"tool":"create_project","title":"Керамика"},{"tool":"add_project_step","title":"Керамика","value":"Обжиг"},{"tool":"create_task","title":"Эскиз"}]"#
+        let plan = try AgentOrderedPlan.modelPlan(raw, goal: goal)
+        #expect(plan.actions == [.createProject(title: "Керамика"), .addProjectStep(projectTitle: "Керамика", stepTitle: "Обжиг"), .createTask(title: "Эскиз")])
+        #expect(AgentOrderedPlan.modelGoal("спланируй пакет: " + goal) == goal)
+        #expect(AgentOrderedPlan.modelGoal("спланируй пакет: ") == nil)
+        #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.modelPlan(raw, goal: "Разбей обучение на задачи") }
+        for invalid in [
+            #"["Эскиз","Обжиг"]"#,
+            #"[{"tool":"create_task","title":"Эскиз","title":"Подмена"},{"tool":"create_task","title":"Обжиг"}]"#,
+            #"[{"tool":"create_task","title":"Эскиз","deadline":"Завтра"},{"tool":"create_task","title":"Обжиг"}]"#,
+            #"[{"tool":"add_project_step","title":"Чужой проект","value":"Обжиг"},{"tool":"create_task","title":"Эскиз"}]"#,
+            #"[{"tool":"create_project","title":"Керамика"},{"tool":"add_project_step","title":"Чужой проект","value":"Обжиг"}]"#,
+            #"[{"tool":"create_task","title":"Эскиз"},{"tool":"read_memory","query":"секрет"}]"#,
+            #"[{"tool":"create_task","title":"Эскиз"},{"tool":"create_task","title":"эскиз"}]"#,
+            #"[{"tool":"create_task","title":"Эскиз"}]"#
+        ] { #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.modelPlan(invalid, goal: goal) } }
+    }
+
 }

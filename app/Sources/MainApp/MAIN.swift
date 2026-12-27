@@ -95,6 +95,7 @@ import MainDomain
         didSet {
             openRouter.bindBudget(to: workspace)
             if oldValue !== workspace {
+                agentOrderedCheckpoint = nil
                 chat.discardReviewedContext()
                 resetProviderUsageTelemetry()
                 engineeringReviewSession = nil

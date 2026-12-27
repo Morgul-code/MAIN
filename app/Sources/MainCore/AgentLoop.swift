@@ -798,6 +798,73 @@ package struct AgentOrderedPlan: Sendable {
         _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: tools, maxSteps: actions.count, orderedActions: actions)
         return .init(actions: actions)
     }
+    package static let modelInstructions = """
+        Ты локальный планировщик MAIN. Разбей цель владельца на 2–6 небольших проверяемых локальных действий.
+        Верни только JSON-массив объектов {"tool":"create_task","title":"…"}.
+        Только если владелец явно просит создать новый проект, можно предложить {"tool":"create_project","title":"…"},
+        затем {"tool":"add_project_step","title":"Точное название только что предложенного проекта","value":"Название шага"}.
+        Не предлагай чтение или изменение существующих записей, удаление, сроки, внешние действия, команды shell.
+        Это только предложение: каждый шаг отдельно подтверждается человеком, никаких выполненных действий не утверждай.
+        """
+    package static var modelSchema: [String: any Sendable] {
+        let properties: [String: any Sendable] = [
+            "tool": ["type": "string", "enum": ["create_task", "create_project", "add_project_step"]] as [String: any Sendable],
+            "title": ["type": "string", "maxLength": 180] as [String: any Sendable],
+            "value": ["type": "string", "maxLength": 180] as [String: any Sendable]]
+        return ["type": "array", "minItems": 2, "maxItems": 6,
+                "items": ["type": "object", "properties": properties, "required": ["tool", "title"], "additionalProperties": false] as [String: any Sendable]]
+    }
+    package static func modelGoal(_ goal: String) -> String? {
+        let prefix = "спланируй пакет:"
+        guard goal.lowercased().hasPrefix(prefix) else { return nil }
+        let value = String(goal.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...1200).contains(value.count), AgentLoopContract.safeText(value, max: 1200, bytes: 8000, allowNewlines: true) else { return nil }
+        return value
+    }
+
+    /// Accept strict JSON objects with exact fields. Reject malformed or
+    /// duplicate-key output as a whole; never re-feed it to the agent.
+    package static func modelPlan(_ raw: String, goal: String) throws -> Self {
+        guard raw.utf8.count <= 8192, AgentLoopContract.safeText(goal, max: 1200, bytes: 8000, allowNewlines: true) else { throw AgentLoopIssue.invalidGoal }
+        let bytes = Array(raw.utf8); var offset = 0
+        func skip() { while offset < bytes.count && [9, 10, 13, 32].contains(bytes[offset]) { offset += 1 } }
+        skip(); guard offset < bytes.count, bytes[offset] == 91 else { throw AgentLoopIssue.invalidAction }; offset += 1
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal, tools: [.createTask, .createProject, .addProjectStep])
+        let explicitProject = goal.range(of: #"(?i)\b(?:создай|создать|добавь|заведи|организуй)\s+(?:новый\s+|мне\s+)?проект\b"#, options: .regularExpression) != nil
+        var actions: [AgentLoopAction] = [], project: String?
+        while true {
+            skip(); guard offset < bytes.count, bytes[offset] == 123, actions.count < 6 else { throw AgentLoopIssue.invalidAction }
+            let start = offset; offset += 1; var quoted = false
+            while offset < bytes.count {
+                if quoted && bytes[offset] == 92 { offset += 2; continue }
+                if bytes[offset] == 34 { quoted.toggle() }
+                else if !quoted && bytes[offset] == 125 { break }
+                else if !quoted && [123, 91, 93].contains(bytes[offset]) { throw AgentLoopIssue.invalidAction }
+                offset += 1
+            }
+            guard offset < bytes.count, !quoted, bytes[offset] == 125 else { throw AgentLoopIssue.invalidAction }
+            offset += 1
+            let action = try AgentLoopContract.parse(String(decoding: bytes[start..<offset], as: UTF8.self), request: request)
+            switch action {
+            case .createTask: break
+            case .createProject(let title):
+                guard explicitProject, project == nil else { throw AgentLoopIssue.invalidAction }
+                project = title
+            case .addProjectStep(let title, _):
+                guard title == project else { throw AgentLoopIssue.invalidAction }
+            default: throw AgentLoopIssue.invalidAction
+            }
+            actions.append(action)
+            skip(); guard offset < bytes.count else { throw AgentLoopIssue.invalidAction }
+            if bytes[offset] == 93 { offset += 1; skip(); break }
+            guard bytes[offset] == 44 else { throw AgentLoopIssue.invalidAction }; offset += 1
+        }
+        guard offset == bytes.count, (2...6).contains(actions.count) else { throw AgentLoopIssue.invalidAction }
+        _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: Set(actions.map(\.tool)),
+                                 maxSteps: actions.count, orderedActions: actions)
+        return .init(actions: actions)
+    }
+
     package var summary: String {
         actions.enumerated().map { "\($0.offset + 1). \($0.element.tool.label): \($0.element.argument ?? "")" }.joined(separator: "\n")
     }
