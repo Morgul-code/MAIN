@@ -6,7 +6,7 @@ import SwiftUI
     /// Pending tickets are invalidated; a late completion cannot enter the
     /// next profile's session-only display.
     func resetProviderUsageTelemetry() {
-        local.telemetry.reset(); gemini.telemetry.reset(); plan.telemetry.reset()
+        local.telemetry.reset(); gemini.telemetry.reset(); plan.telemetry.reset(); engineeringReviewTelemetry.reset()
     }
 }
 
@@ -70,6 +70,7 @@ import SwiftUI
             ProviderUsageSummaryView(telemetry: main.local.telemetry)
             ProviderUsageSummaryView(telemetry: main.gemini.telemetry)
             ProviderUsageSummaryView(telemetry: main.plan.telemetry)
+            ProviderUsageSummaryView(telemetry: main.engineeringReviewTelemetry)
             Text("Показаны только фактически сообщённые токены. Gemini может отдельно сообщить выходные и reasoning-токены; ChatGPT включает reasoning в output. Не суммируй эти категории повторно. Неизвестные значения и облачные денежные расходы не подменяются нулями. Это диагностика, не автоматическое ограничение Gemini или ChatGPT.")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(12)

@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import MainCore
+import MainDomain
 
 /// Standalone local import sheet; the library shell supplies the entry point.
 struct MemoryImportView: View {
@@ -13,6 +14,19 @@ struct MemoryImportView: View {
     @State private var loading = false
     @State private var message: String?
     @State private var confirming = false
+    @State private var filter = ""
+    @State private var category: MemoryCategory?
+    @State private var importTask: Task<Void, Never>?
+    @State private var importTicket = UUID()
+
+    private var allowed: Bool { !space.networked && !space.busy && space.grants.memory }
+    private var visible: [MemoryImportCandidate] {
+        MemoryImport.matching(preview?.candidates ?? [], query: filter, category: category, blocked: space.grants.blockedWrites)
+    }
+    private var selectedAllowed: [MemoryImportCandidate] {
+        MemoryImport.matching(preview?.candidates ?? [], query: "", category: nil, blocked: space.grants.blockedWrites)
+            .filter { selected.contains($0.id) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -27,7 +41,7 @@ struct MemoryImportView: View {
                     .buttonStyle(.plain).accessibilityLabel("Закрыть").keyboardShortcut(.cancelAction)
             }
             HStack {
-                Button("Открыть conversations.json…") { fileOpen = true }.disabled(loading)
+                Button("Открыть JSON экспорта…") { fileOpen = true }.disabled(loading)
                 Link("Как выгрузить ChatGPT", destination: URL(string: "https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data")!)
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
@@ -43,16 +57,31 @@ struct MemoryImportView: View {
                     catch { message = Client.describe(error) }
                 }.disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
                 Spacer()
-                if let preview { Text("\(preview.candidates.count) кандидатов · \(selected.count) выбрано").font(.callout) }
+                if let preview { Text("\(preview.candidates.count) кандидатов · \(selectedAllowed.count) выбрано").font(.callout) }
             }
             if let preview {
                 Text("Проверено: \(preview.examined) · пропущено: \(preview.skipped) · повторы: \(preview.duplicates) · сверх лимита: \(preview.beyondLimit)")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Старые сведения могут быть неактуальны. Отметьте только то, что хотите сохранить; ничего не перезаписывается.")
                     .font(.callout)
+                HStack {
+                    TextField("Поиск по найденным фактам", text: $filter).textFieldStyle(.roundedBorder)
+                    Picker("Категория", selection: $category) {
+                        Text("Все").tag(nil as MemoryCategory?)
+                        ForEach(MemoryCategory.allCases, id: \.self) { value in Text(value.rawValue).tag(Optional(value)) }
+                    }.frame(maxWidth: 200)
+                }
+                HStack {
+                    Button("Выбрать видимые (\(visible.count))") { selected.formUnion(visible.map(\.id)) }
+                        .disabled(visible.isEmpty || !allowed)
+                    Button("Снять видимые") { selected.subtract(visible.map(\.id)) }
+                        .disabled(visible.isEmpty)
+                    Spacer()
+                    Text("Показано \(visible.count) из \(preview.candidates.count)").font(.caption).foregroundStyle(Theme.secondary)
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(preview.candidates) { entry in
+                        ForEach(visible) { entry in
                             Toggle(isOn: Binding(get: { selected.contains(entry.id) }, set: {
                                 if $0 { selected.insert(entry.id) } else { selected.remove(entry.id) }
                             })) {
@@ -72,45 +101,67 @@ struct MemoryImportView: View {
                 HStack {
                     Button("Снять выбор") { selected.removeAll() }
                     Spacer()
-                    Button("Сохранить выбранные (\(selected.count))") { confirming = true }
-                        .buttonStyle(.borderedProminent).disabled(selected.isEmpty || loading || space.busy || space.networked)
+                    Button("Сохранить выбранные (\(selectedAllowed.count))") { confirming = true }
+                        .buttonStyle(.borderedProminent).disabled(selectedAllowed.isEmpty || loading || !allowed)
                 }
             } else {
                 Spacer()
-                Text("Выберите извлечённый из ZIP файл conversations.json или отдельный пронумерованный JSON экспорта. До 64 МБ на файл. Вложения и ответы ассистента не импортируются.")
+                Text("Выберите до четырёх извлечённых из ZIP JSON-файлов conversations. До 64 МБ на файл и 128 МБ суммарно. Вложения и ответы ассистента не импортируются.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if let message { Text(verbatim: message).font(.callout).foregroundStyle(.secondary) }
         }
         .padding(24).frame(minWidth: 650, idealWidth: 760, minHeight: 540, idealHeight: 650)
-        .fileImporter(isPresented: $fileOpen, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $fileOpen, allowedContentTypes: [.json], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url):
+            case .success(let urls):
+                guard (1...4).contains(urls.count), !loading else {
+                    message = "Выбери от одного до четырёх JSON-файлов."
+                    return
+                }
                 loading = true
                 preview = nil
                 selected.removeAll()
                 message = nil
-                Task {
+                importTicket = UUID()
+                let ticket = importTicket
+                importTask = Task {
+                    defer { if importTicket == ticket { loading = false; importTask = nil } }
                     do {
-                        let found = try await Task.detached(priority: .userInitiated) {
-                            let accessed = url.startAccessingSecurityScopedResource()
-                            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                            let file = try FileHandle(forReadingFrom: url)
-                            defer { try? file.close() }
-                            let data = try file.read(upToCount: MemoryImport.byteLimit + 1) ?? Data()
-                            return try MemoryImport.conversations(data)
-                        }.value
-                        if !Task.isCancelled { show(found) }
-                    } catch { message = Client.describe(error) }
-                    loading = false
+                        let worker = Task.detached(priority: .userInitiated) {
+                            var previews: [MemoryImportPreview] = [], total = 0
+                            for url in urls {
+                                try Task.checkCancellation()
+                                guard url.isFileURL, url.pathExtension.lowercased() == "json" else { throw DomainError.invalid }
+                                let accessed = url.startAccessingSecurityScopedResource()
+                                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                                let file = try FileHandle(forReadingFrom: url)
+                                defer { try? file.close() }
+                                var data = Data()
+                                while true {
+                                    try Task.checkCancellation()
+                                    let piece = try file.read(upToCount: 65_536) ?? Data()
+                                    if piece.isEmpty { break }
+                                    guard data.count <= MemoryImport.byteLimit - piece.count,
+                                          total <= 2 * MemoryImport.byteLimit - piece.count else { throw DomainError.limit }
+                                    data.append(piece); total += piece.count
+                                }
+                                previews.append(try MemoryImport.conversations(data))
+                            }
+                            return try MemoryImport.combine(previews)
+                        }
+                        let found = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                        if !Task.isCancelled, importTicket == ticket { show(found) }
+                    } catch { if !Task.isCancelled, importTicket == ticket { message = Client.describe(error) } }
                 }
             case .failure(let error): message = Client.describe(error)
             }
         }
-        .confirmationDialog("Сохранить \(selected.count) записей только на Mac?", isPresented: $confirming, titleVisibility: .visible) {
+        .onDisappear { importTicket = UUID(); importTask?.cancel(); importTask = nil; loading = false }
+        .confirmationDialog("Сохранить \(selectedAllowed.count) записей только на Mac?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Сохранить") {
                 do {
-                    let result = try space.importMemory(preview?.candidates.filter { selected.contains($0.id) } ?? [])
+                    let result = try space.importMemory(selectedAllowed)
                     message = "Сохранено: \(result.saved). Уже существовало: \(result.duplicates)."
                     preview = nil
                     selected.removeAll()
@@ -123,6 +174,7 @@ struct MemoryImportView: View {
 
     private func show(_ value: MemoryImportPreview) {
         preview = value
+        filter = ""; category = nil
         selected.removeAll()
         message = value.candidates.isEmpty ? "Подходящих записей не найдено. Попробуйте проверенный список фактов." : nil
     }

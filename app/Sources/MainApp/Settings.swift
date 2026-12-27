@@ -9,6 +9,7 @@ struct ProviderSettings: View {
     @State private var budgetsOpen = false
     @State private var engineeringOpen = false
     @State private var routingOpen = false
+    @State private var autoRouteOpen = false
     @State private var diagnostics = false
     @State private var geminiOpen = false
     @State private var geminiKey = ""
@@ -26,7 +27,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.13")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.14")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -122,6 +123,8 @@ struct ProviderSettings: View {
                     Button { routingOpen = true } label: { Label("Подбор модели", systemImage: "point.3.filled.connected.trianglepath.dotted") }
                     Button { engineeringOpen = true } label: { Label("Инженерный контур", systemImage: "hammer") }
                 }.buttonStyle(PlanActionStyle()).disabled(main.locked)
+                Button { autoRouteOpen = true } label: { Label("Умный выбор для нового диалога", systemImage: "sparkles") }
+                    .buttonStyle(PlanActionStyle()).disabled(main.locked)
                 AgentChatPermissions(space: space, main: main)
             }
             Text("Поиск по смыслу выполняется на Mac. Если доступна EmbeddingGemma, она обрабатывает запрос и записи с разрешением на локальный контекст. Для ChatGPT дополнительно требуется доступ текущей регистрации.")
@@ -194,7 +197,7 @@ struct ProviderSettings: View {
                 }.padding()
                 if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
                     TabView {
-                        EngineeringReadInspectorView(space: space, confidential: main.confidential)
+                        EngineeringReadInspectorView(space: space, confidential: main.confidential, reviewer: main.engineeringReviewer, selectedModel: { main.local.model })
                             .tabItem { Label("Локальный обзор", systemImage: "folder") }
                         EngineeringDashboardView(space: space, confidential: main.confidential)
                             .tabItem { Label("Симуляция поручений", systemImage: "hammer") }
@@ -205,6 +208,9 @@ struct ProviderSettings: View {
         .sheet(isPresented: $routingOpen) {
             ModelRoutingAdvisorView(main: main, close: { routingOpen = false })
         }
+        .sheet(isPresented: $autoRouteOpen) {
+            ModelAutoRouteDraftView(main: main, close: { autoRouteOpen = false })
+        }
         .sheet(isPresented: $geminiOpen) { GeminiProbeView(main: main) }
         .alert("Очистить текущий диалог?", isPresented: Binding(
             get: { main.pendingMode != nil }, set: { if !$0 { main.pendingMode = nil } }
@@ -212,7 +218,7 @@ struct ProviderSettings: View {
             Button("Отмена", role: .cancel) {}
             Button("Переключить", role: .destructive) { main.apply(choice, remember: !main.pendingTemporary) }
         } message: { _ in
-            Text("Переписка и черновик не переносятся между провайдерами.")
+            Text("Переписка и незаписанные временные черновики не переносятся между провайдерами. Сохранённые диалоги останутся в истории.")
         }
         .alert("Вы используете план ChatGPT", isPresented: Binding(
             get: { plan.showWelcome }, set: { if !$0 { plan.dismissWelcome() } }

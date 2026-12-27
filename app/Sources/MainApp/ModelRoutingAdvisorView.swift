@@ -21,7 +21,7 @@ import SwiftUI
     /// permission change, agent launch, or paid route is performed here.
     func applyModelRoute(_ plan: ModelRoutePlan, expected: ModelRouteIdentity) throws {
         guard plan.contour == .personal, !locked, !panel.editing,
-              !chat.hasDraft, chat.exchanges.isEmpty, temporaryArchive.isEmpty else { throw Failure.denied }
+              !chat.hasDraft, chat.exchanges.isEmpty, !hasParkedConversations else { throw Failure.denied }
         let current = previewModelRoute(plan)
         guard let route = current.item?.candidate, route.id == expected else { throw Failure.denied }
         if route.isLocal {
@@ -150,7 +150,7 @@ import SwiftUI
                                 try main.applyModelRoute(plan, expected: item.candidate.id)
                                 close()
                             } catch { notice = "Выбор не подтверждён: рекомендация устарела, чат занят или настройки недоступны. Генерация не запускалась." }
-                        }.disabled(main.locked || main.chat.hasDraft || !main.chat.exchanges.isEmpty || !main.temporaryArchive.isEmpty)
+                        }.disabled(main.locked || main.chat.hasDraft || !main.chat.exchanges.isEmpty || main.hasParkedConversations)
                         Text("Переключение доступно только без текущих сообщений, черновика и временно отложенных чатов. Советник не переносит историю. Смена модели использует обычный механизм MAIN.")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
