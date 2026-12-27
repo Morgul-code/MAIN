@@ -17,7 +17,7 @@ enum AttachmentSource: Sendable {
 
 @MainActor extension Client {
     func chooseFiles() {
-        guard !locked else { return }
+        guard chat.reviewedContextDraft == nil, !locked else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.resolvesAliases = false
@@ -34,7 +34,7 @@ enum AttachmentSource: Sendable {
     func pasteFiles(_ pasteboard: NSPasteboard) -> Bool {
         guard let items = pasteboard.pasteboardItems, !items.isEmpty,
               items.contains(where: { $0.types.contains { [.fileURL, .png, .tiff].contains($0) } }) else { return false }
-        guard !locked else { return true }
+        guard chat.reviewedContextDraft == nil, !locked else { return true }
         guard items.count + chat.attachments.count <= Attachment.countLimit else {
             actionMessage = AttachmentIssue.limit.rawValue
             return true
@@ -53,7 +53,7 @@ enum AttachmentSource: Sendable {
     }
 
     func dropFiles(_ providers: [NSItemProvider]) -> Bool {
-        guard !locked, !providers.isEmpty else { return false }
+        guard chat.reviewedContextDraft == nil, !locked, !providers.isEmpty else { return false }
         importFiles(count: providers.count) { index in
             let provider = providers[index]
             let isFile = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
@@ -72,7 +72,7 @@ enum AttachmentSource: Sendable {
     }
 
     func importFiles(count: Int, source: @escaping @MainActor (Int) async throws -> AttachmentSource) {
-        guard !locked, count > 0 else { return }
+        guard chat.reviewedContextDraft == nil, !locked, count > 0 else { return }
         guard count + chat.attachments.count <= Attachment.countLimit else {
             actionMessage = AttachmentIssue.limit.rawValue
             return

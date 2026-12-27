@@ -95,6 +95,7 @@ import MainDomain
         didSet {
             openRouter.bindBudget(to: workspace)
             if oldValue !== workspace {
+                chat.discardReviewedContext()
                 resetProviderUsageTelemetry()
                 engineeringReviewSession = nil
             }
@@ -145,7 +146,7 @@ import MainDomain
     var pendingPrompt: String?
     let gmailSession = GmailSession()
     var confidential = false {
-        didSet { if confidential { gmailSession.clear() } }
+        didSet { if confidential { gmailSession.clear(); chat.discardReviewedContext() } }
     }
     var fallback: String?
     var memoryIssue: String?
@@ -590,6 +591,7 @@ import MainDomain
     /// partial answer and no new input, switch to local and preserve the
     /// exact draft; the owner may resend locally. Partial replies stay visible.
     func switchFromOpenRouterToLocal(reason: String) {
+        guard chat.reviewedContextDraft == nil else { return }
         guard mode == .openrouter, !locked, !confidential else { return }
         let draft = chat.draft
         guard chat.attachments.isEmpty else { return }

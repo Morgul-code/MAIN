@@ -132,7 +132,7 @@ enum VoiceError: String, Error {
     }
 
     func begin(in chat: Dialogue, conversationMode: Bool = false, reviewBeforeSend: Bool = false) {
-        guard microphoneEnabled, !capturing else { return }
+        guard chat.reviewedContextDraft == nil, microphoneEnabled, !capturing else { return }
         let prefix = reviewBeforeSend ? interruptionPrefix : nil
         stop()
         chat.stop()

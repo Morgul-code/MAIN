@@ -9,6 +9,7 @@ struct Content: View {
     @FocusState private var focused: Bool
     @State private var copied = false
     @State private var workPair = DualChatPair()
+    @State private var reviewedContextOpen = false
     private var chat: Dialogue { main.chat }
     private var status: Capabilities { chat.provider.capabilities }
 
@@ -42,6 +43,11 @@ struct Content: View {
                 dismissWindow(id: "main")
             }
             Button("Продолжить работу", role: .cancel) {}
+        }
+        .sheet(isPresented: $reviewedContextOpen) {
+            if let space = main.workspace, let scope = chat.reviewedContextScope(profile: space.navigationIdentity) {
+                ReviewedContextView(main: main, space: space, scope: scope)
+            }
         }
         .sheet(isPresented: $main.commandHelpOpen) { CommandHelpView() }
         .sheet(isPresented: $main.commandPaletteOpen) { CommandPaletteView(main: main) }
@@ -144,7 +150,22 @@ struct Content: View {
                         .buttonStyle(.plain).help("Скрыть")
                 }.foregroundStyle(Theme.warning).padding(.horizontal, 22)
             }
-            composer
+            if let staged = chat.reviewedContextDraft {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Проверенный контекст · " + staged.scope.mode.rawValue + " · " + staged.scope.model, systemImage: "lock.shield")
+                        .font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                    ScrollView {
+                        Text(verbatim: staged.payload).font(.callout.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 140)
+                    HStack {
+                        Button("Удалить черновик") { chat.discardReviewedContext() }
+                        Spacer()
+                        Button("Отправить проверенный текст") { send() }.buttonStyle(.borderedProminent)
+                            .disabled(!main.canSubmit)
+                    }
+                }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 18).padding(.bottom, 18)
+            } else { composer }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { CyberBackdrop() }
@@ -494,6 +515,14 @@ struct Content: View {
             } else if !chat.attachments.isEmpty {
                 Text("После отправки · " + main.mode.rawValue + " · изображения и текст документов")
                     .font(.caption).foregroundStyle(Theme.accent)
+            }
+            if !main.locked, !main.confidential, !main.inLab, !chat.hasDraft, chat.exchanges.isEmpty,
+               !main.voice.conversational, let space = main.workspace,
+               chat.reviewedContextScope(profile: space.navigationIdentity) != nil {
+                Button { reviewedContextOpen = true } label: {
+                    Label("Подготовить контекст", systemImage: "text.badge.checkmark")
+                }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .help("Ручная проверка контекста нового облачного чата · без отправки")
             }
             HStack(alignment: .bottom, spacing: 9) {
                 Button { main.agentChatArmed.toggle() } label: {

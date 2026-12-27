@@ -36,7 +36,7 @@ package extension Record {
     }
 }
 ''')
-    for name in ('RussianInflection', 'SearchTerms', 'MemoryRanker', 'EvidenceSufficiency', 'OperationStatus', 'UsableEvidence', 'SourceClaimIndex', 'WeekReview', 'FocusSession', 'PlanLoad', 'ModuleReview', 'GoalReview', 'TaskTriage', 'ModelRouting', 'ModelBudgetLedger', 'ModelUsageTelemetry'):
+    for name in ('RussianInflection', 'SearchTerms', 'MemoryRanker', 'EvidenceSufficiency', 'OperationStatus', 'UsableEvidence', 'SourceClaimIndex', 'WeekReview', 'FocusSession', 'PlanLoad', 'ModuleReview', 'GoalReview', 'TaskTriage', 'ModelRouting', 'ModelBudgetLedger', 'ModelUsageTelemetry', 'ReviewedContextHandoff', 'EngineeringReadPolicy'):
         shutil.copyfile(CORE / (name + '.swift'), work / 'core' / (name + '.swift'))
     # Deliberately exclude platform-bound provider and command routing. Keep the
     # actual authorization rules and selection implementation; not a security test.
