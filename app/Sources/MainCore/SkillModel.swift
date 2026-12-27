@@ -20,7 +20,7 @@ struct Lesson {
             let input = tokens(text)
             guard input.count == tokens(expected).count,
                   input.allSatisfy({ Int($0) != nil }) else { return nil }
-            return input == tokens(expected)
+            return input.compactMap(Int.init) == tokens(expected).compactMap(Int.init)
         }
     }
 }
@@ -96,10 +96,10 @@ struct SkillModel: Codable {
     }
 
     /// The caller chooses a target. Skip only confirmed material in that track.
-    mutating func practice(_ selected: Lesson, catalog: [Lesson], theory: Bool? = nil, now: Date = Date()) -> String {
+    mutating func practice(_ selected: Lesson, catalog: [Lesson], theory: Bool? = nil, recheck: Bool = false, now: Date = Date()) -> String {
         let track = catalog.filter { $0.path.first == selected.path.first }
         let start = track.firstIndex { $0.id == selected.id } ?? 0
-        guard let lesson = track.dropFirst(start).first(where: { level($0.id, now: now) != .mastered }) else {
+        guard let lesson = track.dropFirst(start).first(where: { recheck || level($0.id, now: now) != .mastered }) else {
             return "Эта часть программы освоена. Выбери новую тему или предложи более сложное задание."
         }
         let previous = skills[lesson.id]
@@ -114,6 +114,7 @@ struct SkillModel: Codable {
         focus = lesson.id
         let exercise = lesson.generate(pending.variant)
         let instruction = switch level {
+        case .mastered: "Перепроверка по запросу"
         case .unknown: "Короткая проверка уровня"
         case .stale, .conflict: "Перепроверка · " + level.rawValue
         default: "Практика · " + level.rawValue

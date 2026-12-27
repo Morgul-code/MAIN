@@ -680,7 +680,18 @@ struct LocalTaskNavigation {
                         let dialogue = chat.conversationID
                         let selected = local.model
                         let version = workspace.generation
-                        let loop = Intelligence(space: workspace, local: local, chatID: dialogue, appActions: true, confirmResume: { goal in
+                        let web = IntelligenceSearch(current: {
+                            current() && !self.workPairOpen && !self.panel.editing && !self.integrations.busy
+                        }, confirm: { preview in
+                            let alert = NSAlert()
+                            alert.messageText = "Отправить один публичный запрос?"
+                            alert.informativeText = preview.mode.title + " · без оплаты, один запрос. Результаты получит локальная модель в этом чате. Проверь текст на личные данные.\n\n" + preview.query.text
+                            alert.addButton(withTitle: "Отмена")
+                            alert.addButton(withTitle: "Искать")
+                            return alert.runModal() == .alertSecondButtonReturn
+                        })
+                        let loop = Intelligence(space: workspace, local: local, chatID: dialogue,
+                            registry: modelProviderRegistry, search: web, appActions: true, confirmResume: { goal in
                             let alert = NSAlert()
                             alert.messageText = "Продолжить поручение из другого чата?"
                             alert.informativeText = goal

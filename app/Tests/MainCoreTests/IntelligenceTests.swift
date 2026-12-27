@@ -105,7 +105,7 @@ extension IntelligenceTests {
                              "Продолжим моё обучение с того места, где остановились",
                              "Дай следующее упражнение по JavaScript"].enumerated() {
             let space = try Workspace(directory: folder, keys: keys, server: M9Offline())
-            let agent = Intelligence(space: space, local: local, chatID: UUID(), appActions: true, current: { true })
+            let agent = Intelligence(space: space, local: local, chatID: UUID(), search: .init { _ in false }, appActions: true, current: { true })
             let response = try await agent.respond(goal)
             print("LIVE P1",index,response?.trace ?? [],response?.text ?? "chat")
             let item = try #require(try space.intelligenceState().study?.pending)
@@ -130,7 +130,7 @@ extension IntelligenceTests {
         let actual = try space.agentChatRead(.today, confidential: false, includePriority: true)
         #expect(actual.lines[1].contains("Низкий"))
         let local = LocalProvider()
-        let agent = Intelligence(space: space, local: local, chatID: UUID(), appActions: true, current: { true })
+        let agent = Intelligence(space: space, local: local, chatID: UUID(), search: .init { _ in false }, appActions: true, current: { true })
         for (question,expected) in [
             ("Из сегодняшнего списка выбери дело с самым высоким приоритетом, независимо от срока", "Отнести договор"),
             ("А что из моих дел имеет самый низкий приоритет?", "Проверить накладную")
@@ -239,7 +239,7 @@ extension IntelligenceTests {
             let approval = try space.propose(Mutation(.createTask,data:future))
             _ = try await space.confirm(approval)
             let local = LocalProvider()
-            let agent = Intelligence(space: space, local: local, chatID: UUID(), appActions: true, current: { true })
+            let agent = Intelligence(space: space, local: local, chatID: UUID(), search: .init { _ in false }, appActions: true, current: { true })
             let start = Date()
             do {
                 let r = try await agent.respond(prompt)
@@ -249,9 +249,9 @@ extension IntelligenceTests {
                 switch i {
                 case 0: ok = r?.verified == true && r?.text.hasPrefix("Отнести договор") == true
                 case 1,3: ok = r == nil
-                case 2: ok = r?.trace.last == "practice promises" && r?.exercise != nil
+                case 2: ok = r?.trace.contains("mentor") == true && r?.exercise != nil && (try? space.intelligenceState().study?.pending?.topic) == "promises"
                 case 4: ok = r?.request == .rename("Полярная станция")
-                case 5: ok = r?.trace.last == "practice algebra" && r?.exercise != nil
+                case 5: ok = r?.trace.contains("mentor") == true && r?.exercise != nil && (try? space.intelligenceState().study?.pending?.topic) == "algebra"
                 case 6: ok = r?.trace.first == "read_projects" && r?.verified == true && r?.text.hasPrefix("Отнести договор") == true
                 case 7: ok = r?.request == .save
                 case 8: ok = r?.request == .newChat
@@ -262,5 +262,120 @@ extension IntelligenceTests {
                 Issue.record("eval case \(i) failed \(error)")
             }
         }
+    }
+}
+
+@MainActor private final class ScriptModel: Transport {
+    var replies: [String]
+    var payloads = [String]()
+    init(_ replies: [String]) { self.replies = replies }
+    func fetch(_ request: URLRequest) async throws -> Reply {
+        if request.url?.path == "/api/tags" {
+            return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+                "models": [["name": LocalProvider.Model.compact.rawValue, "digest": LocalProvider.Model.compact.digest]]
+            ]))
+        }
+        guard request.url?.path == "/api/chat", !replies.isEmpty, let body = request.httpBody else { throw Failure.denied }
+        payloads.append(String(decoding: body, as: UTF8.self))
+        return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+            "message": ["content":replies.removeFirst()], "done":true, "done_reason":"stop"
+        ]))
+    }
+    func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws { throw Failure.denied }
+}
+
+@MainActor private final class FakeSearch: PublicWebSearchTransport {
+    var requests = 0
+    func fetch(_ request: URLRequest) async throws -> PublicWebSearchReply {
+        requests += 1
+        return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+            "query":"Ocean archives", "request_id":UUID().uuidString,
+            "results":[["title":"Example","url":"https://example.org/ocean","content":"Unique evidence marker 7251"]]
+        ]))
+    }
+}
+
+extension IntelligenceTests {
+    @Test(arguments: [true,false]) func mockSearchApprovalAndFeedback(approve: Bool) async throws {
+        let spaceID = UUID()
+        let folder = URL.temporaryDirectory.appendingPathComponent(spaceID.uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let space = try Workspace(directory: folder, keys: ProfileKeys(), server: M9Offline())
+        let web = FakeSearch()
+        let prompt = ScriptModel([#"{"category":"web_search"}"#, #"{"query":"Ocean archives"}"#,
+                                  #"{"action":"select_one","value":"1","note":"данные из выдержки"}"#,
+                                  #"{"action":"accept","value":"","note":"проверено"}"#])
+        let agent = Intelligence(space: space, local: .init(endpoint: LocalProvider.origin, http: prompt),
+            chatID: spaceID, search: .init(transport: web) { approval in
+                approve && approval.destination == spaceID && approval.query.text == "Ocean archives"
+            }, current: { true })
+        let answer = try #require(try await agent.respond("Синтетическое задание"))
+        #expect(web.requests == (approve ? 1 : 0))
+        #expect(answer.verified == approve)
+        #expect(answer.text.contains("https://example.org/ocean") == approve)
+        #expect(prompt.payloads.contains { $0.contains("7251") } == approve)
+        #expect(try space.intelligenceState().jobs.isEmpty)
+    }
+
+    @Test func mockExternalActionsCannotFollowResults() async throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let space = try await seed(folder, ProfileKeys(), swap: false)
+        let web = FakeSearch()
+        let prompt = ScriptModel([#"{"category":"tasks"}"#, #"{"action":"read_tasks"}"#,
+                                  #"{"action":"web_search","value":"1","note":"transfer"}"#])
+        let agent = Intelligence(space: space, local: .init(endpoint: LocalProvider.origin, http: prompt),
+            chatID: UUID(), search: .init(transport: web) { _ in true }, current: { true })
+        await #expect(throws: AgentLoopIssue.self) { try await agent.respond("Рабочий список") }
+        #expect(web.requests == 0)
+    }
+}
+
+extension IntelligenceTests {
+    @Test func mockPlanReceiptAndInvalidation() async throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let space = try Workspace(directory: folder, keys: ProfileKeys(), server: M9Offline())
+        try space.setAgentPreferences(autoCreate: false, localContext: true)
+        var task = Draft("Проверить этюд", kind: .task)
+        task.sensitivity = .device
+        task.booking = Booking(20, start: Schedule.day(Date()).addingTimeInterval(12*3600))
+        let approval = try space.propose(Mutation(.createTask, data: task))
+        _ = try await space.confirm(approval)
+        let before = space.records
+        let prompt = ScriptModel([#"{"category":"planning"}"#,
+                                  #"{"action":"select_one","value":"all","note":""}"#,
+                                  #"{"action":"accept","value":"","note":"проверено"}"#,
+                                  #"{"category":"planning"}"#, #"{"action":"saved_plan"}"#,
+                                  #"{"action":"blocked","value":"","note":"источник изменился"}"#])
+        let agent = Intelligence(space: space, local: .init(endpoint: LocalProvider.origin, http: prompt),
+                                 chatID: UUID(), current: { true })
+        let first = try await agent.respond("Мой план")
+        #expect(first?.verified == true && first?.text.contains("Черновик сохранён") == true)
+        #expect(try space.intelligenceState().plan?.items.count == 1)
+        #expect(space.records == before)
+        var extra = Draft("Синтетическое дополнение", kind: .task)
+        extra.sensitivity = .device
+        let another = try space.propose(Mutation(.createTask, data: extra))
+        _ = try await space.confirm(another)
+        let second = try await agent.respond("Сохранённый план")
+        #expect(second?.verified == false && second?.text.contains("Проверить этюд") == false)
+    }
+
+    @Test func retestOnlyOnRequestAndNoCrossAttemptCredit() throws {
+        let catalog = StudyCatalog.lessons
+        let lesson = catalog[0]
+        var progress = SkillModel()
+        for _ in 0..<2 {
+            _ = progress.practice(lesson, catalog: catalog)
+            let pending = try #require(progress.pending)
+            _ = progress.grade(lesson.generate(pending.variant).expected, catalog: catalog)
+        }
+        #expect(progress.level(lesson.id) == .mastered)
+        _ = progress.practice(lesson, catalog: catalog, recheck: true)
+        #expect(progress.pending?.topic == lesson.id)
+        _ = progress.grade("0 0", catalog: catalog)
+        #expect(progress.level(lesson.id) == .conflict)
+        #expect(progress.skills.count == 1)
     }
 }
