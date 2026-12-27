@@ -1,7 +1,7 @@
-name: MAIN independent macOS audit
+name: MAIN synthetic blind retrieval diagnostic
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m621-blind-review]
 permissions:
   contents: read
 jobs:
@@ -17,42 +17,27 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Toolchain
-        id: toolchain
         run: |
           sw_vers
           uname -m
           xcodebuild -version
           [[ "$(xcodebuild -version | head -n 1)" == "Xcode 27.2" ]]
-          xcode-select -p
           swift --version
-      - name: Privacy checks
-        id: privacy
-        run: python3 -B scripts/check_privacy.py
-      - name: Unit and regression tests (no models or accounts)
-        id: candidate_tests
-        run: scripts/test.sh --no-parallel
-      # Independent diagnostic only: a failed test still fails the workflow.
-      - name: Release bundle and local signature
-        id: candidate_build
-        if: ${{ !cancelled() && (steps.candidate_tests.outcome == 'success' || steps.candidate_tests.outcome == 'failure') }}
-        run: scripts/build.sh
-      - name: Synthetic app restart check
-        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
-        run: scripts/check_restart.sh
-      - name: Synthetic M4.2 attachment and archive smoke
-        if: ${{ github.ref_name == 'dot/m3-m4-integration' && !cancelled() && steps.candidate_build.outcome == 'success' }}
-        timeout-minutes: 3
-        run: MAIN.app/Contents/MacOS/MAIN --check-m42
-      - name: Real isolated embedding and held-out retrieval
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
-        run: python3 -B scripts/dot_native_hybrid.py
-      - name: Baseline tests at original commit (same toolchain)
-        continue-on-error: true
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.toolchain.outcome == 'success' && steps.privacy.outcome == 'success' }}
+      - name: Freeze exact reviewed source and corpus
         run: |
-          baseline="$RUNNER_TEMP/main-baseline"
-          git worktree add --detach "$baseline" 82d584cdce036e940c62e90e90c45b7a3e97d43e
-          # Identical runner-compatible test launcher; no source or test changes.
-          cp scripts/test.sh "$baseline/scripts/test.sh"
-          cd "$baseline"
-          scripts/test.sh --no-parallel
+          python3 -B scripts/check_privacy.py
+          cp docs/DOT_M621_INDEPENDENT_SYNTHETIC_B.json "$RUNNER_TEMP/blind-b.json"
+          chmod 600 "$RUNNER_TEMP/blind-b.json"
+          shasum -a 256 "$RUNNER_TEMP/blind-b.json"
+          git worktree add --detach "$RUNNER_TEMP/main-blind-exact" 8bc391f774b62795eb84d6cc9eb239066d2f0182
+          cd "$RUNNER_TEMP/main-blind-exact"
+          [[ "$(git rev-parse HEAD)" == "8bc391f774b62795eb84d6cc9eb239066d2f0182" ]]
+          [[ -z "$(git status --porcelain)" ]]
+      - name: Fresh synthetic B · pinned isolated local embedding
+        run: |
+          cd "$RUNNER_TEMP/main-blind-exact"
+          python3 -B scripts/dot_native_hybrid.py \
+            --review-dataset "$RUNNER_TEMP/blind-b.json" \
+            --sha256 31542578c0713ca70f373d9ea065e59a6873ebfcfbb681736e76cc5f029e9e02 \
+            --candidate 8bc391f774b62795eb84d6cc9eb239066d2f0182 \
+            --output "$RUNNER_TEMP/blind-b-result.json"
