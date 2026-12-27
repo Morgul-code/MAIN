@@ -12,6 +12,34 @@ private actor ObservationNoNetwork: ServerConnection {
 }
 
 @MainActor struct LocalObservationWorkspaceTests {
+    @Test func previousPageCannotAcknowledgeAfterDisabledAndReenabled() async throws {
+        let path = URL.temporaryDirectory.appendingPathComponent("main-observation-stale-ack-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let space = try Workspace(directory: path, keys: ProfileKeys(), server: ObservationNoNetwork())
+        let now = Date()
+        var task = Draft("Synthetic task", kind: .task)
+        task.sensitivity = .device
+        let approval = try space.propose(Mutation(.createTask, data: task), now: now)
+        _ = try await space.confirm(approval, now: now)
+        try await space.enableLocalObservation(confidential: false)
+        _ = try await space.refreshLocalObservation(confidential: false, now: now)
+        let before = try await space.localObservationPage(confidential: false, now: now)
+        let id = try #require(before.pending.first?.event.id)
+        try await space.disableLocalObservation(confidential: false)
+        try await space.enableLocalObservation(confidential: false)
+        _ = try await space.refreshLocalObservation(confidential: false, now: now)
+        let after = try await space.localObservationPage(confidential: false, now: now)
+        #expect(after.pending.first?.event.id == id)
+        await #expect(throws: ObservationIssue.staleGrant) {
+            try await space.acknowledgeLocalObservation([id], page: before, confidential: false)
+        }
+        let retained = try await space.localObservationPage(confidential: false, now: now)
+        #expect(retained.pending.first?.event.id == id)
+        try await space.acknowledgeLocalObservation([id], page: after, confidential: false)
+        let reviewed = try await space.localObservationPage(confidential: false, now: now)
+        #expect(reviewed.pending.isEmpty)
+    }
+
     @Test func acknowledgedTaskReappearsWhenItsDeadlineBandChangesWithoutRevision() async throws {
         let path = URL.temporaryDirectory.appendingPathComponent("main-observation-deadline-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }

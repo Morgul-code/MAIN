@@ -209,8 +209,15 @@ package actor ObservationService {
 
     /// Acknowledge only after deterministic processing has completed. Pending
     /// events survive restart. ACK is idempotent while entry retained.
-    package func acknowledge(_ ids: Set<UUID>) throws {
-        guard ids.isSubset(of: Set(journal.entries.map { $0.event.id })) else { throw ObservationIssue.invalid }
+    package func acknowledge(_ ids: Set<UUID>, grant: ObservationGrant) throws {
+        try Task.checkCancellation()
+        // An old UI page cannot hide newly observed events after an explicit
+        // revoke/regrant: stable event IDs can survive the permission epoch.
+        guard journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
+        let allowedIDs = Set(journal.entries.filter {
+            $0.event.scope == grant.scope && grant.allowedKinds.contains($0.event.kind)
+        }.map { $0.event.id })
+        guard ids.isSubset(of: allowedIDs) else { throw ObservationIssue.invalid }
         var next = journal
         for index in next.entries.indices where ids.contains(next.entries[index].event.id) {
             next.entries[index].acknowledged = true

@@ -1378,7 +1378,7 @@ private struct Replica: Codable {
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) },
             processedIDs: pending)
-        return .init(status: status, entries: entries, attention: attention,
+        return .init(grant: journal.grants.first { $0.scope == host.scope }, status: status, entries: entries, attention: attention,
             profile: navigationIdentity, generation: version)
     }
 
@@ -1422,7 +1422,8 @@ private struct Replica: Codable {
         guard localObservationAvailable, localObservationCurrent(page, confidential: confidential),
               ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
         let host = try observationHost()
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// Connection-bound cache observation requires both the existing exact
@@ -1482,7 +1483,7 @@ private struct Replica: Codable {
         let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
-        return .init(source: source, status: status, entries: entries, attention: attention,
+        return .init(grant: journal.grants.first { $0.scope == scope }, source: source, status: status, entries: entries, attention: attention,
             partial: cache?.partial ?? false, cacheFresh: fresh, profile: navigationIdentity, generation: version)
     }
 
@@ -1510,7 +1511,8 @@ private struct Replica: Codable {
         let host = try observationHost()
         let permitted = Set(try host.projectCache(cache, binding: binding, now: now).map(\.id))
         guard page.status.scope == host.cacheScope(cache.source, binding: binding), ids.isSubset(of: permitted) else { throw ObservationIssue.denied }
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// GitHub is a distinct, owner-entered public cache, not an authenticated
@@ -1538,7 +1540,7 @@ private struct Replica: Codable {
         let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
-        return .init(status: status, entries: entries, attention: attention, profile: navigationIdentity, generation: version)
+        return .init(grant: journal.grants.first { $0.scope == scope }, status: status, entries: entries, attention: attention, profile: navigationIdentity, generation: version)
     }
 
     package func enableGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool, now: Date = Date()) async throws {
@@ -1576,7 +1578,8 @@ private struct Replica: Codable {
         let host = try observationHost()
         guard page.status.scope == host.githubScope(snapshot),
               ids.isSubset(of: Set(try host.projectGitHub(snapshot, now: now).map(\.id))) else { throw ObservationIssue.denied }
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// Local study, diary and goals observation shares existing confirmed
@@ -1631,7 +1634,7 @@ private struct Replica: Codable {
         let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
-        return .init(source: source, status: status, allowed: allowed, dataAvailable: available,
+        return .init(grant: journal.grants.first { $0.scope == scope }, source: source, status: status, allowed: allowed, dataAvailable: available,
                      entries: entries, attention: attention, profile: navigationIdentity, generation: version)
     }
 
@@ -1679,7 +1682,8 @@ private struct Replica: Codable {
         guard input.available, page.status.scope == host.domainScope(source),
               ids.isSubset(of: Set(try host.projectDomain(source, records: input.rows, goals: input.goals, now: now).map(\.id)))
         else { throw ObservationIssue.denied }
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// Snapshot bound to this live Workspace, permission state and generation.

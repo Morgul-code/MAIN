@@ -62,6 +62,7 @@ package struct LocalObservationHost: Sendable {
 }
 
 package struct LocalObservationPage: Sendable {
+    let grant: ObservationGrant?
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]
     package let attention: AttentionAssessment
@@ -146,6 +147,7 @@ extension LocalObservationHost {
 }
 
 package struct ObservationCachePage: Sendable {
+    let grant: ObservationGrant?
     package let source: ObservationCacheSource
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]
@@ -199,6 +201,7 @@ extension LocalObservationHost {
 }
 
 package struct GitHubObservationPage: Sendable {
+    let grant: ObservationGrant?
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]
     package let attention: AttentionAssessment
@@ -231,6 +234,7 @@ package enum DomainObservationSource: String, CaseIterable, Hashable, Sendable {
 }
 
 package struct DomainObservationPage: Sendable {
+    let grant: ObservationGrant?
     package let source: DomainObservationSource
     package let status: ObservationSourceStatus
     package let allowed: Bool
