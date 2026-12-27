@@ -102,9 +102,9 @@ struct MemoryImportView: View {
                                     }.frame(maxWidth: 250)
                                     HStack {
                                         Button("Применить уточнение") {
-                                            guard allowed, let preview else { return }
+                                            guard allowed, let current = self.preview else { return }
                                             do {
-                                                self.preview = try MemoryImport.revise(preview, id: entry.id, text: editedText,
+                                                self.preview = try MemoryImport.revise(current, id: entry.id, text: editedText,
                                                     category: editedCategory, blocked: space.grants.blockedWrites)
                                                 cancelEdit(); message = "Кандидат уточнён; память пока не изменена."
                                             } catch { message = "Проверьте текст, дубликаты и разрешение категории." }

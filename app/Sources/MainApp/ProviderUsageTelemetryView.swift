@@ -110,7 +110,7 @@ import SwiftUI
     @State private var error = false
     private func reload() {
         do { ledger = try space.passiveUsageSnapshot(confidential: false); error = false }
-        catch { ledger = nil; error = true }
+        catch { ledger = nil; self.error = true }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
