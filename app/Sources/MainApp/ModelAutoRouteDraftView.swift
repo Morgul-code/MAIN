@@ -12,9 +12,21 @@ struct AutoRouteDraftReview {
     fileprivate let profile: UUID?
     fileprivate let conversation: UUID
     fileprivate let provider: ObjectIdentifier
+    fileprivate let providerModel: String
+    fileprivate let providerSession: UUID?
+    fileprivate let openRouterSession: UUID?
 }
 
 @MainActor extension Client {
+    private var autoRouteProviderSession: UUID? {
+        switch mode {
+        case .cloud: plan.sessionID
+        case .gemini: gemini.sessionID
+        case .openrouter: openRouter.sessionID
+        case .local, .demo: nil
+        }
+    }
+
     var canStageAutoRoutedDraft: Bool {
         !locked && !panel.editing && !integrations.busy &&
             !chat.hasDraft && chat.exchanges.isEmpty && temporaryArchive.isEmpty
@@ -30,7 +42,9 @@ struct AutoRouteDraftReview {
         else { throw Failure.denied }
         return .init(suggestion: suggestion, inputDigest: Data(SHA256.hash(data: Data(text.utf8))),
                      optIn: optIn, profile: workspace?.navigationIdentity,
-                     conversation: chat.conversationID, provider: ObjectIdentifier(chat.provider))
+                     conversation: chat.conversationID, provider: ObjectIdentifier(chat.provider),
+                     providerModel: chat.provider.capabilities.model, providerSession: autoRouteProviderSession,
+                     openRouterSession: openRouter.sessionID)
     }
 
     /// Re-evaluate the exact reviewed input, profile, provider, consent,
@@ -40,6 +54,9 @@ struct AutoRouteDraftReview {
               reviewed.profile == workspace?.navigationIdentity,
               reviewed.conversation == chat.conversationID,
               reviewed.provider == ObjectIdentifier(chat.provider),
+              reviewed.providerModel == chat.provider.capabilities.model,
+              reviewed.providerSession == autoRouteProviderSession,
+              reviewed.openRouterSession == openRouter.sessionID,
               reviewed.inputDigest == Data(SHA256.hash(data: Data(text.utf8))),
               let expected = reviewed.suggestion.recommendation.item?.candidate
         else { throw Failure.denied }

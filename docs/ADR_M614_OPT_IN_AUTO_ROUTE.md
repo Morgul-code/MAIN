@@ -40,7 +40,7 @@ sounding question in the ordinary chat does not silently consume the
 engineering agent's budget; work-pair/engineering sessions remain separate.
 
 The review only retains an in-process SHA256 digest, exact conversation and
-provider identity, profile scope, opt-in and route metadata, no raw request.
+provider/model/session identity (including the candidate OpenRouter credential session), profile scope, opt-in and route metadata, no raw request.
 **Начать пустой чат с выбранной моделью и подготовить черновик** rechecks
 that exact digest, consent, empty active chat, no parked temporary conversations,
 same profile/provider/conversation scope, fresh catalog, free route and

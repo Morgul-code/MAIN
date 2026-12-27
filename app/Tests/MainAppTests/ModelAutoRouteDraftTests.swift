@@ -80,10 +80,15 @@ private actor AutoRouteOfflineServer: ServerConnection {
         #expect(throws: Failure.denied) {
             try main.stageAutoRoutedDraft(text, optIn: .init(enabled: true), reviewed: review)
         }
+        // The same model in a different credential session still invalidates
+        // the prior exact review; no automatic continuation under a new key.
+        try cloud.configure(key: "synthetic-second-route-token")
+        try await cloud.refreshCatalog(); try cloud.choose("test/model:free")
+        #expect(throws: Failure.denied) { try main.stageAutoRoutedDraft(text, optIn: optIn, reviewed: review) }
         let fresh = try main.prepareAutoRoutedDraft(text, optIn: optIn)
         try main.stageAutoRoutedDraft(text, optIn: optIn, reviewed: fresh)
         #expect(main.mode == .openrouter && main.chat.draft == text && main.chat.exchanges.isEmpty)
-        #expect(cloudHTTP.requests.map { $0.url?.path } == ["/api/v1/key", "/api/v1/models"])
+        #expect(cloudHTTP.requests.map { $0.url?.path } == ["/api/v1/key", "/api/v1/models", "/api/v1/key", "/api/v1/models"])
         #expect(cloud.usage.requests == 0 && localHTTP.requests.count == 1)
     }
 }
