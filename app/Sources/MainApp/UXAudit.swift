@@ -31,7 +31,11 @@ import MainDomain
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+            defer {
+                try? FileManager.default.removeItem(at: root)
+                defaults.removePersistentDomain(forName: suite)
+                ThemePreferences.clearSyntheticAudit()
+            }
             try await client.openWorkspace(at: root, keys: ProfileKeys())
             guard let space = client.workspace else { throw Failure.storage }
             client.chat.reset(to: Fixture())
@@ -61,6 +65,30 @@ import MainDomain
             try await shot("normal")
             window.setContentSize(NSSize(width: 660, height: 540))
             try await shot("narrow")
+            if CommandLine.arguments.contains("--themes") {
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                let preferences = ThemePreferences.shared
+                let originalConversation = client.chat.conversationID
+                let sample = "Синтетический незавершённый черновик"
+                client.chat.draft = sample
+                for palette in ThemePalette.allCases {
+                    preferences.palette = palette
+                    preferences.decoration = true
+                    preferences.animate = false
+                    try await shot("palette-" + palette.rawValue + "-chat")
+                    guard client.chat.draft == sample, client.chat.conversationID == originalConversation else {
+                        throw Failure.input
+                    }
+                }
+                client.chat.draft = ""
+                client.openLibrary(.plan)
+                for palette in ThemePalette.allCases {
+                    preferences.palette = palette
+                    try await shot("palette-" + palette.rawValue + "-plan")
+                }
+                client.libraryOpen = false
+                preferences.palette = .cyan
+            }
             if CommandLine.arguments.contains("--modules") {
                 // All records are ephemeral and synthetic; no service sheet is opened.
                 for (title, kind) in [("Составить план подготовки", Kind.task),

@@ -169,6 +169,7 @@ struct LibraryView: View {
                 }.disabled(space.busy || main.integrations.busy)
             }
         }
+        .background { CyberBackdrop() }
         .sheet(isPresented: $memoryImportOpen) { MemoryImportView(main: main, space: space) }
         .onChange(of: panel.section) {
             summary = false; scope = .open; filtersOpen = false

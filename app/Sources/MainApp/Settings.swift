@@ -5,6 +5,7 @@ import MainCore
 struct ProviderSettings: View {
     @Bindable var main: Client
     @State private var voiceOpen = false
+    @State private var appearanceOpen = false
     @State private var observationOpen = false
     @State private var budgetsOpen = false
     @State private var engineeringOpen = false
@@ -37,6 +38,9 @@ struct ProviderSettings: View {
             }
             ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+            DisclosureGroup("Внешний вид · " + ThemePreferences.shared.palette.title, isExpanded: $appearanceOpen) {
+                AppearanceSettingsView().padding(.top, 8)
+            }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel))
             Picker("Провайдер", selection: Binding(get: { main.mode }, set: main.change)) {
                 ForEach(modes, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)

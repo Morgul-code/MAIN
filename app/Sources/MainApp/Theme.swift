@@ -1,16 +1,24 @@
 import SwiftUI
 
-enum Theme {
-    static let background = Color(red: 0.051, green: 0.059, blue: 0.106)
-    static let rail = Color(red: 0.082, green: 0.086, blue: 0.137)
-    static let panel = Color(red: 0.123, green: 0.133, blue: 0.207)
-    static let accent = Color(red: 0.74, green: 0.65, blue: 1)
-    static let control = Color(red: 0.39, green: 0.28, blue: 0.76)
-    static let signal = Color(red: 1, green: 0.86, blue: 0.33)
-    static let secondary = Color(red: 0.73, green: 0.76, blue: 0.85)
-    static let stroke = Color.white.opacity(0.13)
-    static let warning = Color(red: 1, green: 0.71, blue: 0.48)
+/// Palette reads are observed in SwiftUI bodies, without recreating chat state.
+@MainActor enum Theme {
+    private static var c: ThemePalette.Colors { ThemePreferences.shared.palette.colors }
+    static var background: Color { color(c.background) }
+    static var rail: Color { color(c.rail) }
+    static var panel: Color { color(c.panel) }
+    static var accent: Color { color(c.accent) }
+    static var control: Color { color(c.control) }
+    static var signal: Color { color(c.signal) }
+    static var secondary: Color { color(c.secondary) }
+    static var stroke: Color { color(c.stroke) }
+    static var warning: Color { color(c.warning) }
+    static var success: Color { color(ThemePalette.success) }
 
+    static func color(_ rgb: UInt32) -> Color {
+        .init(red: Double((rgb >> 16) & 255) / 255,
+              green: Double((rgb >> 8) & 255) / 255,
+              blue: Double(rgb & 255) / 255)
+    }
 }
 
 struct Mark: View {
