@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/direct-task-full-native]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Exact candidate
+        run: git checkout --detach d5f0e22043352b07209210824ba013636802e09a
+      - name: Pinned engineering prerequisites
+        run: |
+          test -x /usr/bin/sandbox-exec
+          test -x /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
       - name: Toolchain
         id: toolchain
         run: |
@@ -39,6 +45,17 @@ jobs:
       - name: Synthetic app restart check
         if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
         run: scripts/check_restart.sh
+      - name: Direct task list smoke
+        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
+        timeout-minutes: 4
+        run: MAIN.app/Contents/MacOS/MAIN --ux-audit --direct-task
+      - name: Upload synthetic task list
+        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-task-full
+          path: artifacts/m5/direct-task-*.png
+          if-no-files-found: error
       - name: Synthetic M4.2 attachment and archive smoke
         if: ${{ github.ref_name == 'dot/m3-m4-integration' && !cancelled() && steps.candidate_build.outcome == 'success' }}
         timeout-minutes: 3
