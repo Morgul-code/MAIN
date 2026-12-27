@@ -40,6 +40,10 @@ import Testing
         let body = try #require(http.sent.last?.httpBody)
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(json["model"] as? String == model.rawValue && json["think"] as? Bool == false)
+        let messages = try #require(json["messages"] as? [[String: String]])
+        let system = try #require(messages.first?["content"])
+        #expect(messages.first?["role"] == "system" && system.hasPrefix(Persona.baselineInstructions))
+        #expect(system.contains("Снимок даты устройства при подготовке запроса:") && system.contains("не проверка времени в интернете"))
     }
 
     @Test func usageTelemetryIgnoresCatalogChecksAndUsesFinalChunkAndStructuredCounts() async throws {
