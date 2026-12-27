@@ -12,6 +12,7 @@ struct TodoistView: View {
     @State private var loading = false
     @State private var snapshot: TodoistSnapshot?
     @State private var observationLease: TodoistObservationLease?
+    @State private var pendingObservationBinding: String?
     @State private var loadRun = UUID()
     @State private var selected = Set<String>()
     @State private var notice: String?
@@ -67,15 +68,15 @@ struct TodoistView: View {
     @ViewBuilder private var observationPanel: some View {
         if main.workspace === space, !main.inLab, !main.confidential,
            main.mode != .demo, !space.networked {
-            ObservationCachePanel(source: .todoist, space: space, binding: matchingLease?.binding,
+            ObservationCachePanel(source: .todoist, space: space, binding: matchingLease?.binding ?? (loading ? pendingObservationBinding : nil),
                 cache: matchingLease != nil ? snapshot.map(ObservationCache.todoist) : nil,
-                confidential: main.confidential).disabled(loading || main.locked)
+                confidential: main.confidential, manualLoadInProgress: loading).disabled(loading || main.locked)
         }
     }
 
     private func invalidateReadCache() {
         loadRun = UUID(); task?.cancel(); task = nil; loading = false
-        snapshot = nil; observationLease = nil; selected.removeAll()
+        snapshot = nil; observationLease = nil; pendingObservationBinding = nil; selected.removeAll()
     }
     private func selectionChanged() {
         // Programmatic switch to the exact token just saved within the
@@ -268,10 +269,10 @@ struct TodoistView: View {
         let initialSaved = useSavedKey, initialSaveChoice = saveKey
         let binding = AgentServiceBinding.todoist(token, profile: namespace)
         let id = UUID(); loadRun = id
-        loading = true
+        loading = true; pendingObservationBinding = binding
         selected.removeAll(); snapshot = nil; observationLease = nil; notice = nil
         task = Task {
-            defer { if loadRun == id { loading = false; task = nil } }
+            defer { if loadRun == id { loading = false; task = nil; pendingObservationBinding = nil } }
             do {
                 let found = try await TodoistReader().todayAndOverdue(token: token)
                 try Task.checkCancellation()

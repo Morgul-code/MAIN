@@ -164,6 +164,7 @@ extension LocalObservationHost {
 
 package struct ObservationCachePage: Sendable {
     let grant: ObservationGrant?
+    package var grantGeneration: UUID? { grant?.generation }
     package let source: ObservationCacheSource
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]

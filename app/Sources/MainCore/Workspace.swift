@@ -1638,7 +1638,7 @@ private struct Replica: Codable {
     }
 
     package func refreshObservationCache(_ cache: ObservationCache, binding: String,
-                      confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
+                      confidential: Bool, now: Date = Date(), expectedGrantGeneration: UUID? = nil) async throws -> ObservationReceipt {
         let revision = observationRevision
         let source = cache.source
         guard canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.denied }
@@ -1647,6 +1647,7 @@ private struct Replica: Codable {
         let journal = try await host.service.checkedSnapshot()
         try requireCurrentObservationProfile()
         guard let grant = journal.grants.first(where: { $0.scope == scope }),
+              (expectedGrantGeneration == nil || expectedGrantGeneration == grant.generation),
               generation == version, canObserveCache(source, binding: binding, confidential: confidential),
               !Task.isCancelled else { throw ObservationIssue.denied }
         let events = try host.projectCache(cache, binding: binding, now: now)

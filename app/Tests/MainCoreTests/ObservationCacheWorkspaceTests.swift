@@ -66,6 +66,31 @@ private actor ObservationCacheOffline: ServerConnection {
         #expect(await server.count() == 0)
     }
 
+    @Test func autoAdmissionCannotUseRecreatedGrant() async throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent("main-auto-cache-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = ObservationCacheOffline(), now = Date()
+        let space = try Workspace(directory: folder, keys: ProfileKeys(), server: server)
+        try space.setAgentServiceReadGrant(.gmail, grant: AgentServiceStoredGrant(source: .gmail, binding: binding))
+        try await space.enableObservationCache(.gmail, binding: binding, confidential: false)
+        let cache = mail(fetched: now)
+        let page = try await space.observationCachePage(.gmail, binding: binding, cache: cache, confidential: false, now: now)
+        let epoch = try #require(page.grantGeneration)
+        try await space.disableObservationCache(.gmail, confidential: false)
+        try await space.enableObservationCache(.gmail, binding: binding, confidential: false)
+        await #expect(throws: ObservationIssue.denied) {
+            _ = try await space.refreshObservationCache(cache, binding: binding, confidential: false,
+                                                       now: now, expectedGrantGeneration: epoch)
+        }
+        let next = try await space.observationCachePage(.gmail, binding: binding, cache: cache, confidential: false, now: now)
+        let nextEpoch = try #require(next.grantGeneration)
+        #expect(nextEpoch != epoch && next.entries.isEmpty)
+        let receipt = try await space.refreshObservationCache(cache, binding: binding, confidential: false,
+                                                              now: now, expectedGrantGeneration: nextEpoch)
+        #expect(receipt.accepted == 1)
+        #expect(await server.count() == 0)
+    }
+
     @Test func selectedCalendarFingerprintTimingAndScopeLimit() throws {
         let path = URL.temporaryDirectory.appendingPathComponent("main-calendar-observation-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }

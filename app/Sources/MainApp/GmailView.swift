@@ -42,7 +42,7 @@ struct GmailView: View {
             } : nil
             ObservationCachePanel(source: .gmail, space: space, binding: binding,
                 cache: session.hasFreshInbox() ? inbox.map(ObservationCache.gmail) : nil,
-                confidential: main.confidential).disabled(busy || main.locked)
+                confidential: main.confidential, manualLoadInProgress: busy).disabled(busy || main.locked)
         }
     }
 
