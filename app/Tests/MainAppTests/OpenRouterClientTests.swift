@@ -219,8 +219,24 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         main.submit()
         #expect(main.chat.exchanges.last?.localOperation == true)
         #expect(main.chat.exchanges.last?.answer.contains(preview.title) == true)
+        print("SYNTHETIC_LIST_SCOPE", main.localTaskNavigation != nil,
+            "generation", main.localTaskNavigation?.generation ?? -1, space.generation,
+            "model", main.localTaskNavigation?.model ?? "nil", provider.capabilities.model,
+            "matchesSession", main.localTaskNavigation?.session == provider.sessionID,
+            "matchesConversation", main.localTaskNavigation?.conversationID == main.chat.conversationID,
+            "matchesProfile", main.localTaskNavigation?.profile == space.navigationIdentity,
+            "matchesGrants", main.localTaskNavigation?.grants == space.grants)
+        let diagnosticTime = Date()
+        let diagnosticReview = space.taskTriage(confidential: false, now: diagnosticTime)
+        let diagnosticRecords = space.operationalRecords(confidential: false, now: diagnosticTime)
+        print("SYNTHETIC_LIST_EVIDENCE", diagnosticReview.items.count, diagnosticRecords.count,
+            diagnosticReview.items.first.map { diagnosticRecords.contains($0.record) } ?? false)
+        if var flow = main.localTaskNavigation?.flow {
+            print("SYNTHETIC_DIRECT_FOLLOW", flow.reply(.recommend, review: diagnosticReview, records: diagnosticRecords, now: diagnosticTime))
+        }
         main.chat.draft = "Из чего бы ты предложил начать"
         main.submit()
+        print("SYNTHETIC_ACTUAL_FOLLOW", main.chat.exchanges.last?.answer ?? "nil")
         #expect(main.chat.exchanges.last?.localOperation == true)
         #expect(main.chat.exchanges.last?.answer.contains(preview.title) == true)
         #expect(http.requests.count == 2)
