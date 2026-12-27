@@ -6,8 +6,16 @@ import Testing
     private func fixture() throws -> (URL, URL) {
         // Canonicalize ONLY the synthetic test temp base: on macOS /var is
         // normally a symlink, which the production inspector must reject.
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("main-inspector-" + UUID().uuidString)
+        // Darwin's per-user temporary path may use system aliases or
+        // symlinked ancestors even after URL canonicalization. Keep the
+        // production nofollow policy intact: use a unique owned synthetic
+        // directory under the test process home on macOS only.
+        #if os(macOS)
+        let fixtureRoot = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
+        #else
+        let fixtureRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        #endif
+        let base = fixtureRoot.appendingPathComponent("main-inspector-" + UUID().uuidString)
         let project = base.appendingPathComponent("project")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         return (base, project)
