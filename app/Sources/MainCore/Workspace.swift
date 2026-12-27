@@ -1506,6 +1506,109 @@ private struct Replica: Codable {
         try await host.service.acknowledge(ids)
     }
 
+    /// Local study, diary and goals observation shares existing confirmed
+    /// record/category authorization. It is not LMS access, a wearable, a
+    /// health inference, an external account connector or an LLM tool.
+    package func domainObservationAllowed(_ source: DomainObservationSource, confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil && grants.memory &&
+            !source.categories.subtracting(grants.blockedContext).isEmpty
+    }
+
+    private func domainObservationInput(_ source: DomainObservationSource, now: Date) -> (rows: [Record], goals: [GoalReview.Goal], available: Bool) {
+        guard records.allSatisfy({ $0.owner == keys.owner }),
+              Set(records.map(\.id)).count == records.count else { return ([], [], false) }
+
+        if source == .goals {
+            // Use existing goal review policy, with stricter categories for
+            // this specific source. No access to personal/financial goals.
+            var scoped = grants
+            scoped.blockedContext.formUnion(Set(MemoryCategory.allCases).subtracting(source.categories))
+            let review = GoalReview.make(records, owner: keys.owner, grants: scoped,
+                queued: Set(queue.map { $0.operation.target }), connected: connected, confidential: false, now: now)
+            let goals = review.goals.filter { $0.record.updated <= now && ($0.record.current.map { source.categories.contains($0.category) } ?? false) }
+            return ([], goals, connected || !goals.isEmpty)
+        }
+        let rows = operationalRecords(confidential: false, now: now).filter {
+            guard let d = $0.current, source.categories.contains(d.category), d.observed <= now, $0.updated <= now else { return false }
+            return source == .university ? d.kind == .course && d.course != nil : d.kind == .workout && d.training != nil
+        }
+        return (rows, [], connected || !rows.isEmpty)
+    }
+
+    package func domainObservationPage(_ source: DomainObservationSource, confidential: Bool,
+                                       now: Date = Date()) async throws -> DomainObservationPage {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.domainScope(source)
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        let allowed = domainObservationAllowed(source, confidential: confidential)
+        var entries: [ObservationJournalEntry] = []
+        var available: Bool?
+        if status.health != .disabled && allowed {
+            let input = domainObservationInput(source, now: now)
+            available = input.available
+            if input.available {
+                let current = Set(try host.projectDomain(source, records: input.rows, goals: input.goals, now: now).map(\.id))
+                entries = journal.entries.filter { $0.event.scope == scope && current.contains($0.event.id) }
+            }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
+        return .init(source: source, status: status, allowed: allowed, dataAvailable: available,
+                     entries: entries, attention: attention, profile: navigationIdentity, generation: version)
+    }
+
+    package func domainObservationCurrent(_ page: DomainObservationPage, confidential: Bool) -> Bool {
+        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation
+    }
+
+    package func enableDomainObservation(_ source: DomainObservationSource, confidential: Bool) async throws {
+        guard domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        _ = try await host.service.enableCache(scope: host.domainScope(source), kinds: source.kinds)
+    }
+
+    package func disableDomainObservation(_ source: DomainObservationSource, confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: source.source)
+    }
+
+    package func refreshDomainObservation(_ source: DomainObservationSource, confidential: Bool,
+                                          now: Date = Date()) async throws -> ObservationReceipt {
+        guard domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == host.domainScope(source) }),
+              generation == version, !Task.isCancelled,
+              domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
+        let input = domainObservationInput(source, now: now)
+        guard input.available else { throw ObservationIssue.denied }
+        let events = try host.projectDomain(source, records: input.rows, goals: input.goals, now: now)
+        try Task.checkCancellation()
+        let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        guard generation == version, domainObservationAllowed(source, confidential: confidential), !Task.isCancelled
+        else { throw ObservationIssue.staleGrant }
+        return result
+    }
+
+    package func acknowledgeDomainObservation(_ ids: Set<UUID>, page: DomainObservationPage, confidential: Bool,
+                                              now: Date = Date()) async throws {
+        let source = page.source
+        guard page.profile == navigationIdentity, page.generation == generation,
+              domainObservationAllowed(source, confidential: confidential),
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost(), input = domainObservationInput(source, now: now)
+        guard input.available, page.status.scope == host.domainScope(source),
+              ids.isSubset(of: Set(try host.projectDomain(source, records: input.rows, goals: input.goals, now: now).map(\.id)))
+        else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids)
+    }
+
     /// Snapshot bound to this live Workspace, permission state and generation.
     /// No source-navigation capability or external mail is persisted.
     package struct MorningBriefingPage: Sendable {

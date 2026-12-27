@@ -2,11 +2,12 @@ import Foundation
 
 /// Local metadata only. Providers never receive this journal directly.
 package enum ObservationSource: String, Codable, CaseIterable, Sendable {
-    case localTasks, calendar, gmail, todoist, github, university, macActivity, mobile, finance, training, dialogue
+    case localTasks, calendar, gmail, todoist, github, university, macActivity, mobile, finance, training, goals, dialogue
 }
 package enum ObservationKind: String, Codable, CaseIterable, Sendable {
     case deadline, taskChanged, appointment, message, problem, activity, financialChange, training, dialogue
     case githubRepository, githubIssue, githubPullRequest
+    case courseChanged, courseThresholdRisk, courseDeadline, trainingRecorded, trainingDiaryGap, goalChanged, goalReview, goalStepDeadline
 }
 package enum ObservationPriority: Int, Codable, Sendable {
     case routine, important, urgent
@@ -58,7 +59,7 @@ package struct ObservationEvent: Codable, Equatable, Identifiable, Sendable {
     package var valid: Bool {
         guard schemaVersion == 1, Self.validDate(observedAt),
               [dueAt, startsAt, endsAt].compactMap({ $0 }).allSatisfy(Self.validDate),
-              dueAt == nil || kind == .deadline || kind == .taskChanged,
+              dueAt == nil || [.deadline, .taskChanged, .courseDeadline, .goalReview, .goalStepDeadline].contains(kind),
               (startsAt == nil) == (endsAt == nil) else { return false }
         if kind == .appointment {
             guard let start = startsAt, let end = endsAt, end > start else { return false }
@@ -182,7 +183,7 @@ package actor ObservationService {
     /// One explicitly owner-approved connection per cache source. Replacing
     /// the binding removes its previous scope and all retained metadata.
     @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
-        guard [.calendar, .gmail, .todoist, .github].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
         if let current = journal.grants.first(where: { $0.scope == scope && $0.allowedKinds == kinds }) { return current }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == scope.source }
@@ -196,7 +197,7 @@ package actor ObservationService {
         return grant
     }
     package func disableCache(source: ObservationSource) throws {
-        guard [.calendar, .gmail, .todoist, .github].contains(source) else { throw ObservationIssue.invalid }
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals].contains(source) else { throw ObservationIssue.invalid }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == source }
         next.grants.removeAll { $0.scope.source == source }
@@ -281,7 +282,7 @@ package actor ObservationService {
     /// its first-seen timestamp and ACK even after the cache is fetched again.
     package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
         try Task.checkCancellation()
-        guard [.calendar, .gmail, .todoist, .github].contains(grant.scope.source),
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals].contains(grant.scope.source),
               journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit,
               Set(events.map(\.id)).count == events.count,
