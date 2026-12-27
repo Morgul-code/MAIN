@@ -676,6 +676,38 @@ struct LocalTaskNavigation {
                         account?.audience == audience && account?.sessionID == session && chat.canSend
                     }
                     guard current() else { return }
+                    if route == .local, !shield, !inLab, !workspace.networked, chat.provider === local {
+                        let dialogue = chat.conversationID
+                        let selected = local.model
+                        let version = workspace.generation
+                        let loop = Intelligence(space: workspace, local: local, chatID: dialogue, confirmResume: { goal in
+                            let alert = NSAlert()
+                            alert.messageText = "Продолжить поручение из другого чата?"
+                            alert.informativeText = goal
+                            alert.addButton(withTitle: "Отмена")
+                            alert.addButton(withTitle: "Продолжить")
+                            return alert.runModal() == .alertSecondButtonReturn
+                        }, current: {
+                            current() && self.chat.conversationID == dialogue && !self.inLab &&
+                            self.local.model == selected && workspace.generation == version
+                        })
+                        let prior = chat.exchanges.last
+                        let context = prior?.state == .complete && prior?.withheld == false &&
+                            prior?.archivedLocalOnly == false && prior?.attachments.isEmpty == true ? prior?.prompt ?? "" : ""
+                        do {
+                            if let result = try await loop.respond(question, previous: context) {
+                                guard current(), chat.conversationID == dialogue else { return }
+                                chat.localReply(question, result.text)
+                                return
+                            }
+                        } catch {
+                            guard !Task.isCancelled, self.workspace === workspace, chat.conversationID == dialogue,
+                                  !confidential, chat.draft == draft else { return }
+                            chat.localReply(question, "Не удалось проверить результат. " + Failure.safe(error).message)
+                            return
+                        }
+                    }
+                    guard current() else { return }
                     let eligible = workspace.hasIndexableEvidence(question, mode: route, audience: audience)
                     searching = eligible
                     let vectors = eligible ? await Runtime.shared.prepareSearch() : false

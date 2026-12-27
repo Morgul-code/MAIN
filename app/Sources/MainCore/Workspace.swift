@@ -787,7 +787,7 @@ private struct Replica: Codable {
     }
 
     package func agentChatRead(_ kind: AgentChatReadScope, confidential: Bool,
-                               now: Date = Date()) throws -> AgentChatReadSnapshot {
+                               now: Date = Date(), includePriority: Bool = false) throws -> AgentChatReadSnapshot {
         guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
         var lines: [String] = []
         let eligibleCount: Int
@@ -807,7 +807,8 @@ private struct Replica: Codable {
                 let description = String(draft.text.prefix(140))
                 let detail = item.due.map { " · срок " + Intent.dateText($0) } ?? ""
                 let state = item.labels.prefix(2).joined(separator: ", ")
-                return description + detail + (state.isEmpty ? "" : " · " + state)
+                let priority = includePriority ? " · приоритет " + item.priority.rawValue + (item.blocked ? " · заблокировано" : "") : ""
+                return description + priority + detail + (state.isEmpty ? "" : " · " + state)
             }
             lines.insert("Подтверждённые доступные задачи: " + String(eligible.count) + "; показано " + String(lines.count) + ". Не полный список всех задач.", at: 0)
         case .projectFile(let selection):
@@ -2768,6 +2769,30 @@ private struct Replica: Codable {
             guard d == item.draft else { return nil }
             try d.validate()
             return item
+        }
+    }
+}
+
+extension Workspace {
+    /// Profile-bound local state. Share the replica directory lock and check
+    /// both snapshots to reject stale grants and competing writers.
+    func intelligenceState(replacing previous: M9State? = nil, with next: M9State? = nil) throws -> M9State {
+        guard !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        let root = cache.deletingLastPathComponent()
+        let url = root.appendingPathComponent("intelligence-v1.sealed")
+        let seal = Cipher(keys.scoped("intelligence.v1"), label: "m9")
+        return try WorkspaceReplicaGate.locked(directory: root) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else { throw DomainError.conflict }
+            let bytes = try WorkspaceReplicaGate.read(url, maxBytes: 512_000)
+            let current = try bytes.map { try seal.open(M9State.self, $0, context: keys.owner.uuidString) } ?? M9State()
+            guard current.version == 1 else { throw DomainError.damaged }
+            guard var next else { return current }
+            guard previous?.revision == current.revision else { throw DomainError.conflict }
+            next.revision = UUID()
+            let data = try seal.seal(next, context: keys.owner.uuidString)
+            guard data.count <= 512_000 else { throw DomainError.limit }
+            try ProtectedFiles.write(data, to: url)
+            return next
         }
     }
 }
