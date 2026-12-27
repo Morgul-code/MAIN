@@ -1,0 +1,908 @@
+{
+  "source": "8bc391f774b62795eb84d6cc9eb239066d2f0182",
+  "corpus": "d0b6decce1fa688ca9b4c6bfe9c67fd3fa2f3d9a",
+  "corpusSHA256": "31542578c0713ca70f373d9ea065e59a6873ebfcfbb681736e76cc5f029e9e02",
+  "review": "49f783a0a189ef1da9e46122674511887743db56",
+  "job": 160970307769,
+  "run": 52054930979,
+  "embedding": "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
+  "metrics": {
+    "n": 76,
+    "tp": 57,
+    "expected": 80,
+    "positiveReturned": 61,
+    "returned": 70,
+    "positivePrecision": 0.9344262295081968,
+    "overallPrecision": 0.8142857142857143,
+    "recall": 0.7125,
+    "correctEmpty": 0.71875,
+    "empty": 23,
+    "neg": 32,
+    "exact": 51
+  },
+  "sensitivity": {
+    "exclude2": {
+      "n": 74,
+      "tp": 55,
+      "expected": 76,
+      "positiveReturned": 59,
+      "returned": 68,
+      "positivePrecision": 0.9322033898305084,
+      "overallPrecision": 0.8088235294117647,
+      "recall": 0.7236842105263158,
+      "correctEmpty": 0.71875,
+      "empty": 23,
+      "neg": 32,
+      "exact": 50
+    },
+    "exclude6": {
+      "n": 70,
+      "tp": 46,
+      "expected": 67,
+      "positiveReturned": 49,
+      "returned": 58,
+      "positivePrecision": 0.9387755102040817,
+      "overallPrecision": 0.7931034482758621,
+      "recall": 0.6865671641791045,
+      "correctEmpty": 0.71875,
+      "empty": 23,
+      "neg": 32,
+      "exact": 47
+    }
+  },
+  "medianSeconds": 1.3574975,
+  "coldSeconds": 97.940268,
+  "rows": [
+    {
+      "index": 0,
+      "elapsedMicros": 97940268,
+      "clarification": false,
+      "actual": [
+        0
+      ],
+      "expected": [
+        0
+      ],
+      "group": "single"
+    },
+    {
+      "index": 1,
+      "elapsedMicros": 1377238,
+      "clarification": false,
+      "actual": [
+        2
+      ],
+      "expected": [
+        2
+      ],
+      "group": "single"
+    },
+    {
+      "index": 2,
+      "elapsedMicros": 1488286,
+      "clarification": false,
+      "actual": [
+        6
+      ],
+      "expected": [
+        6
+      ],
+      "group": "single"
+    },
+    {
+      "index": 3,
+      "elapsedMicros": 1512478,
+      "clarification": false,
+      "actual": [
+        9
+      ],
+      "expected": [
+        9
+      ],
+      "group": "single"
+    },
+    {
+      "index": 4,
+      "elapsedMicros": 1496169,
+      "clarification": false,
+      "actual": [],
+      "expected": [
+        11
+      ],
+      "group": "single"
+    },
+    {
+      "index": 5,
+      "elapsedMicros": 1577241,
+      "clarification": false,
+      "actual": [
+        13
+      ],
+      "expected": [
+        13
+      ],
+      "group": "single"
+    },
+    {
+      "index": 6,
+      "elapsedMicros": 1244574,
+      "clarification": false,
+      "actual": [
+        15
+      ],
+      "expected": [
+        15
+      ],
+      "group": "single"
+    },
+    {
+      "index": 7,
+      "elapsedMicros": 1239675,
+      "clarification": false,
+      "actual": [
+        16
+      ],
+      "expected": [
+        17
+      ],
+      "group": "single"
+    },
+    {
+      "index": 8,
+      "elapsedMicros": 1218118,
+      "clarification": false,
+      "actual": [
+        18
+      ],
+      "expected": [
+        19
+      ],
+      "group": "single"
+    },
+    {
+      "index": 9,
+      "elapsedMicros": 1351039,
+      "clarification": false,
+      "actual": [
+        21
+      ],
+      "expected": [
+        21
+      ],
+      "group": "single"
+    },
+    {
+      "index": 10,
+      "elapsedMicros": 1412072,
+      "clarification": false,
+      "actual": [
+        22
+      ],
+      "expected": [
+        22
+      ],
+      "group": "single"
+    },
+    {
+      "index": 11,
+      "elapsedMicros": 1150050,
+      "clarification": false,
+      "actual": [
+        25
+      ],
+      "expected": [
+        25
+      ],
+      "group": "single"
+    },
+    {
+      "index": 12,
+      "elapsedMicros": 1164135,
+      "clarification": false,
+      "actual": [
+        27
+      ],
+      "expected": [
+        27
+      ],
+      "group": "single"
+    },
+    {
+      "index": 13,
+      "elapsedMicros": 1388069,
+      "clarification": false,
+      "actual": [
+        29
+      ],
+      "expected": [
+        29
+      ],
+      "group": "single"
+    },
+    {
+      "index": 14,
+      "elapsedMicros": 3481453,
+      "clarification": false,
+      "actual": [],
+      "expected": [
+        31
+      ],
+      "group": "single"
+    },
+    {
+      "index": 15,
+      "elapsedMicros": 2866488,
+      "clarification": false,
+      "actual": [
+        32
+      ],
+      "expected": [
+        32
+      ],
+      "group": "single"
+    },
+    {
+      "index": 16,
+      "elapsedMicros": 1049001,
+      "clarification": false,
+      "actual": [
+        35
+      ],
+      "expected": [
+        35
+      ],
+      "group": "single"
+    },
+    {
+      "index": 17,
+      "elapsedMicros": 1440506,
+      "clarification": false,
+      "actual": [
+        37
+      ],
+      "expected": [
+        37
+      ],
+      "group": "single"
+    },
+    {
+      "index": 18,
+      "elapsedMicros": 1187019,
+      "clarification": false,
+      "actual": [
+        40
+      ],
+      "expected": [
+        40
+      ],
+      "group": "single"
+    },
+    {
+      "index": 19,
+      "elapsedMicros": 1196725,
+      "clarification": false,
+      "actual": [
+        42
+      ],
+      "expected": [
+        42
+      ],
+      "group": "single"
+    },
+    {
+      "index": 20,
+      "elapsedMicros": 1363956,
+      "clarification": false,
+      "actual": [
+        47
+      ],
+      "expected": [
+        47
+      ],
+      "group": "single"
+    },
+    {
+      "index": 21,
+      "elapsedMicros": 1809564,
+      "clarification": false,
+      "actual": [
+        50
+      ],
+      "expected": [
+        50
+      ],
+      "group": "single"
+    },
+    {
+      "index": 22,
+      "elapsedMicros": 1207439,
+      "clarification": false,
+      "actual": [
+        57
+      ],
+      "expected": [
+        57
+      ],
+      "group": "single"
+    },
+    {
+      "index": 23,
+      "elapsedMicros": 1585692,
+      "clarification": false,
+      "actual": [
+        58
+      ],
+      "expected": [
+        58
+      ],
+      "group": "single"
+    },
+    {
+      "index": 24,
+      "elapsedMicros": 3325643,
+      "clarification": false,
+      "actual": [
+        2,
+        8
+      ],
+      "expected": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 25,
+      "elapsedMicros": 2311837,
+      "clarification": false,
+      "actual": [
+        4,
+        6
+      ],
+      "expected": [
+        4,
+        5,
+        6
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 26,
+      "elapsedMicros": 2016509,
+      "clarification": false,
+      "actual": [
+        4
+      ],
+      "expected": [
+        4,
+        7
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 27,
+      "elapsedMicros": 558187,
+      "clarification": false,
+      "actual": [
+        10
+      ],
+      "expected": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 28,
+      "elapsedMicros": 3424012,
+      "clarification": false,
+      "actual": [
+        12,
+        13,
+        14
+      ],
+      "expected": [
+        12,
+        13,
+        14
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 29,
+      "elapsedMicros": 2318293,
+      "clarification": false,
+      "actual": [
+        16
+      ],
+      "expected": [
+        16,
+        18
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 30,
+      "elapsedMicros": 3619367,
+      "clarification": false,
+      "actual": [
+        20
+      ],
+      "expected": [
+        20,
+        21,
+        23
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 31,
+      "elapsedMicros": 2689830,
+      "clarification": false,
+      "actual": [],
+      "expected": [
+        24,
+        25,
+        27
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 32,
+      "elapsedMicros": 2711487,
+      "clarification": false,
+      "actual": [],
+      "expected": [
+        28,
+        30
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 33,
+      "elapsedMicros": 3155057,
+      "clarification": false,
+      "actual": [
+        32,
+        33,
+        34
+      ],
+      "expected": [
+        32,
+        33,
+        34
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 34,
+      "elapsedMicros": 2731260,
+      "clarification": false,
+      "actual": [
+        36,
+        37
+      ],
+      "expected": [
+        36,
+        37
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 35,
+      "elapsedMicros": 2592221,
+      "clarification": false,
+      "actual": [
+        38,
+        39
+      ],
+      "expected": [
+        38,
+        39
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 36,
+      "elapsedMicros": 4649993,
+      "clarification": false,
+      "actual": [
+        40,
+        41,
+        43,
+        13
+      ],
+      "expected": [
+        40,
+        41,
+        43
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 37,
+      "elapsedMicros": 3545827,
+      "clarification": false,
+      "actual": [
+        44,
+        45,
+        46
+      ],
+      "expected": [
+        44,
+        45,
+        46
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 38,
+      "elapsedMicros": 4413410,
+      "clarification": false,
+      "actual": [
+        48,
+        49,
+        51
+      ],
+      "expected": [
+        48,
+        49,
+        51
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 39,
+      "elapsedMicros": 4599085,
+      "clarification": false,
+      "actual": [
+        52,
+        53,
+        54
+      ],
+      "expected": [
+        52,
+        53,
+        54
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 40,
+      "elapsedMicros": 3226194,
+      "clarification": false,
+      "actual": [
+        57,
+        56
+      ],
+      "expected": [
+        56,
+        57,
+        59
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 41,
+      "elapsedMicros": 2567577,
+      "clarification": false,
+      "actual": [
+        60
+      ],
+      "expected": [
+        60,
+        61
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 42,
+      "elapsedMicros": 7172124,
+      "clarification": false,
+      "actual": [
+        62,
+        63
+      ],
+      "expected": [
+        62,
+        63
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 43,
+      "elapsedMicros": 3669249,
+      "clarification": false,
+      "actual": [
+        66,
+        65,
+        67
+      ],
+      "expected": [
+        64,
+        65,
+        66,
+        67
+      ],
+      "group": "compound"
+    },
+    {
+      "index": 44,
+      "elapsedMicros": 1325526,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 45,
+      "elapsedMicros": 1046957,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 46,
+      "elapsedMicros": 1037777,
+      "clarification": false,
+      "actual": [
+        8
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 47,
+      "elapsedMicros": 1623091,
+      "clarification": false,
+      "actual": [
+        14
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 48,
+      "elapsedMicros": 1762891,
+      "clarification": false,
+      "actual": [
+        19
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 49,
+      "elapsedMicros": 1254263,
+      "clarification": false,
+      "actual": [
+        21
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 50,
+      "elapsedMicros": 1488819,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 51,
+      "elapsedMicros": 1086073,
+      "clarification": false,
+      "actual": [
+        30
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 52,
+      "elapsedMicros": 1292784,
+      "clarification": false,
+      "actual": [
+        33
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 53,
+      "elapsedMicros": 1312892,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 54,
+      "elapsedMicros": 1181177,
+      "clarification": false,
+      "actual": [
+        41
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 55,
+      "elapsedMicros": 1184152,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 56,
+      "elapsedMicros": 1302898,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 57,
+      "elapsedMicros": 1426587,
+      "clarification": false,
+      "actual": [
+        54
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 58,
+      "elapsedMicros": 1025485,
+      "clarification": false,
+      "actual": [
+        58
+      ],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 59,
+      "elapsedMicros": 1223141,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "missing"
+    },
+    {
+      "index": 60,
+      "elapsedMicros": 955621,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 61,
+      "elapsedMicros": 852259,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 62,
+      "elapsedMicros": 1022119,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 63,
+      "elapsedMicros": 871299,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 64,
+      "elapsedMicros": 993910,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 65,
+      "elapsedMicros": 990431,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 66,
+      "elapsedMicros": 859448,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 67,
+      "elapsedMicros": 1106976,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 68,
+      "elapsedMicros": 1521525,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 69,
+      "elapsedMicros": 1063872,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 70,
+      "elapsedMicros": 1291140,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 71,
+      "elapsedMicros": 1174150,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 72,
+      "elapsedMicros": 1242094,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 73,
+      "elapsedMicros": 1119353,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 74,
+      "elapsedMicros": 1273658,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    },
+    {
+      "index": 75,
+      "elapsedMicros": 1192064,
+      "clarification": false,
+      "actual": [],
+      "expected": [],
+      "group": "unseen"
+    }
+  ]
+}
