@@ -1969,6 +1969,73 @@ private struct Replica: Codable {
         try requireCurrentObservationProfile()
     }
 
+    // Explicit, local metadata import: no reads of phone or bank accounts.
+    package func manualObservationAllowed(confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil && grants.memory &&
+            grants.blockedContext.isEmpty && observationProfileCurrent
+    }
+
+    package func manualObservationPage(_ source: ManualObservationSource, confidential: Bool) async throws -> ManualObservationPage {
+        guard manualObservationAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, profile = navigationIdentity, host = try observationHost()
+        let journal = try await host.service.checkedSnapshot()
+        guard generation == version, navigationIdentity == profile, !Task.isCancelled,
+              manualObservationAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        let scope = host.manualImportScope(source)
+        return .init(source: source, grant: journal.grants.first { $0.scope == scope },
+            entries: journal.entries.filter { $0.event.scope == scope }, profile: profile, generation: version)
+    }
+
+    package func manualObservationCurrent(_ page: ManualObservationPage, confidential: Bool) -> Bool {
+        page.generation == generation && page.profile == navigationIdentity &&
+            manualObservationAllowed(confidential: confidential)
+    }
+
+    package func enableManualObservation(_ source: ManualObservationSource, confidential: Bool) async throws {
+        let revision = observationRevision
+        guard manualObservationAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost(), scope = host.manualImportScope(source)
+        let journal = try await host.service.checkedSnapshot()
+        guard generation == version, !Task.isCancelled,
+              manualObservationAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        if !journal.grants.contains(where: { $0.scope == scope }) {
+            _ = try await host.service.enable(scope: scope, kinds: source.kinds, profileRevision: revision)
+        }
+    }
+
+    package func disableManualObservation(_ source: ManualObservationSource, confidential: Bool) async throws {
+        let revision = observationRevision
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try Task.checkCancellation()
+        try await host.service.disable(scope: host.manualImportScope(source), profileRevision: revision)
+    }
+
+    package func importManualObservation(_ preview: ManualObservationImport, page: ManualObservationPage,
+        confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
+        let revision = observationRevision
+        guard page.source == preview.source, manualObservationCurrent(page, confidential: confidential),
+              let grant = page.grant else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        guard grant.scope == host.manualImportScope(preview.source), grant.allowedKinds == preview.source.kinds,
+              ObservationEvent.validDate(now) else { throw ObservationIssue.denied }
+        try Task.checkCancellation()
+        let events = try host.projectManualImport(preview, now: now)
+        let receipt = try await host.service.ingest(events, grant: grant, now: now, profileRevision: revision)
+        guard !Task.isCancelled, manualObservationCurrent(page, confidential: confidential) else { throw ObservationIssue.staleGrant }
+        return receipt
+    }
+
+    package func acknowledgeManualObservation(_ ids: Set<UUID>, page: ManualObservationPage, confidential: Bool) async throws {
+        let revision = observationRevision
+        guard manualObservationCurrent(page, confidential: confidential), let grant = page.grant,
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        guard grant.scope == host.manualImportScope(page.source) else { throw ObservationIssue.denied }
+        try Task.checkCancellation()
+        try await host.service.acknowledge(ids, grant: grant, profileRevision: revision)
+    }
+
     /// Snapshot bound to this live Workspace, permission state and generation.
     /// No source-navigation capability or external mail is persisted.
     package struct MorningBriefingPage: Sendable {

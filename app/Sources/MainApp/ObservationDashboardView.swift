@@ -67,6 +67,7 @@ struct ObservationDashboardView: View {
                     }
                     DomainObservationsSection(space: space, confidential: confidential)
                     DialogueObservationSection(space: space, confidential: confidential)
+                    ManualObservationImportSection(space: space, confidential: confidential)
                     futureSources
                 } else {
                     if issue == nil { ProgressView("Открываем локальный журнал…") }
