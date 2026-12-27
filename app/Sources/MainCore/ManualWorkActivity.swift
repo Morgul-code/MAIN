@@ -38,18 +38,25 @@ package struct WorkActivityDigest: Codable, Equatable, Sendable {
 /// or permission loss must call discard(), not finish().
 package struct ManualWorkActivity: Equatable, Sendable {
     package enum State: Equatable, Sendable { case idle, active, finished }
+    package enum SessionLength: Int, CaseIterable, Identifiable, Sendable {
+        case fifteen = 15, thirty = 30
+        package var id: Int { rawValue }
+        package var seconds: TimeInterval { TimeInterval(rawValue * 60) }
+    }
     package static let maximumSeconds: TimeInterval = 30 * 60
     package private(set) var state: State = .idle
     package private(set) var category: WorkActivityCategory?
+    private var capSeconds = ManualWorkActivity.maximumSeconds
     private var start: TimeInterval?
     private var last: TimeInterval?
     private var totals: [WorkActivityCategory: TimeInterval] = [:]
     package private(set) var digest: WorkActivityDigest?
 
     package init() {}
-    package mutating func begin(at time: TimeInterval, category: WorkActivityCategory) {
+    package mutating func begin(at time: TimeInterval, category: WorkActivityCategory,
+                                length: SessionLength = .thirty) {
         guard state != .active, time.isFinite, time >= 0 else { return }
-        self.category = category; start = time; last = time
+        self.category = category; capSeconds = length.seconds; start = time; last = time
         totals = [:]; digest = nil; state = .active
     }
 
@@ -69,20 +76,21 @@ package struct ManualWorkActivity: Equatable, Sendable {
     /// No digest survives the abandoned session.
     package mutating func discard() {
         state = .idle; category = nil; start = nil; last = nil; totals.removeAll(); digest = nil
+        capSeconds = Self.maximumSeconds
     }
 
     package func remaining(at time: TimeInterval) -> TimeInterval {
         guard state == .active, let start, time.isFinite, time >= start else { return 0 }
-        return max(0, Self.maximumSeconds - (time - start))
+        return max(0, capSeconds - (time - start))
     }
 
     @discardableResult private mutating func advance(to time: TimeInterval) -> Bool {
         guard state == .active else { return false }
         guard let start, let last, let category, time.isFinite, time >= last, time >= start else { discard(); return false }
-        let end = min(time, start + Self.maximumSeconds)
+        let end = min(time, start + capSeconds)
         totals[category, default: 0] += end - last
         self.last = end
-        if time >= start + Self.maximumSeconds { finalize(); return false }
+        if time >= start + capSeconds { finalize(); return false }
         return true
     }
 

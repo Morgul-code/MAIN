@@ -10,6 +10,7 @@ import MainDomain
     let confidential: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var category = WorkActivityCategory.development
+    @State private var length = ManualWorkActivity.SessionLength.thirty
     @State private var session = ManualWorkActivity()
     @State private var clockOrigin = ContinuousClock().now
     @State private var sessionID: UUID?
@@ -17,6 +18,7 @@ import MainDomain
     @State private var saved: SavedManualActivityDigest?
     @State private var capTask: Task<Void, Never>?
     @State private var ioTask: Task<Void, Never>?
+    @State private var ioID = UUID()
     @State private var busy = false
     @State private var notice: String?
     @State private var savedCurrent = false
@@ -68,8 +70,9 @@ import MainDomain
                     }
                 }
                 Button("Очистить сохранённую сводку") {
-                    perform {
+                    perform { ticket in
                         try await space.clearManualActivity(confidential: confidential)
+                        guard ioID == ticket, !Task.isCancelled else { return }
                         saved = nil; savedCurrent = false; notice = "Локальная сводка очищена."
                     }
                 }.disabled(busy || confidential || space.networked || session.state == .active)
@@ -82,14 +85,15 @@ import MainDomain
         .task(id: key) {
             saved = nil
             if allowed {
-                let request = key
+                let request = key, ticket = ioID
                 let value = try? await space.savedManualActivity(confidential: confidential)
-                guard !Task.isCancelled, key == request else { return }
+                guard !Task.isCancelled, key == request, ioID == ticket, !busy else { return }
                 saved = value
             }
         }
         .onChange(of: category) {
             if session.state == .active {
+                guard allowed else { discard(clearSaved: true); return }
                 session.select(category, at: elapsed)
                 captureIfFinished()
             }
@@ -120,6 +124,11 @@ import MainDomain
             Picker("Выбранная категория", selection: $category) {
                 ForEach(WorkActivityCategory.allCases) { option in Text(label(option)).tag(option) }
             }.disabled(!allowed || busy)
+            Picker("Длительность", selection: $length) {
+                ForEach(ManualWorkActivity.SessionLength.allCases) { option in
+                    Text(String(option.rawValue) + " мин").tag(option)
+                }
+            }.disabled(!allowed || busy || session.state == .active)
             if session.state == .active {
                 Text("Перед сменой деятельности выбери другую категорию вручную.").font(.caption)
                 HStack {
@@ -127,13 +136,13 @@ import MainDomain
                     Button("Отменить и удалить") { discard() }
                 }
             } else {
-                Button("Начать 30-минутную сессию") { begin() }
+                Button("Начать ручную сессию · " + String(length.rawValue) + " мин") { begin() }
                     .buttonStyle(.borderedProminent).disabled(!allowed || busy)
                 if session.state == .finished && session.digest == nil {
                     Text("Нет полной минуты ни в одной категории; сохранять нечего.").font(.caption)
                 }
             }
-            Text("Не более 30 минут. При закрытии окна, потере активности сцены, смене профиля или прав незавершённая и несохранённая сессия уничтожается. Автозапуска нет.")
+            Text("15 или 30 минут по выбору. При закрытии окна, потере активности сцены, смене профиля или прав незавершённая и несохранённая сессия уничтожается. Автозапуска нет.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             if !allowed { Text("Ручная сессия сейчас недоступна по текущим правам или состоянию окна.").font(.caption).foregroundStyle(Theme.warning) }
         }
@@ -161,11 +170,13 @@ import MainDomain
         guard allowed, !busy, session.state != .active else { return }
         capTask?.cancel(); sessionID = UUID(); capturedAt = nil; savedCurrent = false; notice = nil
         clockOrigin = ContinuousClock().now
-        session.begin(at: 0, category: category)
+        let selectedLength = length, id = sessionID
+        session.begin(at: 0, category: category, length: selectedLength)
         capTask = Task { @MainActor in
-            do { try await Task.sleep(for: .seconds(ManualWorkActivity.maximumSeconds)); try Task.checkCancellation() }
+            do { try await Task.sleep(for: .seconds(selectedLength.seconds)); try Task.checkCancellation() }
             catch { return }
-            if allowed { finish() } else { discard() }
+            guard sessionID == id else { return }
+            if allowed { finish() } else { discard(clearSaved: true) }
         }
     }
     private func finish() {
@@ -180,28 +191,36 @@ import MainDomain
     }
     private func discard(clearSaved: Bool = false) {
         if clearSaved { saved = nil }
+        ioID = UUID()
         capTask?.cancel(); capTask = nil; ioTask?.cancel(); ioTask = nil
         session.discard(); sessionID = nil; capturedAt = nil; savedCurrent = false; busy = false
     }
     private func save() {
         guard allowed, !savedCurrent, let digest = session.digest,
               let sessionID, let capturedAt else { return }
-        perform {
+        perform { ticket in
             try await space.saveManualActivity(digest, session: sessionID, capturedAt: capturedAt,
                                                confidential: confidential)
-            try Task.checkCancellation()
-            saved = try await space.savedManualActivity(confidential: confidential)
-            savedCurrent = true; notice = "Сохранена только последняя агрегированная сводка."
+            guard ioID == ticket, allowed, !Task.isCancelled else { return }
+            let value = try await space.savedManualActivity(confidential: confidential)
+            guard ioID == ticket, allowed, !Task.isCancelled else { return }
+            saved = value; savedCurrent = true; notice = "Сохранена только последняя агрегированная сводка."
         }
     }
-    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+    private func perform(_ action: @escaping @MainActor (UUID) async throws -> Void) {
         guard !busy, !confidential, !space.networked else { return }
-        busy = true; notice = nil
+        let ticket = UUID()
+        ioID = ticket; busy = true; notice = nil
         ioTask = Task { @MainActor in
-            defer { busy = false; ioTask = nil }
-            do { try await action() }
-            catch is CancellationError {} catch {
-                if !Task.isCancelled { notice = "Не удалось выполнить локальную операцию. Проверь текущие права и хранилище." }
+            defer { if ioID == ticket { busy = false; ioTask = nil } }
+            do {
+                try Task.checkCancellation()
+                guard ioID == ticket else { return }
+                try await action(ticket)
+            } catch is CancellationError {} catch {
+                if ioID == ticket && !Task.isCancelled {
+                    notice = "Не удалось выполнить локальную операцию. Проверь текущие права и хранилище."
+                }
             }
         }
     }
