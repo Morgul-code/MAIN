@@ -21,7 +21,7 @@ struct IntegrationView: View {
                 service("Todoist", subtitle: "Сегодня и просроченные. Импорт и создание задач по вашей команде.", icon: "checklist", scope: "Задачи", action: "Открыть Todoist") { todoistOpen = true }
                 service("Календарь", subtitle: "Календари macOS, включая синхронизированные Google. События после проверки.", icon: "calendar.badge.clock", scope: space.calendarSelection == nil ? "Выбрать календари" : "Выбор сохранён", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
                 service("Gmail", subtitle: "Входящие и черновики с отдельным доступом. Без отправки писем и передачи текста модели.", icon: "envelope", scope: "Письма и черновики", action: "Открыть Gmail") { gmailOpen = true }
-                service("Веб-поиск", subtitle: "Публичные источники через Tavily. Без платного переключения; выбор источников вручную.", icon: "magnifyingglass", scope: "Бесплатный · с лимитом", action: "Открыть поиск") { publicSearchOpen = true }
+                service("Веб-поиск", subtitle: "Tavily и Exa: публичные источники и ручной выбор. Без платного переключения.", icon: "magnifyingglass", scope: "Бесплатный · с лимитом", action: "Открыть поиск") { publicSearchOpen = true }
                 service("GitHub", subtitle: "Задачи и PR публичных репозиториев. Без токена и изменений GitHub.", icon: "chevron.left.forwardslash.chevron.right", scope: "Только публичные", action: "Открыть GitHub") { githubOpen = true }
                 }
                 DashboardSection("Инструменты разработчика")

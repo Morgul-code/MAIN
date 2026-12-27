@@ -20,7 +20,14 @@ import Observation
     @ObservationIgnored private var selectionEpoch = UUID()
     private var closed = false
     var query = ""
-    var mode: PublicWebSearchMode = .keyless
+    var mode: PublicWebSearchMode = .keyless {
+        didSet {
+            if oldValue != mode {
+                cancelPreview()
+                confirmedFree = false; result = nil; selected = []; message = nil
+            }
+        }
+    }
     var confirmedFree = false
     private(set) var preview: Workspace.PublicWebSearchApproval?
     private(set) var result: PublicWebSearchResult?
@@ -58,16 +65,16 @@ import Observation
         catch { usage = nil; describe(error) }
     }
     func saveKey(_ key: String) {
-        guard current, !running, preview == nil, mode == .researcherKey, confirmedFree else { return }
+        guard current, !running, preview == nil, mode.requiresKey, confirmedFree else { return }
         do {
-            try PublicWebSearchKeychain(namespace: main.profileNamespace).save(key, confirmedFreeResearcherNoPayment: true)
+            try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).save(key, confirmedFreeNoPayment: true)
             message = "Ключ сохранён в Связке ключей. Тариф не проверялся автоматически."
         } catch { describe(error) }
     }
     func eraseKey() {
-        guard current, !running, preview == nil, mode == .researcherKey else { return }
+        guard current, !running, preview == nil, mode.requiresKey else { return }
         do {
-            try PublicWebSearchKeychain(namespace: main.profileNamespace).erase()
+            try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).erase()
             confirmedFree = false; message = "Ключ удалён. Лимит MAIN не сброшен."
         } catch { describe(error) }
     }
@@ -79,14 +86,17 @@ import Observation
         result = nil; selected = []; message = nil; credential = nil; credentialFromVault = false
         do {
             let q = try PublicWebSearchQuery(query)
-            if mode == .researcherKey {
+            if mode.requiresKey {
                 guard confirmedFree else { throw PublicWebSearchIssue.credential }
-                if let authorizedCredential { credential = authorizedCredential }
+                if let authorizedCredential {
+                    guard authorizedCredential.mode == mode else { throw PublicWebSearchIssue.credential }
+                    credential = authorizedCredential
+                }
                 else {
-                    guard let key = try PublicWebSearchKeychain(namespace: main.profileNamespace).load() else {
+                    guard let key = try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).load() else {
                         throw PublicWebSearchIssue.credential
                     }
-                    credential = try .init(key: key, confirmedFreeResearcherNoPayment: true)
+                    credential = try .init(key: key, mode: mode, confirmedFreeNoPayment: true)
                     credentialFromVault = true
                 }
             } else if authorizedCredential != nil { throw PublicWebSearchIssue.credential }
@@ -102,11 +112,11 @@ import Observation
 
     func perform(ownerConfirmedExactQuery: Bool) async {
         guard current, !running, let review = preview, query.trimmingCharacters(in: .whitespacesAndNewlines) == review.query.text,
-              mode == review.mode, mode != .researcherKey || confirmedFree else { cancelPreview(); return }
+              mode == review.mode, !mode.requiresKey || confirmedFree else { cancelPreview(); return }
         let key = credential
         if credentialFromVault {
             do {
-                guard let saved = try PublicWebSearchKeychain(namespace: main.profileNamespace).load(),
+                guard let saved = try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).load(),
                       key?.matchesSavedKey(saved) == true else { throw PublicWebSearchIssue.credential }
             } catch { cancelPreview(); describe(error); return }
         }
@@ -117,7 +127,8 @@ import Observation
             let fetched = try await space.executePublicWebSearch(review, destination: conversation,
                 ownerConfirmedExactQuery: ownerConfirmedExactQuery, credential: key,
                 confidential: false, transport: transport,
-                isCurrent: { self.current && self.selectionEpoch == epoch })
+                isCurrent: { self.current && self.selectionEpoch == epoch && self.mode == review.mode &&
+                    (!review.mode.requiresKey || self.confirmedFree) })
             guard current, selectionEpoch == epoch, !Task.isCancelled else { return }
             result = fetched; selected = []
             message = fetched.sources.isEmpty ? "По этому запросу нет доступных источников." : nil
@@ -155,7 +166,7 @@ import Observation
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Веб-поиск", systemImage: "magnifyingglass").font(.title2.bold())
-                    Text("Tavily · только публичный поиск · без платного переключения")
+                    Text("Tavily и Exa · только публичные запросы · без платного переключения")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -171,14 +182,21 @@ import Observation
                         DashboardCard {
                             Picker("Доступ", selection: $controller.mode) {
                                 ForEach(PublicWebSearchMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                            }.pickerStyle(.segmented).disabled(controller.running || controller.preview != nil)
-                            Text("Keyless может ограничиваться по IP. Researcher — 1 000 кредитов/месяц по текущему тарифу; точный остаток смотрите в кабинете.")
+                            }.pickerStyle(.menu).disabled(controller.running || controller.preview != nil)
+                                .onChange(of: controller.mode) { _, _ in keyInput = "" }
+                            Text(controller.mode == .exaStarterKey
+                                ? "Exa Starter: $10 бесплатного баланса в месяц по текущему тарифу; Lite использует кэш, а не заново загруженные страницы."
+                                : "Keyless может ограничиваться по IP. Researcher: 1 000 кредитов в месяц по текущему тарифу; остаток смотрите в кабинете.")
                                 .font(.caption).foregroundStyle(Theme.secondary)
-                            if controller.mode == .researcherKey { keySettings }
+                            if controller.mode.requiresKey { keySettings }
                             if let u = controller.usage {
                                 Text("Лимит MAIN · \(u.attempts24h)/\(PublicWebSearchUsage.dailyLimit) за 24 ч · \(u.attempts30d)/\(PublicWebSearchUsage.monthlyLimit) за 30 д")
                                     .font(.caption.monospacedDigit())
-                                Text("Сообщённые кредиты: \(u.reportedCredits30d) · неизвестно: \(u.unknown30d)")
+                                Text("Tavily · \(u.tavilyAttempts30d) запросов · \(u.reportedCredits30d) сообщённых кредитов")
+                                    .font(.caption).foregroundStyle(Theme.secondary)
+                                Text("Exa · \(u.exaAttempts30d) запросов · \((Double(u.reportedExaMicroDollars30d) / 1_000_000).formatted(.currency(code: "USD").precision(.fractionLength(4)))) оценки по ответам")
+                                    .font(.caption).foregroundStyle(Theme.secondary)
+                                Text("Неизвестный расход: \(u.unknown30d) запросов. Это не сумма списания с карты.")
                                     .font(.caption).foregroundStyle(Theme.secondary)
                                 if u.billingBlocked { Text("Поиск остановлен защитой тарифа.").foregroundStyle(Theme.warning) }
                                 if let next = u.nextAllowed { Text("Следующее возможное обращение: \(next.formatted())").font(.caption).foregroundStyle(Theme.warning) }
@@ -190,7 +208,7 @@ import Observation
                             TextField("Например, NASA James Webb", text: $controller.query, axis: .vertical)
                                 .textFieldStyle(.roundedBorder).lineLimit(1...3)
                                 .disabled(controller.running || controller.preview != nil)
-                            Text("Tavily получит только этот запрос. Не включайте имена частных лиц, переписку, пароли, данные задач или памяти.")
+                            Text("\(controller.mode.service.title) получит только этот запрос. Не включайте имена частных лиц, переписку, пароли, данные задач или памяти.")
                                 .font(.caption).foregroundStyle(Theme.secondary)
                             if let preview = controller.preview {
                                 Text("Будет отправлено:").font(.caption.weight(.medium))
@@ -212,7 +230,7 @@ import Observation
                                 }
                             } else {
                                 Button("Проверить запрос") { controller.prepare() }.buttonStyle(.borderedProminent).tint(Theme.control)
-                                    .disabled(controller.mode == .researcherKey && !controller.confirmedFree)
+                                    .disabled(controller.mode.requiresKey && !controller.confirmedFree)
                             }
                         }
                         if let result = controller.result { results(result) }
@@ -230,16 +248,19 @@ import Observation
 
     private var keySettings: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Link("Проверить тариф и лимит ключа в Tavily", destination: URL(string: "https://app.tavily.com/")!)
+            Link("Проверить тариф и бюджет ключа", destination: URL(string:
+                controller.mode == .exaStarterKey ? "https://dashboard.exa.ai/" : "https://app.tavily.com/")!)
                 .font(.callout)
-            Toggle("Я проверил: бесплатный Researcher, без карты, Pay As You Go выключен, лимит ключа задан.",
+            Toggle(controller.mode == .exaStarterKey
+                ? "Я проверил: бесплатный Starter, без карты, автопополнение выключено, бюджет ключа задан."
+                : "Я проверил: бесплатный Researcher, без карты, Pay As You Go выключен, лимит ключа задан.",
                    isOn: $controller.confirmedFree).toggleStyle(.checkbox)
             Text("MAIN не может автоматически проверить тариф произвольного ключа. Не используйте платный ключ.")
                 .font(.caption).foregroundStyle(Theme.warning)
-            SecureField("API-ключ Researcher", text: $keyInput).textFieldStyle(.roundedBorder)
+            SecureField("API-ключ \(controller.mode.service.title)", text: $keyInput).textFieldStyle(.roundedBorder)
             HStack {
                 Button("Сохранить ключ") { controller.saveKey(keyInput); keyInput = "" }
-                    .disabled(!controller.confirmedFree || !PublicWebSearchCredential.valid(keyInput))
+                    .disabled(!controller.confirmedFree || !PublicWebSearchCredential.valid(keyInput, mode: controller.mode))
                 Button("Удалить сохранённый ключ") { controller.eraseKey(); keyInput = "" }
             }.font(.caption)
             Text("Для поиска будет использован ранее сохранённый ключ только в выбранном режиме.")
@@ -250,13 +271,17 @@ import Observation
     private func results(_ result: PublicWebSearchResult) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Источники · \(result.sources.count)").font(.headline)
+                Text("\(result.service.title) · Источники · \(result.sources.count)").font(.headline)
                 Spacer()
                 Button("Выбрать все") { controller.selectAll() }.buttonStyle(.link)
                     .disabled(result.sources.isEmpty)
             }
             Text("Получено \(result.fetchedAt.formatted()) · выдержки не проверены и могут содержать ошибки.")
                 .font(.caption).foregroundStyle(Theme.secondary)
+            if result.service.usesCachedContent {
+                Text("Exa Lite: выдержки из кэша. Дата получения не гарантирует свежесть страницы.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+            }
             ForEach(result.sources) { source in
                 DashboardCard {
                     Toggle(isOn: Binding(get: { controller.selected.contains(source.url) }, set: {
