@@ -4,7 +4,7 @@ import CryptoKit
 #endif
 
 package enum EngineeringPatchIssue: Error, Equatable, Sendable {
-    case denied, stalePreview, changedBase, executable, noChanges, tooComplex, unsupportedLineEnding, changedReplacement
+    case denied, stalePreview, changedBase, executable, noChanges, tooComplex, unsupportedLineEnding, changedReplacement, unsafeHandoffPath
 }
 
 package enum EngineeringPatchLineEnding: String, Sendable {
@@ -181,6 +181,39 @@ package enum EngineeringPatchPolicy {
         }
         if !current.isEmpty { try append(current, ending: .none) }
         return result
+    }
+
+    /// Export only a full, already byte-reconstructable single-file diff.
+    /// No path quoting ambiguity, no metadata/mode changes or binary patch.
+    /// Preserve CRLF bytes and explicit EOF markers in unified format.
+    static func unifiedHandoff(_ patch: EngineeringPatchPreview) throws -> String {
+        let path = patch.binding.relativePath
+        guard path.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
+                                   (48...57).contains($0) || [45,46,47,95].contains($0) }) else {
+            throw EngineeringPatchIssue.unsafeHandoffPath
+        }
+        let old = patch.rows.filter { $0.kind != .added }
+        let new = patch.rows.filter { $0.kind != .removed }
+        let oldBytes = old.reduce(into: Data()) { $0.append($1.utf8Data) }
+        let newBytes = new.reduce(into: Data()) { $0.append($1.utf8Data) }
+        guard EngineeringPatchHash.sha256(oldBytes) == patch.baseSHA256,
+              EngineeringPatchHash.sha256(newBytes) == patch.replacementSHA256,
+              oldBytes.count == patch.baseBytes, newBytes.count == patch.replacementBytes,
+              oldBytes != newBytes else { throw EngineeringPatchIssue.changedBase }
+        var result = Data(("--- a/" + path + "\n+++ b/" + path + "\n@@ -" +
+            (old.isEmpty ? "0" : "1") + "," + String(old.count) + " +" +
+            (new.isEmpty ? "0" : "1") + "," + String(new.count) + " @@\n").utf8)
+        for row in patch.rows {
+            result.append(row.kind == .removed ? 45 : row.kind == .added ? 43 : 32)
+            result.append(row.utf8Data)
+            if row.ending == .none {
+                result.append(contentsOf: "\n\\ No newline at end of file\n".utf8)
+            }
+            guard result.count <= EngineeringCreatePolicy.limit else { throw EngineeringPatchIssue.tooComplex }
+        }
+        let output = try EngineeringReadPolicy.validateText(result)
+        guard Data(output.utf8) == result else { throw EngineeringPatchIssue.unsupportedLineEnding }
+        return output
     }
 
     /// Build a complete deterministic LCS line diff. Both inputs are bounded
