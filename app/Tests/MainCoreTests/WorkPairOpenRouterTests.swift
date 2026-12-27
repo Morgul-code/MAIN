@@ -51,6 +51,118 @@ import Testing
 }
 
 @MainActor struct WorkPairOpenRouterTests {
+    @Test func exactLaneProofRestoresHistoryWithoutNetworkAndRequiresSameFreeModel() async throws {
+        let alpha = PairRouterMock(model: "fixture/alpha:free"), beta = PairRouterMock(model: "fixture/beta:free")
+        func makePair(_ a: PairRouterMock, _ b: PairRouterMock) -> DualChatPair {
+            var opened = 0
+            return DualChatPair(factory: { selection in
+                if selection == .openRouter {
+                    opened += 1
+                    return OpenRouterProvider(http: opened == 1 ? a : b)
+                }
+                return LocalProvider()
+            })
+        }
+        let profile = UUID(), old = makePair(alpha, beta)
+        try old.bindProfile(profile, archive: nil)
+        #expect(old.left.choose(.openRouter) && old.right.choose(.openRouter))
+        let key = "fixture-test-key-not-real"
+        let proofA = Data(repeating: 3, count: 32), proofB = Data(repeating: 4, count: 32)
+        try old.configureOpenRouter(.init(profile: profile, lane: "A", key: key, proof: proofA), lane: old.left)
+        try old.configureOpenRouter(.init(profile: profile, lane: "B", key: key, proof: proofB), lane: old.right)
+        let authority = try PairBudgetFixture()
+        for lane in [old.left, old.right] {
+            lane.bindOpenRouterDispatch { router in router.bindBudget(to: authority, contour: .engineering, module: .engineering) }
+            try await lane.refreshOpenRouter()
+        }
+        try old.left.chooseOpenRouter(alpha.model); try old.right.chooseOpenRouter(beta.model)
+        old.left.dialogue.draft = "Fixture unique left"
+        let leftTask = try #require(try old.left.send()); await leftTask.value
+        old.right.dialogue.draft = "Fixture unique right"
+        let rightTask = try #require(try old.right.send()); await rightTask.value
+        old.left.dialogue.draft = "Left retained draft"
+        old.right.dialogue.draft = "Right retained draft"
+        let checkpoint = try old.checkpoint(profile: profile)
+        let bytes = try JSONEncoder().encode(checkpoint.archive)
+        let text = String(decoding: bytes, as: UTF8.self)
+        #expect(!text.contains(key) && checkpoint.archive.geminiCount == 0 && checkpoint.archive.cloudBinding == nil)
+        #expect(checkpoint.archive.left.sessions.first?.routerProof == proofA && checkpoint.archive.right.sessions.first?.routerProof == proofB)
+        let archive = try JSONDecoder().decode(WorkPairArchive.self, from: bytes)
+        #expect(archive.valid && archive.format == 2 && archive.cloudCount == 2)
+        // Different navigation identity after restart; stable proofs are issued
+        // by the same encrypted Workspace for the current identity.
+        let newScope = UUID(), freshA = PairRouterMock(model: alpha.model), freshB = PairRouterMock(model: "fixture/retired-replacement:free")
+        let reopened = makePair(freshA, freshB)
+        try reopened.bindProfile(newScope, archive: archive)
+        #expect(reopened.left.hasDeferredRouterHistory && reopened.right.hasDeferredRouterHistory)
+        #expect(reopened.left.dialogue.exchanges.isEmpty && reopened.right.dialogue.draft.isEmpty)
+        #expect(freshA.requests.isEmpty && freshB.requests.isEmpty)
+        #expect(throws: Failure.identity) {
+            try reopened.configureOpenRouter(.init(profile: profile, lane: "A", key: key, proof: proofA), lane: reopened.left)
+        }
+        #expect(throws: Failure.identity) {
+            try reopened.configureOpenRouter(.init(profile: newScope, lane: "B", key: key, proof: proofB), lane: reopened.left)
+        }
+        #expect(throws: Failure.identity) {
+            try reopened.configureOpenRouter(.init(profile: newScope, lane: "A", key: "different-fixture-key", proof: proofB), lane: reopened.left)
+        }
+        #expect(throws: Failure.identity) { try reopened.left.configureOpenRouter(key) }
+        #expect(reopened.left.hasDeferredRouterHistory && !reopened.left.dialogue.hasDraft)
+        #expect((try reopened.checkpoint(profile: newScope)).archive.left.sessions == archive.left.sessions)
+        try reopened.configureOpenRouter(.init(profile: newScope, lane: "A", key: key, proof: proofA), lane: reopened.left)
+        #expect(reopened.left.dialogue.draft == "Left retained draft")
+        #expect(reopened.left.dialogue.transcript.contains("Fixture unique left") && !reopened.left.dialogue.transcript.contains("Fixture unique right"))
+        #expect(!reopened.left.canDispatch && reopened.left.preferredRouterModelID == alpha.model)
+        #expect(reopened.right.dialogue.exchanges.isEmpty && reopened.right.hasDeferredRouterHistory)
+        #expect(freshA.requests.isEmpty && freshB.requests.isEmpty)
+        // Removing Gemini histories must not change either router archive.
+        let nongemini = try reopened.checkpoint(profile: newScope, excludingGemini: true).archive
+        #expect(nongemini.left.sessions.count == 1 && nongemini.right.sessions.count == 1)
+        try reopened.configureOpenRouter(.init(profile: newScope, lane: "B", key: key, proof: proofB), lane: reopened.right)
+        #expect(reopened.right.dialogue.draft == "Right retained draft")
+        #expect(freshA.requests.isEmpty && freshB.requests.isEmpty)
+        for lane in [reopened.left, reopened.right] {
+            lane.bindOpenRouterDispatch { router in router.bindBudget(to: authority, contour: .engineering, module: .engineering) }
+            try await lane.refreshOpenRouter()
+        }
+        #expect(reopened.left.canDispatch && reopened.left.openRouter?.selectedModelID == alpha.model)
+        #expect(!reopened.right.canDispatch && reopened.right.preferredRouterModelID == beta.model)
+        #expect(throws: Failure.budget) { try reopened.right.send() }
+        #expect(freshB.requests.count == 2)
+        let sent = try #require(try reopened.left.send()); await sent.value
+        let body = String(decoding: try #require(freshA.requests.last?.httpBody), as: UTF8.self)
+        #expect(body.contains("Fixture unique left") && !body.contains("Fixture unique right"))
+        let removed = try reopened.checkpoint(profile: newScope, removing: reopened.left).archive
+        #expect(removed.left.sessions.isEmpty && removed.right.sessions.count == 1)
+        reopened.left.resetOpenRouter()
+        #expect(reopened.right.dialogue.transcript.contains("Fixture unique right"))
+    }
+
+    @Test func versionOneArchivesMigrateAndRejectRouterPayloadInOldFormat() throws {
+        let old = WorkPairArchive(saved: Date(), left: .init(selected: .compact, sessions: [
+            .init(model: .compact, id: UUID(), draft: "old fixture", rows: [])
+        ]), right: .init(selected: .geminiLite, sessions: []), cloudBinding: nil)
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        object["format"] = 1
+        let migrated = try JSONDecoder().decode(WorkPairArchive.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(migrated.format == 2 && migrated.sameContent(as: old))
+        let roundtrip = try JSONDecoder().decode(WorkPairArchive.self, from: JSONEncoder().encode(migrated))
+        #expect(roundtrip == migrated)
+        let router = WorkPairArchive(saved: Date(), left: .init(selected: .openRouter, sessions: [
+            .init(model: .openRouter, id: UUID(), draft: "router fixture", rows: [],
+                  routerModelID: "fixture/alpha:free", routerProof: Data(repeating: 5, count: 32))
+        ]), right: .init(selected: .compact, sessions: []), cloudBinding: nil)
+        #expect(router.valid)
+        var tampered = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(router)) as? [String: Any])
+        tampered["format"] = 1
+        #expect(throws: Failure.storage) { try JSONDecoder().decode(WorkPairArchive.self, from: JSONSerialization.data(withJSONObject: tampered)) }
+        let paid = WorkPairArchive.Session(model: .openRouter, id: UUID(), draft: "fixture", rows: [],
+            routerModelID: "fixture/alpha", routerProof: Data(repeating: 5, count: 32))
+        let wrongProvider = WorkPairArchive.Session(model: .geminiLite, id: UUID(), draft: "fixture", rows: [],
+            routerModelID: "fixture/alpha:free", routerProof: Data(repeating: 5, count: 32))
+        #expect(!paid.valid && !wrongProvider.valid)
+    }
+
     @Test func laneSpecificRouterSessionAndVerifiedModelOnly() async throws {
         let a = PairRouterMock(model: "fixture/alpha:free")
         let b = PairRouterMock(model: "fixture/beta:free")

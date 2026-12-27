@@ -69,9 +69,9 @@ struct DualChatView: View {
             GeometryReader { geo in
                 if geo.size.width >= 540 {
                     HStack(spacing: 0) {
-                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onReset: { saveArchive(removing: pair.left) })
+                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.left) }, onReset: { saveArchive(removing: pair.left) })
                         Divider()
-                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onReset: { saveArchive(removing: pair.right) })
+                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.right) }, onReset: { saveArchive(removing: pair.right) })
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -80,9 +80,9 @@ struct DualChatView: View {
                             Text("B · " + pair.right.selected.rawValue).tag("B")
                         }.pickerStyle(.segmented).padding(6)
                         if compactLane == "A" {
-                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onReset: { saveArchive(removing: pair.left) })
+                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.left) }, onReset: { saveArchive(removing: pair.left) })
                         } else {
-                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onReset: { saveArchive(removing: pair.right) })
+                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.right) }, onReset: { saveArchive(removing: pair.right) })
                         }
                     }
                 }
@@ -128,15 +128,15 @@ struct DualChatView: View {
         }
         .onDisappear { pairVoice.stop(); pair.stopAll(); _ = saveArchive(quiet: true); key = "" }
         .confirmationDialog("Сбросить подключение Gemini и его чаты?", isPresented: $resetOpen, titleVisibility: .visible) {
-            Button("Сбросить облачные чаты в паре", role: .destructive) {
+            Button("Сбросить чаты Gemini в паре", role: .destructive) {
                 if pairVoice.activeLane?.selected.isGemini == true { pairVoice.stop() }
-                guard saveArchive(excludingCloud: true) else { return }
+                guard saveArchive(excludingGemini: true) else { return }
                 pair.resetGemini()
-                notice = "Облачные чаты и локальная копия ключа в рабочей паре очищены."
+                notice = "Чаты Gemini и локальная копия его ключа в рабочей паре очищены."
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Удалятся облачные диалоги и черновики обеих панелей, включая их сохранённые копии. Локальные чаты и ключ в Связке ключей не изменятся.")
+            Text("Удалятся Gemini-диалоги и черновики обеих панелей, включая их сохранённые копии. OpenRouter, локальные чаты и ключ в Связке ключей не изменятся.")
         }
     }
 
@@ -154,6 +154,14 @@ struct DualChatView: View {
         _ = saveArchive(quiet: true)
     }
 
+    private func configureRouter(_ value: String, lane: DualChatLane) throws {
+        if let space = storage {
+            let authorization = try space.workPairOpenRouterAuthorization(value, lane: lane.label, confidential: false)
+            try pair.configureOpenRouter(authorization, lane: lane)
+        } else { try lane.configureOpenRouter(value) }
+        _ = saveArchive(quiet: true)
+    }
+
     private func keyError(_ error: Error) -> String {
         if (error as? Failure) == .identity, pair.hasDeferredCloudHistory {
             return "Архив облачных чатов связан с другим ключом. Подключите прежний ключ или явно сбросьте сохранённые облачные чаты."
@@ -163,7 +171,7 @@ struct DualChatView: View {
 
     /// Checkpoint every few seconds, on deliberate close and before deleting
     /// any saved session. Only explicit opt-in permits the encrypted write.
-    @discardableResult private func saveArchive(quiet: Bool = false, excludingCloud: Bool = false,
+    @discardableResult private func saveArchive(quiet: Bool = false, excludingCloud: Bool = false, excludingGemini: Bool = false,
                                                   removing lane: DualChatLane? = nil) -> Bool {
         guard let space = storage, space.workPairPersistenceEnabled else { return true }
         guard !space.busy, space.approval == nil, pair.boundProfile == space.navigationIdentity else {
@@ -171,7 +179,7 @@ struct DualChatView: View {
             return false
         }
         do {
-            let item = try pair.checkpoint(profile: space.navigationIdentity, excludingCloud: excludingCloud, removing: lane)
+            let item = try pair.checkpoint(profile: space.navigationIdentity, excludingCloud: excludingCloud, excludingGemini: excludingGemini, removing: lane)
             try space.saveWorkPair(item.archive, profile: space.navigationIdentity, confidential: false)
             let message = item.omitted == 0 ? "Обычные чаты и черновики сохраняются только на Mac."
                 : "Сохранено только допустимое содержимое. Не перенесено реплик/черновиков: \(item.omitted) (секреты, защищённые данные, незавершённые ответы или лимит)."
@@ -215,7 +223,7 @@ struct DualChatView: View {
                     }
                     Spacer(minLength: 0)
                 }.controlSize(.small)
-                Text("Локальные и Gemini-чаты отдельно для обеих панелей. OpenRouter — только текущий сеанс. Секреты, вложения, локальные операции и незавершённые ответы не сохраняются.")
+                Text("Локальные, Gemini- и OpenRouter-чаты отдельно для обеих панелей. Облачные архивы открываются только прежним ключом. Секреты, вложения, локальные операции и незавершённые ответы не сохраняются.")
                     .font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("В текущем режиме локальный архив недоступен. Переписка остаётся в памяти приложения.")
@@ -306,6 +314,7 @@ private struct DualChatLaneView: View {
     @Bindable var lane: DualChatLane
     let target: DualChatLane
     let voice: PairVoiceController
+    let onConfigureRouter: (String) throws -> Void
     let onReset: () -> Bool
     @State private var message: String?
     @State private var refreshing: Task<Void, Never>?
@@ -314,7 +323,8 @@ private struct DualChatLaneView: View {
 
     private var chat: Dialogue { lane.dialogue }
     private var colour: Color { lane.label == "A" ? Theme.accent : Theme.signal }
-    private var deferred: Bool { lane.selected.isGemini && pair.hasDeferredCloudHistory }
+    private var deferred: Bool { (lane.selected.isGemini && pair.hasDeferredCloudHistory) ||
+        (lane.selected == .openRouter && lane.hasDeferredRouterHistory) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -371,7 +381,7 @@ private struct DualChatLaneView: View {
             }.labelsHidden().pickerStyle(.menu).disabled(lane.busy)
                 .accessibilityLabel("Модель панели \(lane.label)")
             HStack(spacing: 6) {
-                Circle().fill(chat.provider.capabilities.ready ? Color.green : Theme.warning).frame(width: 7, height: 7)
+                Circle().fill(chat.provider.capabilities.ready && (lane.selected != .openRouter || lane.routerSelectionReady) ? Color.green : Theme.warning).frame(width: 7, height: 7)
                 Text(lane.selected == .openRouter ? "OpenRouter · только Free" : lane.selected.isGemini ? "Gemini · внешний сервис" : "Ollama · только Mac")
                     .font(.caption).foregroundStyle(Theme.secondary)
                 Spacer(minLength: 0)
@@ -391,8 +401,12 @@ private struct DualChatLaneView: View {
                                 guard let key = try OpenRouterKeychain(namespace: namespace).load() else {
                                     message = "Сначала сохраните OpenRouter API-ключ в настройках MAIN."; return
                                 }
-                                try lane.configureOpenRouter(key); message = nil
-                            } catch { message = "Не удалось подключить сохранённый ключ." }
+                                try onConfigureRouter(key); message = nil
+                            } catch {
+                                message = (error as? Failure) == .identity
+                                    ? "Архив связан с прежним ключом этой панели. Подключите тот же ключ или явно удалите архив."
+                                    : "Не удалось подключить сохранённый ключ."
+                            }
                         }.disabled(lane.busy)
                     } else {
                         Button(router.connected ? "Обновить Free" : "Проверить Free") {
@@ -407,33 +421,46 @@ private struct DualChatLaneView: View {
                             .help("Отключить ключ и очистить только OpenRouter-чат этой панели")
                             .disabled(lane.busy)
                     }
+                    if lane.hasDeferredRouterHistory {
+                        Button("Удалить архив…") { resetRouterPrompt = true }
+                            .disabled(lane.busy)
+                    }
                     Spacer(minLength: 0)
                     if lane.checking { ProgressView().controlSize(.small) }
                 }.controlSize(.small)
                 if router.connected {
                     Picker("Бесплатная модель", selection: Binding(
-                        get: { router.selectedModelID },
+                        get: { lane.preferredRouterModelID ?? router.selectedModelID },
                         set: { id in
                             voice.stop(lane: lane)
                             do { try lane.chooseOpenRouter(id); message = nil }
                             catch { message = "Перед сменой модели очистите этот чат. Выбирайте только проверенные бесплатные модели." }
                         })) {
-                            if !router.models.contains(where: { $0.id == router.selectedModelID }) {
-                                Text("Требуется бесплатная модель").tag(router.selectedModelID)
+                            if let preferred = lane.preferredRouterModelID, !router.models.contains(where: { $0.id == preferred }) {
+                                Text(preferred + " · не подтверждена").tag(preferred)
                             }
                             ForEach(router.models) { model in Text(model.name + " · " + model.id).tag(model.id) }
-                        }.controlSize(.small).disabled(lane.busy || !chat.exchanges.isEmpty || chat.hasDraft)
+                        }.controlSize(.small).disabled(lane.busy || router.catalogNeedsRefresh || !chat.exchanges.isEmpty || chat.hasDraft)
                 }
                 if !lane.openRouterDispatchBound {
                     Text("Инженерный бюджет не подключён. Отправка отключена.")
                         .font(.caption2).foregroundStyle(Theme.warning)
                 }
                 if let issue = router.lastIssue { Text(issue).font(.caption2).foregroundStyle(Theme.warning) }
-                Text("Только неперсональный текст. История OpenRouter этой панели хранится до выхода из MAIN; для смены модели очистите чат.")
+                if lane.hasDeferredRouterHistory {
+                    Text("Локальный архив ожидает прежнего ключа. По сети ничего не отправлено.")
+                        .font(.caption2).foregroundStyle(Theme.warning)
+                } else if router.hasKey && !lane.routerSelectionReady {
+                    Text("История открыта, но прежняя модель ещё не подтверждена. Проверьте бесплатный каталог; если модель недоступна, скопируйте нужное и очистите чат для выбора другой.")
+                        .font(.caption2).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Только неперсональный текст. При включённом локальном архиве история и черновик сохраняются отдельно для этой панели. Для смены конкретной модели очистите чат.")
                     .font(.caption2).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             }.confirmationDialog("Отключить OpenRouter и очистить этот чат?", isPresented: $resetRouterPrompt) {
                 Button("Отключить и очистить", role: .destructive) {
-                    voice.stop(lane: lane); lane.resetOpenRouter()
+                    voice.stop(lane: lane)
+                    guard onReset() else { message = "Не удалось удалить сохранённую копию. Чат не очищен."; return }
+                    lane.resetOpenRouter()
                 }
                 Button("Отмена", role: .cancel) {}
             } message: { Text("Ключ основной настройки и другая панель не изменятся.") }

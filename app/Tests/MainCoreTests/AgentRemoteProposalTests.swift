@@ -207,4 +207,37 @@ import Testing
         }
         #expect(http.sent.count == 2)
     }
+    @Test func remotePriorityMustEchoOwnerLiteralBeforeLocalReview() async throws {
+        let http = RemoteProposalHTTP(), p = try provider(http)
+        let goal = "Установи приоритет задачи «Проверить макет»: высокий"
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal, route: .remoteProposalOnly,
+                                           tools: [.setTaskPriority, .finish], remoteGoalReviewed: true)
+        let preview = try p.prepareAgentLoop(request)
+        http.output = #"{"tool":"set_task_priority","title":"Проверить макет","value":"низкий"}"#
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(preview, valid: { true }, authorizeDispatch: { true })
+        }
+        let second = try p.prepareAgentLoop(request)
+        http.output = #"{"tool":"set_task_priority","title":"Проверить макет","value":"высокий"}"#
+        let raw = try await p.proposeAgentLoop(second, valid: { true }, authorizeDispatch: { true })
+        #expect(try AgentLoopContract.parse(raw, request: request) == .setTaskPriority(title: "Проверить макет", priority: .high))
+    }
+
+    @Test func remoteDeadlineCannotAlterLiteralOwnerDate() async throws {
+        let http = RemoteProposalHTTP(), p = try provider(http)
+        let goal = "Установи срок задачи «Проверить макет»: 21.01.2030 18:30 МСК"
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal, route: .remoteProposalOnly,
+                                           tools: [.setTaskDeadline, .finish], remoteGoalReviewed: true)
+        let preview = try p.prepareAgentLoop(request)
+        http.output = #"{"tool":"set_task_deadline","title":"Проверить макет","value":"22.01.2030 18:30"}"#
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(preview, valid: { true }, authorizeDispatch: { true })
+        }
+        let second = try p.prepareAgentLoop(request)
+        http.output = #"{"tool":"set_task_deadline","title":"Проверить макет","value":"21.01.2030 18:30"}"#
+        let raw = try await p.proposeAgentLoop(second, valid: { true }, authorizeDispatch: { true })
+        let date = try #require(AgentTaskDeadline(literal: "21.01.2030 18:30"))
+        #expect(try AgentLoopContract.parse(raw, request: request) == .setTaskDeadline(title: "Проверить макет", deadline: date))
+    }
+
 }

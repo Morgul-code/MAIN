@@ -9,10 +9,10 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
     case readGmail = "read_gmail", readTodoist = "read_todoist", readCalendar = "read_calendar"
     case readMemory = "read_memory", createTask = "create_task", createProject = "create_project"
     case completeTask = "complete_task", renameTask = "rename_task", addProjectStep = "add_project_step"
-    case completeProjectStep = "complete_project_step"
+    case completeProjectStep = "complete_project_step", setTaskPriority = "set_task_priority", setTaskDeadline = "set_task_deadline"
     case finish
 
-    package var writes: Bool { [.createTask, .createProject, .completeTask, .renameTask, .addProjectStep, .completeProjectStep].contains(self) }
+    package var writes: Bool { [.createTask, .createProject, .completeTask, .renameTask, .addProjectStep, .completeProjectStep, .setTaskPriority, .setTaskDeadline].contains(self) }
     package var creates: Bool { self == .createTask || self == .createProject }
     package var reads: Bool { self != .finish && !writes }
     package var label: String {
@@ -29,6 +29,8 @@ package enum AgentLoopTool: String, CaseIterable, Hashable, Sendable {
         case .createProject: "Создание проекта"
         case .completeTask: "Завершение задачи"
         case .renameTask: "Переименование задачи"
+        case .setTaskPriority: "Изменение приоритета задачи"
+        case .setTaskDeadline: "Изменение срока задачи"
         case .addProjectStep: "Добавление шага проекта"
         case .completeProjectStep: "Завершение шага проекта"
         case .finish: "Окончание"
@@ -42,6 +44,8 @@ package enum AgentLoopAction: Hashable, Sendable {
     case createTask(title: String), createProject(title: String)
     case completeTask(title: String), renameTask(title: String, newTitle: String), addProjectStep(projectTitle: String, stepTitle: String)
     case completeProjectStep(projectTitle: String, stepTitle: String)
+    case setTaskPriority(title: String, priority: AgentTaskPriority)
+    case setTaskDeadline(title: String, deadline: AgentTaskDeadline)
     case finish(answer: String? = nil)
 
     package var tool: AgentLoopTool {
@@ -58,6 +62,8 @@ package enum AgentLoopAction: Hashable, Sendable {
         case .createProject: .createProject
         case .completeTask: .completeTask
         case .renameTask: .renameTask
+        case .setTaskPriority: .setTaskPriority
+        case .setTaskDeadline: .setTaskDeadline
         case .addProjectStep: .addProjectStep
         case .completeProjectStep: .completeProjectStep
         case .finish: .finish
@@ -69,6 +75,8 @@ package enum AgentLoopAction: Hashable, Sendable {
         case .readMemory(let query): query
         case .createTask(let title), .createProject(let title), .completeTask(let title): title
         case .renameTask(let title, let next), .addProjectStep(let title, let next), .completeProjectStep(let title, let next): title + " → " + next
+        case .setTaskPriority(let title, let priority): title + " → " + priority.rawValue
+        case .setTaskDeadline(let title, let deadline): title + " → " + deadline.rawValue
         default: nil
         }
     }
@@ -422,6 +430,8 @@ package enum AgentLoopContract {
                                                origin: .modelProposal)) != nil
         case .createTask(let title), .createProject(let title), .completeTask(let title):
             return safeTitle(title, maximum: action.tool == .createProject ? 80 : 180) && title.count >= 2
+        case .setTaskPriority(let title, _), .setTaskDeadline(let title, _):
+            return safeTitle(title, maximum: 180) && title.count >= 2
         case .renameTask(let title, let newTitle):
             return safeTitle(title, maximum: 180) && safeTitle(newTitle, maximum: 180) && title.count >= 2 && newTitle.count >= 2
         case .addProjectStep(let title, let step), .completeProjectStep(let title, let step):
@@ -484,6 +494,12 @@ package enum AgentLoopContract {
         case .completeTask:
             guard let title = fields["title"] else { throw AgentLoopIssue.invalidAction }
             action = .completeTask(title: title)
+        case .setTaskDeadline:
+            guard let title = fields["title"], let raw = fields["value"], let deadline = AgentTaskDeadline(literal: raw) else { throw AgentLoopIssue.invalidAction }
+            action = .setTaskDeadline(title: title, deadline: deadline)
+        case .setTaskPriority:
+            guard let title = fields["title"], let raw = fields["value"], let priority = AgentTaskPriority(literal: raw) else { throw AgentLoopIssue.invalidAction }
+            action = .setTaskPriority(title: title, priority: priority)
         case .renameTask:
             guard let title = fields["title"], let next = fields["value"] else { throw AgentLoopIssue.invalidAction }
             action = .renameTask(title: title, newTitle: next)
@@ -493,7 +509,7 @@ package enum AgentLoopContract {
                 .completeProjectStep(projectTitle: title, stepTitle: step)
         }
         let expected: Set<String> = tool == .readMemory ? ["tool", "query"] :
-            ([.renameTask, .addProjectStep, .completeProjectStep].contains(tool) ? ["tool", "title", "value"] : tool.writes ? ["tool", "title"] :
+            ([.renameTask, .addProjectStep, .completeProjectStep, .setTaskPriority, .setTaskDeadline].contains(tool) ? ["tool", "title", "value"] : tool.writes ? ["tool", "title"] :
             tool == .finish && fields["answer"] != nil ? ["tool", "answer"] : ["tool"])
         guard Set(fields.keys) == expected, valid(action, request: request) else { throw AgentLoopIssue.invalidAction }
         return action
@@ -541,6 +557,8 @@ package enum AgentLoopContract {
         read_memory: {"tool":"read_memory","query":"конкретные слова из цели"}.
         create_task, create_project, complete_task: {"tool":"...","title":"точное краткое название"}.
         rename_task: {"tool":"rename_task","title":"точное старое название","value":"новое название"}.
+        set_task_priority: {"tool":"set_task_priority","title":"точное название задачи","value":"низкий|обычный|высокий"}.
+        set_task_deadline: {"tool":"set_task_deadline","title":"точное название задачи","value":"дд.мм.гггг чч:мм"} (дословная дата и время владельца, МСК).
         add_project_step: {"tool":"add_project_step","title":"точное название проекта","value":"название шага"}.
         complete_project_step: {"tool":"complete_project_step","title":"точное название проекта","value":"полное название существующего шага"}.
         Изменение существующего требует точного полного названия и подтверждения владельца.

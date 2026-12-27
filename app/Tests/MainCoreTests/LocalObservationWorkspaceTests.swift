@@ -12,6 +12,34 @@ private actor ObservationNoNetwork: ServerConnection {
 }
 
 @MainActor struct LocalObservationWorkspaceTests {
+    @Test func acknowledgedTaskReappearsWhenItsDeadlineBandChangesWithoutRevision() async throws {
+        let path = URL.temporaryDirectory.appendingPathComponent("main-observation-deadline-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let space = try Workspace(directory: path, keys: ProfileKeys(), server: ObservationNoNetwork())
+        let now = Date()
+        var task = Draft("Synthetic deadline", kind: .task)
+        task.sensitivity = .device; task.due = now.addingTimeInterval(90_000)
+        let approval = try space.propose(Mutation(.createTask, data: task), now: now)
+        _ = try await space.confirm(approval, now: now)
+        try await space.enableLocalObservation(confidential: false)
+        _ = try await space.refreshLocalObservation(confidential: false, now: now)
+        let initial = try await space.localObservationPage(confidential: false, now: now)
+        let first = try #require(initial.pending.first?.event.id)
+        try await space.acknowledgeLocalObservation([first], page: initial, confidential: false)
+        let near = now.addingTimeInterval(4000)
+        let receipt = try await space.refreshLocalObservation(confidential: false, now: near)
+        #expect(receipt.accepted == 1 && receipt.pending == 1)
+        let soon = try await space.localObservationPage(confidential: false, now: near)
+        let second = try #require(soon.pending.first?.event.id)
+        #expect(second != first && soon.attention.groups.first?.reasons.contains(.deadlineNear) == true)
+        try await space.acknowledgeLocalObservation([second], page: soon, confidential: false)
+        let overdue = now.addingTimeInterval(90_001)
+        _ = try await space.refreshLocalObservation(confidential: false, now: overdue)
+        let late = try await space.localObservationPage(confidential: false, now: overdue)
+        let third = try #require(late.pending.first?.event.id)
+        #expect(third != second && third != first && late.attention.groups.first?.reasons.contains(.overdue) == true)
+    }
+
     @Test func explicitLocalSnapshotRestartAndPermissionBoundary() async throws {
         let dir = URL.temporaryDirectory.appendingPathComponent("main-local-observation-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

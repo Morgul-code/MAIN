@@ -72,6 +72,31 @@ import MainDomain
         #expect(http.requests.count == GeminiProbe.Model.allCases.count * GeminiProbe.Example.allCases.count)
         #expect(http.streamCalls == 0)
     }
+    @Test func usageTelemetryRecordsOnlyGenerationAndPreservesWireUsage() async throws {
+        let http = GeminiMock(), probe = GeminiProbe(http: http), key = syntheticKey
+        let gemini = GeminiChatProvider(probe: probe)
+        try gemini.configure(key: key)
+        let turn = [MainCore.Turn(role: .user, content: "Синтетический вопрос")]
+        await #expect(throws: Failure.geminiBudget) { try await gemini.stream(turn) { _ in } }
+        #expect(http.requests.isEmpty && gemini.telemetry.summaries.isEmpty)
+        gemini.allowFree(true)
+        var wire = response(.lite)
+        wire["usageMetadata"] = ["promptTokenCount": 11, "candidatesTokenCount": 4,
+                                 "thoughtsTokenCount": 2, "totalTokenCount": 17]
+        try http.enqueue(wire)
+        let prepared = try gemini.prepare(turn)
+        try gemini.approve(prepared)
+        try await gemini.stream(turn) { _ in }
+        try http.enqueue(["error": ["message": "synthetic"]], status: 429)
+        try gemini.approve(try gemini.prepare(turn))
+        await #expect(throws: Failure.geminiQuota) { try await gemini.stream(turn) { _ in } }
+        let row = try #require(gemini.telemetry.summaries.first)
+        #expect(row.module == .chat && row.totals.attempted == 2 && row.totals.completed == 1 && row.totals.failed == 1)
+        #expect(row.totals.inputTokens == 11 && row.totals.outputTokens == 4 &&
+            row.totals.totalTokens == 17 && row.totals.reasoningTokens == 2 && row.totals.unknownTotal == 1)
+        #expect(row.totals.unknownCost == 2 && http.requests.count == 2)
+    }
+
     @Test func statusesAndErrorsNeverRetryOrExposeRawProviderBody() async throws {
         let http = GeminiMock(), probe = GeminiProbe(http: http), key = syntheticKey
         let cases: [(Int, GeminiProbe.Issue)] = [(400,.rejected),(401,.rejected),(403,.rejected),(404,.unsupported),

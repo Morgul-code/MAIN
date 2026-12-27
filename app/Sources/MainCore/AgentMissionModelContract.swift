@@ -1,5 +1,28 @@
 import Foundation
 
+/// Model-facing priority vocabulary is static; no model may invent a new level.
+package enum AgentTaskPriority: String, CaseIterable, Sendable {
+    case low = "низкий", normal = "обычный", high = "высокий"
+    package init?(literal: String) { self.init(rawValue: literal.lowercased()) }
+}
+/// Absolute owner-supplied Moscow timestamp. Round-trip parsing rejects
+/// impossible dates and locale-dependent interpretation. No LLM date arithmetic.
+package struct AgentTaskDeadline: Hashable, Sendable {
+    package let rawValue: String
+    package let date: Date
+    package init?(literal: String) {
+        guard literal.range(of: #"^[0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}$"#, options: .regularExpression) != nil else { return nil }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = Calendar(identifier: .gregorian)
+        format.timeZone = TimeZone(identifier: "Europe/Moscow")
+        format.dateFormat = "dd.MM.yyyy HH:mm"
+        format.isLenient = false
+        guard let date = format.date(from: literal), format.string(from: date) == literal else { return nil }
+        rawValue = literal
+        self.date = date
+    }
+}
 /// Pure model-facing contract: a bounded list of potential task titles.
 package enum AgentMissionModelContract {
     package static let maximum = 6

@@ -1,8 +1,9 @@
 import SwiftUI
 import MainCore
+import MainDomain
 
-/// Explicitly opened dashboard. This view does not poll sources, invoke a
-/// language model or write to an external service. No background jobs.
+/// Explicitly opened dashboard. Optional local task cadence runs ONLY while
+/// this scene is active. No external polling, models, or background jobs.
 struct ObservationDashboardView: View {
     let space: Workspace
     let confidential: Bool
@@ -14,6 +15,22 @@ struct ObservationDashboardView: View {
     @State private var issue: String?
     @State private var report: String?
     @State private var showPending = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var cadence = ForegroundObservationSchedule()
+    @State private var clockOrigin = ContinuousClock().now
+    @State private var scheduledProfile: UUID?
+    @State private var scheduledGrants: Grants?
+    @State private var scheduledTask: Task<Void, Never>?
+    private var automaticRunning: Bool { cadence.health == .running }
+    private var elapsed: TimeInterval {
+        let c = clockOrigin.duration(to: ContinuousClock().now).components
+        return Double(c.seconds) + Double(c.attoseconds) / 1e18
+    }
+    private var automaticAuthorized: Bool {
+        scenePhase == .active && !confidential && space.localObservationAvailable &&
+            scheduledProfile == space.navigationIdentity && scheduledGrants == space.grants
+    }
+
 
     private struct Key: Hashable {
         let profile: UUID
@@ -33,7 +50,7 @@ struct ObservationDashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 DashboardTitle(title: "Наблюдение",
-                    subtitle: "События → внимание → анализ → решение. Сейчас только ручная локальная проверка.",
+                    subtitle: "События → внимание → анализ → решение. Локальная проверка без моделей.",
                     icon: "waveform.path.ecg", tint: Theme.signal)
                 DashboardTag(title: "Без сети · 0 вызовов моделей", icon: "lock.shield")
                 if confidential || space.networked {
@@ -41,6 +58,7 @@ struct ObservationDashboardView: View {
                         subtitle: "Откройте обычный локальный профиль MAIN. В конфиденциальном или удалённом режиме данные не читаются.", icon: "lock")
                 } else if let page = current {
                     source(page)
+                    if page.status.health != .disabled { automaticControls }
                     if page.status.health != .disabled && space.localObservationAvailable {
                         metrics(page)
                         attention(page)
@@ -50,14 +68,14 @@ struct ObservationDashboardView: View {
                 } else {
                     if issue == nil { ProgressView("Открываем локальный журнал…") }
                     Button("Повторить") { launch { try await reload() } }
-                        .disabled(working)
+                        .disabled(working || automaticRunning)
                 }
                 if let issue {
                     Label(issue, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Theme.warning).font(.callout)
                 }
                 if let report { Text(report).font(.caption).foregroundStyle(Theme.secondary) }
-                if working { ProgressView().controlSize(.small) }
+                if working || automaticRunning { ProgressView().controlSize(.small) }
             }
             .padding(24).frame(maxWidth: 850, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
@@ -67,6 +85,103 @@ struct ObservationDashboardView: View {
             if !confidential && !space.networked {
                 do { try await reload() }
                 catch { if !Task.isCancelled { issue = message(error) } }
+            }
+        }
+        .onChange(of: space.generation) {
+            guard cadence.enabled else { return }
+            guard automaticAuthorized else { stopAutomatic(); return }
+            cadence.changed(at: elapsed)
+            armAutomatic()
+        }
+        .onChange(of: space.grants) { if cadence.enabled { stopAutomatic() } }
+        .onChange(of: space.navigationIdentity) { stopAutomatic() }
+        .onChange(of: confidential) { if confidential { stopAutomatic() } }
+        .onChange(of: scenePhase) { if scenePhase != .active { stopAutomatic() } }
+        .onChange(of: space.localObservationAvailable) { if !space.localObservationAvailable { stopAutomatic() } }
+        .onDisappear { stopAutomatic() }
+    }
+
+    private var automaticControls: some View {
+        DashboardCard(tint: Theme.signal) {
+            HStack {
+                Label("Автопроверка задач", systemImage: "timer").font(.headline)
+                Spacer()
+                if cadence.enabled {
+                    Button("Остановить") { stopAutomatic() }.buttonStyle(.bordered)
+                } else {
+                    Button("Включить на время просмотра") { startAutomatic() }
+                        .buttonStyle(.bordered)
+                        .disabled(working || scenePhase != .active || !space.localObservationAvailable)
+                }
+            }
+            Text("Только этот открытый активный экран. Проверка не чаще раза в 30 секунд, обычно раз в 5 минут; изменения собираются вместе. Не более 12 проверок за включение. Закрытие окна, уход приложения в фон или изменение прав останавливает режим.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            switch cadence.health {
+            case .disabled: Text("Выключено · ручная проверка доступна").font(.caption)
+            case .waiting:
+                if let due = cadence.nextDue {
+                    Text("Ожидает · не раньше " + Date().addingTimeInterval(max(0, due - elapsed)).formatted(date: .omitted, time: .shortened))
+                        .font(.caption)
+                }
+            case .running: Text("Проверяется локальный снимок…").font(.caption)
+            case .failed: Text("Остановлено после ошибки. Автоматического повтора нет.").font(.caption).foregroundStyle(Theme.warning)
+            case .exhausted: Text("Лимит этой сессии исчерпан. Можно вручную включить новую сессию.").font(.caption)
+            }
+            if cadence.health != .disabled {
+                Text("Попытки: \(cadence.attempts) / \(ForegroundObservationSchedule.attemptLimit) · 0 токенов")
+                    .font(.caption2).foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    @MainActor private func startAutomatic() {
+        guard let current, current.status.health != .disabled, !working,
+              scenePhase == .active, !confidential, space.localObservationAvailable else { return }
+        scheduledProfile = space.navigationIdentity; scheduledGrants = space.grants
+        cadence.start(at: elapsed)
+        issue = nil; report = nil
+        armAutomatic()
+    }
+
+    @MainActor private func stopAutomatic() {
+        scheduledTask?.cancel(); scheduledTask = nil
+        scheduledProfile = nil; scheduledGrants = nil
+        cadence.stop()
+    }
+
+    /// One cancellable sleep, no polling loop. Change events rearm the sleep;
+    /// each successful attempt rearms the next due check. A failed operation
+    /// stops the session, a stale task cannot resurrect a disabled scheduler.
+    @MainActor private func armAutomatic() {
+        guard cadence.health == .waiting, let due = cadence.nextDue else { return }
+        guard automaticAuthorized else { stopAutomatic(); return }
+        scheduledTask?.cancel()
+        let delay = max(0, due - elapsed)
+        scheduledTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(delay)); try Task.checkCancellation() }
+            catch { return }
+            guard automaticAuthorized, !working else { stopAutomatic(); return }
+            guard let ticket = cadence.begin(at: elapsed) else {
+                scheduledTask = nil
+                armAutomatic()
+                return
+            }
+            do {
+                let receipt = try await space.refreshLocalObservation(confidential: confidential)
+                try Task.checkCancellation()
+                guard automaticAuthorized else { stopAutomatic(); return }
+                try await reload()
+                try Task.checkCancellation()
+                guard automaticAuthorized else { stopAutomatic(); return }
+                guard cadence.finish(ticket, at: elapsed, success: true) else { return }
+                report = "Автопроверка: новых \(receipt.accepted), без изменений \(receipt.duplicates)"
+                scheduledTask = nil
+                armAutomatic()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, cadence.finish(ticket, at: elapsed, success: false) else { return }
+                issue = message(error); scheduledTask = nil
             }
         }
     }
@@ -87,7 +202,7 @@ struct ObservationDashboardView: View {
                 if page.status.health == .disabled {
                     Button("Разрешить наблюдение") {
                         launch { try await space.enableLocalObservation(confidential: confidential); try await reload() }
-                    }.buttonStyle(.borderedProminent).disabled(working || !space.localObservationAvailable)
+                    }.buttonStyle(.borderedProminent).disabled(working || automaticRunning || !space.localObservationAvailable)
                 } else {
                     Button("Обновить вручную") {
                         launch {
@@ -95,10 +210,10 @@ struct ObservationDashboardView: View {
                             try await reload()
                             report = "Новых: \(receipt.accepted) · без изменений: \(receipt.duplicates)"
                         }
-                    }.buttonStyle(.borderedProminent).disabled(working || !space.localObservationAvailable)
+                    }.buttonStyle(.borderedProminent).disabled(working || automaticRunning || !space.localObservationAvailable)
                     Button("Отключить и очистить") {
                         launch { try await space.disableLocalObservation(confidential: confidential); try await reload() }
-                    }.disabled(working)
+                    }.disabled(working || automaticRunning)
                 }
                 Spacer()
                 Button("Открыть задачи", action: openTasks)
@@ -132,7 +247,7 @@ struct ObservationDashboardView: View {
             let flagged = page.attention.groups.filter { $0.level != .routine }
             if flagged.isEmpty {
                 DashboardEmpty(title: "Нет непросмотренных сигналов",
-                    subtitle: "Это касается последнего ручного снимка, а не всего расписания.", icon: "checkmark.circle")
+                    subtitle: "Это касается последнего локального снимка, а не всего расписания.", icon: "checkmark.circle")
             }
             ForEach(Array(flagged.prefix(20).enumerated()), id: \.offset) { _, group in
                 DashboardCard(tint: group.level == .urgent ? Theme.warning : Theme.signal) {
@@ -144,7 +259,7 @@ struct ObservationDashboardView: View {
                         .font(.caption).foregroundStyle(Theme.secondary)
                     Button("Отметить просмотренным") {
                         acknowledge(Set(group.eventIDs).intersection(Set(page.pending.map { $0.event.id })), page: page)
-                    }.disabled(working)
+                    }.disabled(working || automaticRunning)
                 }
             }
             if flagged.count > 20 { Text("Показано 20 из \(flagged.count) групп; весь список доступен через события.").font(.caption) }
@@ -161,7 +276,7 @@ struct ObservationDashboardView: View {
                             Text(start.formatted() + " — " + end.formatted()).font(.caption)
                         }
                         Text("Событие #" + String(row.event.id.uuidString.prefix(8))).font(.caption2).foregroundStyle(Theme.secondary)
-                        Button("Просмотрено") { acknowledge([row.event.id], page: page) }.disabled(working)
+                        Button("Просмотрено") { acknowledge([row.event.id], page: page) }.disabled(working || automaticRunning)
                     }
                 }
             }.padding(.top, 8)
@@ -183,7 +298,7 @@ struct ObservationDashboardView: View {
                                 try await space.disableObservationCache(item.source, confidential: confidential)
                                 try await reload()
                             }
-                        }.disabled(working)
+                        }.disabled(working || automaticRunning)
                     }
                 }
                 if let at = item.lastReviewedSnapshot, item.enabled, item.readPermissionExists {
@@ -221,7 +336,8 @@ struct ObservationDashboardView: View {
         page = result; cacheOverview = overview
     }
     @MainActor private func launch(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !working else { return }
+        guard !working, !automaticRunning else { return }
+        if cadence.enabled { stopAutomatic() }
         working = true; report = nil; issue = nil
         Task { @MainActor in
             defer { working = false }

@@ -169,4 +169,42 @@ private actor AgentChatOfflineServer: ServerConnection {
         #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 0") == true)
         #expect(main.chat.exchanges.last?.answer.contains("Инструмент недоступен") == true)
     }
+    @Test func exactPriorityUsesNoModelAndRequiresRealLocalSelection() async throws {
+        let transport = AgentChatFixtureTransport([])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-agent-priority-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        var draft = Draft("Проверить синтетический образец", kind: .task)
+        draft.sensitivity = .device; draft.localContext = true
+        let card = try space.propose(.init(.createTask, data: draft))
+        _ = try await space.confirm(card)
+        main.chat.draft = "Установи приоритет задачи «Проверить синтетический образец»: высокий"
+        #expect(main.canSubmit)
+        main.submit()
+        let work = try #require(main.agentChatTask)
+        defer { work.cancel(); main.agentExistingReview.resolve(nil) }
+        for _ in 0..<100 where main.agentExistingReview.step == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let candidate = try #require(main.agentExistingReview.candidates.first)
+        #expect(space.records.first?.current?.priority == .normal && transport.payloads.isEmpty)
+        main.agentExistingReview.resolve(candidate.selection)
+        await work.value
+        #expect(space.records.first?.current?.priority == .high && transport.payloads.isEmpty)
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 1") == true)
+        main.chat.draft = "Установи срок задачи «Проверить синтетический образец»: 21.01.2030 18:30 МСК"
+        main.submit()
+        let deadlineWork = try #require(main.agentChatTask)
+        defer { deadlineWork.cancel(); main.agentExistingReview.resolve(nil) }
+        for _ in 0..<100 where main.agentExistingReview.step == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let deadlineCandidate = try #require(main.agentExistingReview.candidates.first)
+        #expect(space.records.first?.current?.due == nil && transport.payloads.isEmpty)
+        main.agentExistingReview.resolve(deadlineCandidate.selection)
+        await deadlineWork.value
+        let date = try #require(AgentTaskDeadline(literal: "21.01.2030 18:30"))
+        #expect(space.records.first?.current?.due == date.date && space.records.first?.current?.priority == .high)
+        #expect(transport.payloads.isEmpty && main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 1") == true)
+    }
+
 }

@@ -156,4 +156,43 @@ struct AgentExistingActionTests {
             _ = try same.taskMutation(source, selected: .init(id: source.id, revision: source.revision, target: .task))
         }
     }
+    @Test func priorityEditsOnlyOneExistingOpenDeviceTask() throws {
+        var draft = task("Проверить синтетический образец")
+        draft.due = now.addingTimeInterval(3600)
+        draft.booking = Booking(35)
+        let source = try row(draft)
+        let action = AgentExistingAction.setTaskPriority(title: draft.text, priority: .high)
+        let result = resolve(action, rows: [source])
+        let target = try #require(result.candidates.first)
+        #expect(target.status == .selectable)
+        var expected = draft
+        expected.priority = .high
+        #expect(try action.taskMutation(source, selected: target.selection).data == expected)
+        let same = try row(expected)
+        #expect(resolve(action, rows: [same]).candidates.first?.status == .noChange)
+        let closed = try row(task(draft.text, done: true))
+        #expect(resolve(action, rows: [closed]).candidates.first?.status == .alreadyDone)
+        #expect(resolve(action, rows: [source], blocked: [source.id]).candidates.first?.status == .blocked)
+    }
+
+    @Test func absoluteDeadlineOnlyChangesDateAndRejectsPastOrFixedBooking() throws {
+        let deadline = try #require(AgentTaskDeadline(literal: "21.01.2030 18:30"))
+        #expect(deadline.date.timeIntervalSince1970 > now.timeIntervalSince1970)
+        #expect(AgentTaskDeadline(literal: "31.02.2030 18:30") == nil)
+        #expect(AgentTaskDeadline(literal: "21.01.2030 25:30") == nil)
+        var draft = task("Проверить срок")
+        draft.priority = .high
+        let source = try row(draft)
+        let action = AgentExistingAction.setTaskDeadline(title: draft.text, deadline: deadline)
+        let target = try #require(resolve(action, rows: [source]).candidates.first)
+        #expect(target.status == .selectable)
+        draft.due = deadline.date
+        #expect(try action.taskMutation(source, selected: target.selection, now: now).data == draft)
+        let past = try #require(AgentTaskDeadline(literal: "01.01.2020 18:30"))
+        #expect(resolve(.setTaskDeadline(title: draft.text, deadline: past), rows: [source]).candidates.first?.status == .blocked)
+        #expect(throws: AgentExistingAction.Issue.blocked) {
+            _ = try action.taskMutation(source, selected: target.selection, now: deadline.date)
+        }
+    }
+
 }

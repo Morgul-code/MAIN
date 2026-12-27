@@ -26,7 +26,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.11")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.12")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -142,7 +142,12 @@ struct ProviderSettings: View {
                     Button("Готово") { budgetsOpen = false }.keyboardShortcut(.cancelAction)
                 }.padding()
                 if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
-                    ScrollView { ModelBudgetSettingsView(workspace: space).padding().disabled(main.locked) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ModelBudgetSettingsView(workspace: space).disabled(main.locked)
+                            DashboardCard(tint: Theme.signal) { ProviderUsageTelemetryView(main: main) }
+                        }.padding()
+                    }
                 }
             }.frame(width: 720, height: 620).background(Theme.background)
         }
@@ -168,7 +173,12 @@ struct ProviderSettings: View {
                     Button("Готово") { engineeringOpen = false }.keyboardShortcut(.cancelAction)
                 }.padding()
                 if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
-                    EngineeringDashboardView(space: space, confidential: main.confidential)
+                    TabView {
+                        EngineeringReadInspectorView(space: space, confidential: main.confidential)
+                            .tabItem { Label("Локальный обзор", systemImage: "folder") }
+                        EngineeringDashboardView(space: space, confidential: main.confidential)
+                            .tabItem { Label("Симуляция поручений", systemImage: "hammer") }
+                    }
                 }
             }.frame(width: 780, height: 660).background(Theme.background)
         }

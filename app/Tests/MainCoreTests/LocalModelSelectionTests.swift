@@ -42,6 +42,27 @@ import Testing
         #expect(json["model"] as? String == model.rawValue && json["think"] as? Bool == false)
     }
 
+    @Test func usageTelemetryIgnoresCatalogChecksAndUsesFinalChunkAndStructuredCounts() async throws {
+        let http = LocalModelHTTP(), local = LocalProvider(endpoint: LocalProvider.origin, http: http)
+        let model = LocalProvider.Model.compact
+        try http.catalog([(model.rawValue, model.digest)]); try await local.check()
+        #expect(local.telemetry.summaries.isEmpty)
+        try http.catalog([(model.rawValue, model.digest)])
+        http.linesResponse = [#"{"message":{"content":"OK"},"done":false}"#,
+                              #"{"done":true,"done_reason":"stop","prompt_eval_count":100,"eval_count":3}"#]
+        try await local.stream([.init(role: .user, content: "Синтетический вопрос")]) { _ in }
+        try http.catalog([(model.rawValue, model.digest)])
+        try http.enqueue(["done": true, "done_reason": "stop", "message": ["content": "synthetic"],
+                          "prompt_eval_count": 20, "eval_count": 4])
+        let action = try #require(ActionRequest.classify("Добавь задачу проверить чертёж завтра"))
+        _ = try await local.proposeAction(action)
+        let chat = try #require(local.telemetry.summaries.first { $0.module == .chat })
+        let planning = try #require(local.telemetry.summaries.first { $0.module == .planning })
+        #expect(chat.totals.totalTokens == 103 && chat.totals.completed == 1 && chat.totals.unknownCost == 0)
+        #expect(planning.totals.totalTokens == 24 && planning.totals.attempted == 1)
+        #expect(http.sent.count == 5)
+    }
+
     @Test func missingOrChangedModelNeverFallsBack() async throws {
         let http = LocalModelHTTP(), local = LocalProvider(endpoint: LocalProvider.origin, http: http)
         local.choose(.balanced)

@@ -8,9 +8,10 @@ ROOT=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='main-gemini-probe-') as name:
     work=Path(name)
     (work/'core').mkdir(); (work/'tests').mkdir()
-    for name in ('GeminiProbe', 'ActionRequest', 'AgentMissionModelContract'):
+    for name in ('GeminiProbe', 'ActionRequest', 'AgentMissionModelContract', 'ModelRouting', 'ModelBudgetLedger', 'ModelUsageTelemetry'):
         shutil.copyfile(ROOT/'app/Sources/MainCore'/(name+'.swift'),work/'core'/(name+'.swift'))
     shutil.copyfile(ROOT/'app/Tests/MainCoreTests/GeminiProbeTests.swift',work/'tests/GeminiProbeTests.swift')
+    shutil.copyfile(ROOT/'app/Tests/MainCoreTests/ModelUsageTelemetryTests.swift',work/'tests/ModelUsageTelemetryTests.swift')
     (work/'core/Transport.swift').write_text('''import Foundation
 import FoundationNetworking
 struct Reply { let status: Int; let body: Data }

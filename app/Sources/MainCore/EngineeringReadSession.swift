@@ -1,0 +1,270 @@
+import Foundation
+import Observation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+/// Pinned descriptor for one explicitly picked local folder. Never creates
+/// a bookmark or opens a fallback path; access ends when the session is
+/// revoked. MAIN is currently not App Sandbox, so a picker URL can be
+/// OS-readable without a security scope. If granted we retain that scope
+/// until deinit, then balance stopAccessingSecurityScopedResource.
+private final class EngineeringReadRoot {
+    let descriptor: Int32
+    let device: dev_t
+    private let scopedURL: URL?
+
+    init(selected url: URL) throws {
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
+              let components = EngineeringReadPolicy.rootComponents(url.path) else { throw EngineeringReadIssue.unsafeRoot }
+        #if os(macOS)
+        let scoped = url.startAccessingSecurityScopedResource()
+        #endif
+        var fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        do {
+            guard fd >= 0 else { throw EngineeringReadIssue.inaccessible }
+            // Every component, including all ancestors of the selected root,
+            // must be a real directory. Never use resolvingSymlinksInPath.
+            for component in components {
+                let next = openat(fd, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard next >= 0 else { throw EngineeringReadIssue.unsafeRoot }
+                _ = close(fd); fd = next
+            }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+                  info.st_uid == getuid() else { throw EngineeringReadIssue.unsafeRoot }
+            descriptor = fd; device = info.st_dev
+            #if os(macOS)
+            scopedURL = scoped ? url : nil
+            #else
+            scopedURL = nil
+            #endif
+        } catch {
+            if fd >= 0 { _ = close(fd) }
+            #if os(macOS)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            #endif
+            throw error
+        }
+    }
+    deinit {
+        _ = close(descriptor)
+        #if os(macOS)
+        scopedURL?.stopAccessingSecurityScopedResource()
+        #endif
+    }
+}
+
+private struct EngineeringReadIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let modifiedSeconds: Int
+    let modifiedNano: Int
+    let changedSeconds: Int
+    let changedNano: Int
+    init(_ info: stat) {
+        device = info.st_dev; inode = info.st_ino; size = info.st_size
+        #if canImport(Darwin)
+        modifiedSeconds = info.st_mtimespec.tv_sec; modifiedNano = info.st_mtimespec.tv_nsec
+        changedSeconds = info.st_ctimespec.tv_sec; changedNano = info.st_ctimespec.tv_nsec
+        #else
+        modifiedSeconds = info.st_mtim.tv_sec; modifiedNano = info.st_mtim.tv_nsec
+        changedSeconds = info.st_ctim.tv_sec; changedNano = info.st_ctim.tv_nsec
+        #endif
+    }
+    static func allowed(_ info: stat, rootDevice: dev_t) -> Bool {
+        info.st_mode & S_IFMT == S_IFREG && info.st_dev == rootDevice &&
+            info.st_uid == getuid() && info.st_nlink == 1 &&
+            info.st_size >= 0 && info.st_size <= EngineeringReadPolicy.fileLimit
+    }
+    static func directory(_ info: stat, rootDevice: dev_t) -> Bool {
+        info.st_mode & S_IFMT == S_IFDIR && info.st_dev == rootDevice && info.st_uid == getuid()
+    }
+}
+
+/// A bounded metadata traversal using openat/fstatat. No file contents are
+/// opened here. Counts inaccessible/forbidden items without storing names.
+private struct EngineeringReadWalker {
+    let device: dev_t
+    var entries: [EngineeringReadEntry] = []
+    var identities: [UUID: EngineeringReadIdentity] = [:]
+    var visited = 0
+    var omitted = 0
+    var truncated = false
+
+    mutating func scan(_ descriptor: Int32, components: [String] = []) throws {
+        let listing = openat(descriptor, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard listing >= 0 else { throw EngineeringReadIssue.inaccessible }
+        guard let directory = fdopendir(listing) else {
+            _ = close(listing); throw EngineeringReadIssue.inaccessible
+        }
+        defer { _ = closedir(directory) }
+        while visited < EngineeringReadPolicy.entryLimit && entries.count < EngineeringReadPolicy.resultLimit {
+            errno = 0
+            guard let pointer = readdir(directory) else {
+                if errno != 0 { truncated = true }
+                return
+            }
+            var buffer = pointer.pointee.d_name
+            let capacity = MemoryLayout.size(ofValue: buffer)
+            let name = withUnsafePointer(to: &buffer) {
+                $0.withMemoryRebound(to: CChar.self, capacity: capacity) {
+                    String(validatingCString: $0)
+                }
+            }
+            if name == "." || name == ".." { continue }
+            visited += 1
+            guard let name, EngineeringReadPolicy.directoryName(name) || EngineeringReadPolicy.fileName(name) else {
+                omitted += 1; continue
+            }
+            let path = components + [name]
+            let relative = path.joined(separator: "/")
+            guard relative.utf8.count <= 240 else { omitted += 1; truncated = true; continue }
+            var info = stat()
+            guard fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { omitted += 1; continue }
+            if EngineeringReadIdentity.directory(info, rootDevice: device) && EngineeringReadPolicy.directoryName(name) {
+                guard components.count < EngineeringReadPolicy.depthLimit else { omitted += 1; truncated = true; continue }
+                let child = openat(descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard child >= 0 else { omitted += 1; continue }
+                defer { _ = close(child) }
+                var opened = stat()
+                guard fstat(child, &opened) == 0, EngineeringReadIdentity.directory(opened, rootDevice: device),
+                      info.st_ino == opened.st_ino else { omitted += 1; continue }
+                do { try scan(child, components: path) }
+                catch { omitted += 1; truncated = true }
+            } else if EngineeringReadIdentity.allowed(info, rootDevice: device), EngineeringReadPolicy.fileName(name) {
+                let entry = try EngineeringReadEntry(relativePath: relative, byteCount: Int(info.st_size))
+                entries.append(entry); identities[entry.id] = EngineeringReadIdentity(info)
+            } else { omitted += 1 }
+        }
+        // Caps are conservative even if directory happened to end exactly here.
+        truncated = true
+    }
+}
+
+@Observable @MainActor package final class EngineeringReadSession {
+    @ObservationIgnored private var root: EngineeringReadRoot?
+    @ObservationIgnored private var identities: [UUID: EngineeringReadIdentity] = [:]
+    package private(set) var index: EngineeringReadIndex?
+    package private(set) var preview: EngineeringReadPreview?
+    package var isOpen: Bool { index != nil }
+
+    package init() {}
+
+    /// Must be called only from a trusted owner file-picker completion.
+    /// No arbitrary string/URL command, bookmark restoration, or model
+    /// invocation is connected to this entry point.
+    package func openSelected(_ url: URL, projectID: UUID, ownerConfirmed: Bool) throws {
+        guard ownerConfirmed else { throw EngineeringReadIssue.denied }
+        revoke()
+        do {
+            root = try EngineeringReadRoot(selected: url)
+            try scan(projectID: projectID)
+        } catch {
+            revoke()
+            throw error
+        }
+    }
+    package func refresh(projectID: UUID, ownerConfirmed: Bool) throws {
+        guard ownerConfirmed else { throw EngineeringReadIssue.denied }
+        guard index?.projectID == projectID, root != nil else { throw EngineeringReadIssue.staleSelection }
+        preview = nil
+        do { try scan(projectID: projectID) }
+        catch { revoke(); throw error }
+    }
+    private func scan(projectID: UUID) throws {
+        guard let root else { throw EngineeringReadIssue.inaccessible }
+        var walker = EngineeringReadWalker(device: root.device)
+        try walker.scan(root.descriptor)
+        let next = try EngineeringReadIndex(scopeID: UUID(), projectID: projectID,
+            entries: walker.entries.sorted { $0.relativePath < $1.relativePath },
+            truncated: walker.truncated, omitted: min(walker.omitted, EngineeringReadPolicy.entryLimit))
+        identities = walker.identities
+        index = next
+    }
+
+    /// User selected exactly this listed row. A new snapshot, project change,
+    /// revoked session, unsupported file, metadata change, or secret-text
+    /// screen prevents returning content. Only one preview lives in RAM.
+    package func readSelected(scopeID: UUID, projectID: UUID, entryID: UUID, ownerConfirmed: Bool) throws {
+        preview = nil
+        guard let index, let root else { throw EngineeringReadIssue.staleSelection }
+        let entry = try index.selected(scopeID: scopeID, projectID: projectID, entryID: entryID, ownerConfirmed: ownerConfirmed)
+        guard let expected = identities[entry.id],
+              let components = EngineeringReadPolicy.relativeComponents(entry.relativePath) else { throw EngineeringReadIssue.unsafePath }
+        let bytes = try read(root: root, components: components, expected: expected)
+        let text = try EngineeringReadPolicy.validateText(bytes)
+        guard self.index?.scopeID == scopeID, self.index?.projectID == projectID else {
+            throw EngineeringReadIssue.staleSelection
+        }
+        preview = EngineeringReadPreview(scopeID: scopeID, entry: entry, text: text)
+    }
+
+    /// Traverse again from the pinned root for each explicit read, with no
+    /// symlink following. Verify the enumerated regular file identity before
+    /// and after reading, and re-check the full path after the read.
+    private func openedParent(root: EngineeringReadRoot, components: [String]) throws -> Int32 {
+        var current = openat(root.descriptor, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard current >= 0 else { throw EngineeringReadIssue.inaccessible }
+        do {
+            for part in components.dropLast() {
+                let next = openat(current, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard next >= 0 else { throw EngineeringReadIssue.changed }
+                var attrs = stat()
+                guard fstat(next, &attrs) == 0, EngineeringReadIdentity.directory(attrs, rootDevice: root.device) else {
+                    _ = close(next); throw EngineeringReadIssue.changed
+                }
+                _ = close(current); current = next
+            }
+            return current
+        } catch { _ = close(current); throw error }
+    }
+    private func currentEntry(parent: Int32, name: String, device: dev_t, expected: EngineeringReadIdentity) -> Bool {
+        var attrs = stat()
+        return fstatat(parent, name, &attrs, AT_SYMLINK_NOFOLLOW) == 0 &&
+            EngineeringReadIdentity.allowed(attrs, rootDevice: device) && EngineeringReadIdentity(attrs) == expected
+    }
+    private func read(root: EngineeringReadRoot, components: [String], expected: EngineeringReadIdentity) throws -> Data {
+        guard let name = components.last else { throw EngineeringReadIssue.unsafePath }
+        let parent = try openedParent(root: root, components: components)
+        defer { _ = close(parent) }
+        guard currentEntry(parent: parent, name: name, device: root.device, expected: expected) else { throw EngineeringReadIssue.changed }
+        let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw EngineeringReadIssue.changed }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var before = stat()
+        guard fstat(fd, &before) == 0, EngineeringReadIdentity.allowed(before, rootDevice: root.device),
+              EngineeringReadIdentity(before) == expected else { throw EngineeringReadIssue.changed }
+        var data = Data()
+        while data.count <= EngineeringReadPolicy.fileLimit {
+            let count = min(4096, EngineeringReadPolicy.fileLimit + 1 - data.count)
+            guard let block = try handle.read(upToCount: count), !block.isEmpty else { break }
+            data.append(block)
+            guard data.count <= EngineeringReadPolicy.fileLimit else { throw EngineeringReadIssue.tooLarge }
+        }
+        var after = stat()
+        guard fstat(fd, &after) == 0, EngineeringReadIdentity.allowed(after, rootDevice: root.device),
+              EngineeringReadIdentity(after) == expected, data.count == expected.size else { throw EngineeringReadIssue.changed }
+        // The entire relative path must still identify the listed inode,
+        // not merely the descriptor that may have been renamed meanwhile.
+        let verifiedParent = try openedParent(root: root, components: components)
+        defer { _ = close(verifiedParent) }
+        guard currentEntry(parent: verifiedParent, name: name, device: root.device, expected: expected) else {
+            throw EngineeringReadIssue.changed
+        }
+        return data
+    }
+
+    package func clearPreview() { preview = nil }
+    package func revoke() {
+        preview = nil
+        index = nil
+        identities = [:]
+        root = nil
+    }
+}

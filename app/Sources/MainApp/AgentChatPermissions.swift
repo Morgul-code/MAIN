@@ -17,6 +17,7 @@ struct AgentChatPermissions: View {
             Toggle("Читать разрешённые локальные задачи", isOn: Binding(get: { space.agentUseLocalContext }, set: { value in
                 change { try space.setAgentPreferences(autoCreate: space.agentAutoLocalCreation, localContext: value) }
             }))
+            Text("«Установи приоритет задачи «Название»: высокий» — точная локальная команда без модели. После выбора конкретной задачи MAIN изменит только приоритет. «Установи срок задачи «Название»: 21.01.2030 18:30 МСК» изменяет только срок, не календарь.").font(.caption).foregroundStyle(Theme.secondary)
             Toggle("Читать проекты: названия, счётчики, выбранные шаги и копии файлов", isOn: Binding(get: { space.agentLoopProjectRead }, set: { value in
                 change { try space.setAgentLoopProjectRead(value) }
             }))

@@ -98,7 +98,7 @@ import MainCore
     /// A disconnected cloud lane cannot enter a sending loop.
     func startConversation(in lane: DualChatLane) {
         guard referenceVoice.microphoneEnabled, !referenceVoice.muted, !lane.dialogue.hasDraft,
-              lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || lane.openRouterDispatchBound),
+              lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || (lane.openRouterDispatchBound && lane.routerSelectionReady)),
               referenceVoice.engine != .piper || referenceVoice.speaker.installed,
               adopt(lane) else {
             notice = "Разговор недоступен. Проверьте голос, подключение модели и пустой черновик."; return
@@ -107,7 +107,7 @@ import MainCore
     }
 
     func finishAndSend(in lane: DualChatLane) {
-        guard current === lane, voice.phase == .recording, lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || lane.openRouterDispatchBound),
+        guard current === lane, voice.phase == .recording, lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || (lane.openRouterDispatchBound && lane.routerSelectionReady)),
               foreground(), referenceVoice.microphoneEnabled else { return }
         voice.finish(send: true)
     }
@@ -148,7 +148,7 @@ import MainCore
 
     private func listenAgain() {
         guard let lane = current, foreground(), referenceVoice.microphoneEnabled, !referenceVoice.muted,
-              !lane.busy, !lane.dialogue.hasDraft, lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || lane.openRouterDispatchBound) else {
+              !lane.busy, !lane.dialogue.hasDraft, lane.dialogue.provider.capabilities.ready, (lane.selected != .openRouter || (lane.openRouterDispatchBound && lane.routerSelectionReady)) else {
             if current == nil || !foreground() || !referenceVoice.microphoneEnabled || referenceVoice.muted { stop() }
             else { voice.pauseConversation("Разговор на паузе. Проверьте модель и черновик.") }
             return

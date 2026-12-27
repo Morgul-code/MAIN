@@ -250,6 +250,7 @@ package actor ObservationService {
     /// for unchanged current revisions; changed revisions become new pending
     /// events. The history is intentionally not kept for this scope.
     package func replaceLocalTasks(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
+        try Task.checkCancellation()
         guard grant.scope.source == .localTasks, journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit,
               Set(events.map(\.id)).count == events.count,
@@ -269,6 +270,7 @@ package actor ObservationService {
         }
         guard next.entries.count <= next.limit else { throw ObservationIssue.capacity }
         setStatus(&next, grant.scope, .ready, now, 0)
+        try Task.checkCancellation()
         try commit(next)
         return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
     }

@@ -87,10 +87,11 @@ enum PiperRenderer {
 }
 ''')
     shutil.copyfile(root/'app/Tests/MainCoreTests/WorkPairOpenRouterTests.swift',work/'tests/WorkPairOpenRouterTests.swift')
+    shutil.copyfile(root/'app/Tests/MainCoreTests/WorkPairArchiveTests.swift',work/'tests/WorkPairArchiveTests.swift')
     shutil.copyfile(root/'app/Tests/MainAppTests/PairVoiceTests.swift',work/'tests/PairVoiceTests.swift')
     shutil.copyfile(root/'app/Tests/MainAppTests/SpokenFormattingTests.swift',work/'tests/SpokenFormattingTests.swift')
     detector_tests=(root/'app/Tests/MainAppTests/VoiceInterruptionTests.swift').read_text()
     (work/'tests/InterruptionDetectorTests.swift').write_text('import Testing\n@testable import MainApp\n' + between(detector_tests, 'struct InterruptionDetectorTests', '@MainActor private final class InterruptionTestInput'))
     package=(work/'Package.swift').read_text().replace('.testTarget(name:"PortableTests",dependencies:["MainCore","MainDomain"],path:"tests")','.target(name:"MainApp",dependencies:["MainCore"],path:"app"), .testTarget(name:"PortableTests",dependencies:["MainApp","MainCore","MainDomain"],path:"tests")')
     (work/'Package.swift').write_text(package)
-    subprocess.run(['swift','test','--jobs','3','--filter','PairVoiceTests|InterruptionDetectorTests|SpokenFormattingTests|WorkPairOpenRouterTests',*sys.argv[1:]], cwd=work, check=True)
+    subprocess.run(['swift','test','--jobs','3','--filter','PairVoiceTests|InterruptionDetectorTests|SpokenFormattingTests|WorkPairOpenRouterTests|WorkPairArchiveTests',*sys.argv[1:]], cwd=work, check=True)

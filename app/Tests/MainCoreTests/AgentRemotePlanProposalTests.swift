@@ -34,6 +34,24 @@ import Testing
         #expect(http.sent.count == 2)
     }
 
+    @Test func usageTelemetryRecordsOnlyReportedCountsAndNoChargeAssumption() async throws {
+        let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
+        try p.restore(); p.allowIncludedUsage(true); try http.catalog(); try await p.loadModels()
+        #expect(p.telemetry.summaries.isEmpty)
+        http.linesToSend = [
+            #"data: {"type":"response.output_text.delta","delta":"OK"}"#,
+            #"data: {"type":"response.completed","response":{"usage":{"input_tokens":21,"output_tokens":5,"total_tokens":26,"output_tokens_details":{"reasoning_tokens":2}}}}"#
+        ]
+        try await p.stream([.init(role: .user, content: "Синтетический текст")]) { _ in }
+        http.linesToSend = [#"data: {"type":"response.incomplete"}"#]
+        await #expect(throws: Failure.interrupted) { try await p.stream([.init(role: .user, content: "Синтетический текст")]) { _ in } }
+        let row = try #require(p.telemetry.summaries.first)
+        #expect(row.module == .chat && row.totals.attempted == 2 && row.totals.failed == 1 && row.totals.completed == 1)
+        #expect(row.totals.inputTokens == 21 && row.totals.outputTokens == 5 && row.totals.totalTokens == 26 &&
+            row.totals.reasoningTokens == 2 && row.totals.unknownTotal == 1 && row.totals.unknownCost == 2)
+        #expect(http.sent.count == 3)
+    }
+
     @Test func planCompletionUsesSameExactTitleAndDoesNotReturnDifferentTarget() async throws {
         let http = StubHTTP(), p = PlanProvider(vault: MemoryVault.signedIn(), http: http)
         try p.restore(); p.allowIncludedUsage(true)

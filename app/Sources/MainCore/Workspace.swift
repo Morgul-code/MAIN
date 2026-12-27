@@ -797,7 +797,7 @@ private struct Replica: Codable {
         switch selected.target {
         case .task:
             guard let prior = replica.personal.record(selected.id) else { throw AgentExistingAction.Issue.stale }
-            let mutation = try action.taskMutation(prior, selected: selected)
+            let mutation = try action.taskMutation(prior, selected: selected, now: now)
             try validateAgentExistingTask(mutation, prior: prior, now: now)
             var state = state(for: mutation)
             let proof = try PolicyEngine.review(mutation, snapshot: state, grants: grants, now: now)
@@ -840,6 +840,13 @@ private struct Replica: Codable {
         if draft.done != previous.done {
             guard !previous.done, draft.done else { throw AgentExistingAction.Issue.invalid }
             expected.done = true
+        } else if draft.priority != previous.priority {
+            guard !previous.done else { throw AgentExistingAction.Issue.invalid }
+            expected.priority = draft.priority
+        } else if draft.due != previous.due {
+            guard !previous.done, let due = draft.due, due > now,
+                  previous.booking?.fixed != true, previous.booking?.end.map({ $0 <= due }) ?? true else { throw AgentExistingAction.Issue.blocked }
+            expected.due = due
         } else {
             guard draft.text.normalized != previous.text.normalized else { throw AgentExistingAction.Issue.duplicate }
             expected.text = draft.text
@@ -879,7 +886,7 @@ private struct Replica: Codable {
         let result: AgentExistingOutcome
         if let prior = review.task, let proof = review.taskApproval, review.project == nil {
             let mutation = proof.operation
-            let expected = try review.action.taskMutation(prior, selected: candidate.selection)
+            let expected = try review.action.taskMutation(prior, selected: candidate.selection, now: now)
             guard proof.dependents.isEmpty, expected.data == mutation.data else { throw AgentExistingAction.Issue.blocked }
             try validateAgentExistingTask(mutation, prior: prior, now: now)
             var projected = state(for: mutation)
@@ -1305,7 +1312,7 @@ private struct Replica: Codable {
         return host
     }
 
-    /// Manual observation dashboard; no connector, model or scheduling calls.
+    /// Local observation dashboard; no connector, model or scheduler dependency.
     package var localObservationAvailable: Bool { !networked && !busy && approval == nil && grants.tasks }
 
     private func observationHost() throws -> LocalObservationHost {
@@ -1364,9 +1371,12 @@ private struct Replica: Codable {
         let journal = await host.service.snapshot()
         guard let grant = journal.grants.first(where: { $0.scope == host.scope }),
               localObservationAvailable, generation == version, !Task.isCancelled else { throw ObservationIssue.denied }
-        // Only this explicit refresh reads and journals the live snapshot.
+        // Called by explicit manual refresh or the owner-authorized
+        // foreground-only scheduler. No model or connector is accessed.
         let events = try host.project(operationalRecords(confidential: false, now: now), now: now)
+        try Task.checkCancellation()
         let result = try await host.service.replaceLocalTasks(events, grant: grant, now: now)
+        try Task.checkCancellation()
         guard generation == version, localObservationAvailable else { throw ObservationIssue.staleGrant }
         return result
     }
@@ -1926,6 +1936,17 @@ private struct Replica: Codable {
               GeminiProbe.isValidKey(apiKey) else { throw DomainError.forbidden }
         return WorkPairGeminiAuthorization(profile: navigationIdentity, key: apiKey, proof: WorkPairCredentialProof.make(apiKey,
             scopedKey: keys.scoped("work-pair.gemini-proof.v1")))
+    }
+
+    /// Separate OpenRouter archive audience proof. No provider request, raw
+    /// key persistence or authority to call a model is implied.
+    package func workPairOpenRouterAuthorization(_ apiKey: String, lane: String,
+                                                 confidential: Bool) throws -> WorkPairOpenRouterAuthorization {
+        guard !confidential, !networked, !busy, approval == nil,
+              ["A", "B"].contains(lane), OpenRouterProvider.isValidKey(apiKey) else { throw DomainError.forbidden }
+        return WorkPairOpenRouterAuthorization(profile: navigationIdentity, lane: lane, key: apiKey,
+            proof: WorkPairCredentialProof.makeOpenRouter(apiKey, lane: lane,
+                scopedKey: keys.scoped("work-pair.openrouter-proof.v2")))
     }
 
     package func setWorkPairPersistence(_ enabled: Bool, confidential: Bool) throws {
