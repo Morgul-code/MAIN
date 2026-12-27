@@ -11,6 +11,12 @@ struct ChatRail: View {
 
     private var unavailable: Bool { main.locked || main.panel.editing || main.integrations.busy }
     private var enabled: Bool { !main.confidential && main.mode != .demo && main.workspace != nil }
+    // Every section belongs to either a direct route, a module, or the base
+    // footer. Do not mark the module menu active for Services or Base.
+    private var moduleActive: Bool {
+        main.libraryOpen && [.memories, .study, .jobs, .sport, .automations, .journal].contains(main.panel.section)
+    }
+    private var baseActive: Bool { main.libraryOpen && main.panel.section == .sync }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -27,117 +33,123 @@ struct ChatRail: View {
                     .frame(maxWidth: .infinity).frame(height: 35)
                     .foregroundStyle(Theme.background).background(Theme.signal, in: RoundedRectangle(cornerRadius: 10))
             }.keyboardShortcut("n")
-            Text("РАБОЧЕЕ ПРОСТРАНСТВО").font(.system(size: 9, weight: .semibold))
-                .tracking(0.7).foregroundStyle(Theme.secondary).padding(.leading, 7)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 1) {
-                link(.today, "sun.max")
-                link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
-                link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
-                link(.projects, "folder")
-                if !main.confidential && !main.inLab && main.mode != .demo {
-                    Button { main.voice.stop(); main.agentMissionRequest = AgentMissionRequest() } label: {
-                        row("Поручения", "checklist.checked", active: false)
+            // A single scrolling region for navigation and history leaves the
+            // settings/voice/base footer and new-chat action pinned at all
+            // supported heights. No separate nested scroll steals space.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("РАБОЧЕЕ ПРОСТРАНСТВО").font(.system(size: 9, weight: .semibold))
+                        .tracking(0.7).foregroundStyle(Theme.secondary).padding(.leading, 7)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 1) {
+                        link(.today, "sun.max")
+                        link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
+                        link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
+                        link(.projects, "folder")
+                        if !main.confidential && !main.inLab && main.mode != .demo {
+                            Button { main.voice.stop(); main.agentMissionRequest = AgentMissionRequest() } label: {
+                                row("Поручения", "checklist.checked", active: false)
+                            }
+                        }
+                        Button { main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest() } label: {
+                            row("Инбокс мыслей", "tray.and.arrow.down", active: false)
+                        }
+                        if !main.confidential && !main.inLab {
+                            Button { main.openWorkPair() } label: { row("Два чата", "rectangle.split.2x1", active: main.workPairOpen && !main.libraryOpen) }
+                        }
+                        Button { modules = true } label: {
+                            row("Модули", "square.grid.2x2", active: moduleActive)
+                        }.accessibilityAddTraits(moduleActive ? .isSelected : [])
+                            .popover(isPresented: $modules, arrowEdge: .trailing) {
+                            let entries: [(LibraryModel.Section, String)] = [
+                                (.memories, "books.vertical"), (.study, "graduationcap"), (.jobs, "briefcase"),
+                                (.sport, "figure.wrestling"), (.automations, "clock.badge.checkmark"), (.journal, "clock.arrow.circlepath")
+                            ]
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(entries, id: \.0) { section, icon in
+                                    Button {
+                                        modules = false
+                                        main.openLibrary(section)
+                                    } label: { row(section.rawValue, icon, active: main.libraryOpen && main.panel.section == section) }
+                                }
+                            }.frame(width: 185).padding(10).onExitCommand { modules = false }
+                        }
+                        if !main.confidential && !main.inLab { link(.integrations, "link") }
+                    }.disabled(main.workspace == nil)
+                    Divider()
+                    HStack {
+                        Text("ЧАТЫ").tracking(1.4).font(.caption.bold()).foregroundStyle(Theme.secondary)
+                        Spacer()
+                        Button { openArchive(nil) } label: { Image(systemName: "tray.full").frame(width: 25, height: 20) }
+                            .disabled(!enabled).help("Архив и автосохранение").accessibilityLabel("Управление архивом")
                     }
-                }
-                Button { main.voice.stop(); main.thoughtInboxRequest = ThoughtCaptureRequest() } label: {
-                    row("Инбокс мыслей", "tray.and.arrow.down", active: false)
-                }
-                if !main.confidential && !main.inLab {
-                    Button { main.openWorkPair() } label: { row("Два чата", "rectangle.split.2x1", active: main.workPairOpen && !main.libraryOpen) }
-                }
-                Button { modules = true } label: {
-                    row("Модули", "square.grid.2x2", active: main.libraryOpen && ![.today,.plan,.tasks,.projects].contains(main.panel.section))
-                }.popover(isPresented: $modules, arrowEdge: .trailing) {
-                    let entries: [(LibraryModel.Section, String)] = [
-                        (.memories, "books.vertical"), (.study, "graduationcap"), (.jobs, "briefcase"),
-                        (.sport, "figure.wrestling"), (.automations, "clock.badge.checkmark"), (.journal, "clock.arrow.circlepath")
-                    ]
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(entries, id: \.0) { section, icon in
-                            Button {
-                                modules = false
-                                main.openLibrary(section)
-                            } label: { row(section.rawValue, icon, active: main.panel.section == section) }
+                    if enabled {
+                        HStack(spacing: 5) {
+                            Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                                .keyboardShortcut("f").accessibilityLabel("Найти чат")
+                            TextField("Поиск чатов", text: $query).textFieldStyle(.plain).focused($searching)
+                                .onExitCommand { query = ""; searching = false }
+                            if !query.isEmpty {
+                                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Очистить поиск")
+                            }
+                        }.padding(7).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
+                        let temporary = main.temporaryArchive.filter { $0.matches(query) }
+                        let temporaryIDs = Set(main.temporaryArchive.map(\.id))
+                        let entries = main.archive.filter { !temporaryIDs.contains($0.id) && $0.matches(query) }
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            if (main.chat.hasDraft || !main.chat.exchanges.isEmpty) && !main.archive.contains(where: { $0.id == main.chat.conversationID }) && query.isEmpty {
+                                Button { main.libraryOpen = false; main.workPairOpen = false } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: String((main.chat.exchanges.first?.prompt ?? "Текущий чат").prefix(80))).lineLimit(2)
+                                        Text("Текущий · ещё не в архиве").font(.caption2).foregroundStyle(Theme.secondary)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                                }.background(!main.libraryOpen && !main.workPairOpen ? Theme.accent.opacity(0.13) : Color.clear,
+                                             in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            ForEach(temporary) { item in
+                                Button { main.switchChat(to: item.id) } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: item.displayTitle).lineLimit(2)
+                                        Text(item.hasDraft ? "Черновик · временно до 15 мин" : "Временно · до 15 мин")
+                                            .font(.caption2).foregroundStyle(Theme.secondary)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                                }.help("Открыть временный чат. Хранится только в памяти приложения.")
+                            }
+                            ForEach(entries) { item in
+                                HStack(spacing: 4) {
+                                    Button {
+                                        if item.id == main.chat.conversationID { main.libraryOpen = false; main.workPairOpen = false }
+                                        else if main.chat.provider.capabilities.ready && item.canResume(with: main.chat) { main.switchChat(to: item.id) }
+                                        else { openArchive(item.id) }
+                                    } label: {
+                                        Text(verbatim: item.displayTitle).lineLimit(2).multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                    }.help(item.displayTitle)
+                                    Menu {
+                                        Button("Просмотреть") { openArchive(item.id) }
+                                        Button("Переименовать…") { name = item.displayTitle; rename = item }
+                                    } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
+                                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                                        .accessibilityLabel("Действия с чатом")
+                                }.padding(7).background(item.id == main.chat.conversationID && !main.libraryOpen && !main.workPairOpen ?
+                                    Theme.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            if entries.isEmpty && temporary.isEmpty {
+                                Text(query.isEmpty ? "Пока нет чатов для этого провайдера." : "Совпадений нет. Измените запрос.")
+                                    .font(.callout).foregroundStyle(Theme.secondary).padding(.vertical, 4)
+                            }
                         }
-                    }.frame(width: 185).padding(10).onExitCommand { modules = false }
-                }
-                if !main.confidential && !main.inLab { link(.integrations, "link") }
-            }.disabled(main.workspace == nil)
-            Divider()
-            HStack {
-                Text("ЧАТЫ").tracking(1.4).font(.caption.bold()).foregroundStyle(Theme.secondary)
-                Spacer()
-                Button { openArchive(nil) } label: { Image(systemName: "tray.full").frame(width: 25, height: 20) }
-                    .disabled(!enabled).help("Архив и автосохранение").accessibilityLabel("Управление архивом")
-            }
-            if enabled {
-                HStack(spacing: 5) {
-                    Button { searching = true } label: { Image(systemName: "magnifyingglass") }
-                        .keyboardShortcut("f").accessibilityLabel("Найти чат")
-                    TextField("Поиск чатов", text: $query).textFieldStyle(.plain).focused($searching)
-                        .onExitCommand { query = ""; searching = false }
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Очистить поиск")
+                        Button { openArchive(nil) } label: {
+                            let auto = main.workspace?.autoArchiveChat == true
+                            Label(auto ? "Автосохранение вкл." : "Сохранить вручную", systemImage: auto ? "checkmark.shield" : "tray.and.arrow.down")
+                                .foregroundStyle(auto ? Theme.accent : Theme.secondary).font(.callout)
+                        }.help("Обычные завершённые ответы и локальные квитанции новых задач. Настроить хранение на Mac.")
+                    } else {
+                        Text(main.confidential ? "Приватный чат · история отключена" : main.workspace == nil ? "Архив недоступен" : "Архив отключён")
+                            .foregroundStyle(Theme.secondary).font(.callout)
                     }
-                }.padding(7).background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
-                ScrollView {
-                    let temporary = main.temporaryArchive.filter { $0.matches(query) }
-                    let temporaryIDs = Set(main.temporaryArchive.map(\.id))
-                    let entries = main.archive.filter { !temporaryIDs.contains($0.id) && $0.matches(query) }
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        if (main.chat.hasDraft || !main.chat.exchanges.isEmpty) && !main.archive.contains(where: { $0.id == main.chat.conversationID }) && query.isEmpty {
-                            Button { main.libraryOpen = false; main.workPairOpen = false } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(verbatim: String((main.chat.exchanges.first?.prompt ?? "Текущий чат").prefix(80))).lineLimit(2)
-                                    Text("Текущий · ещё не в архиве").font(.caption2).foregroundStyle(Theme.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
-                            }.background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        ForEach(temporary) { item in
-                            Button { main.switchChat(to: item.id) } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(verbatim: item.displayTitle).lineLimit(2)
-                                    Text(item.hasDraft ? "Черновик · временно до 15 мин" : "Временно · до 15 мин")
-                                        .font(.caption2).foregroundStyle(Theme.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
-                            }.help("Открыть временный чат. Хранится только в памяти приложения.")
-                        }
-                        ForEach(entries) { item in
-                            HStack(spacing: 4) {
-                                Button {
-                                    if item.id == main.chat.conversationID { main.libraryOpen = false; main.workPairOpen = false }
-                                    else if main.chat.provider.capabilities.ready && item.canResume(with: main.chat) { main.switchChat(to: item.id) }
-                                    else { openArchive(item.id) }
-                                } label: {
-                                    Text(verbatim: item.displayTitle).lineLimit(2).multilineTextAlignment(.leading)
-                                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                }.help(item.displayTitle)
-                                Menu {
-                                    Button("Просмотреть") { openArchive(item.id) }
-                                    Button("Переименовать…") { name = item.displayTitle; rename = item }
-                                } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
-                                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                                    .accessibilityLabel("Действия с чатом")
-                            }.padding(7).background(item.id == main.chat.conversationID && !main.libraryOpen ?
-                                Theme.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        if entries.isEmpty && temporary.isEmpty {
-                            Text(query.isEmpty ? "Пока нет чатов для этого провайдера." : "Совпадений нет. Измените запрос.")
-                                .font(.callout).foregroundStyle(Theme.secondary).padding(.vertical, 4)
-                        }
-                    }
-                }
-                Button { openArchive(nil) } label: {
-                    let auto = main.workspace?.autoArchiveChat == true
-                    Label(auto ? "Автосохранение вкл." : "Сохранить вручную", systemImage: auto ? "checkmark.shield" : "tray.and.arrow.down")
-                        .foregroundStyle(auto ? Theme.accent : Theme.secondary).font(.callout)
-                }.help("Обычные завершённые ответы и локальные квитанции новых задач. Настроить хранение на Mac.")
-            } else {
-                Text(main.confidential ? "Приватный чат · история отключена" : main.workspace == nil ? "Архив недоступен" : "Архив отключён")
-                    .foregroundStyle(Theme.secondary).font(.callout)
-                Spacer()
-            }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: .infinity)
             Divider()
             HStack {
                 Button { main.openSettings() } label: { Label("Настройки", systemImage: "gearshape") }
@@ -148,8 +160,12 @@ struct ChatRail: View {
                     .help("Голос и микрофон").accessibilityLabel("Голос и микрофон")
                 Button { main.openLibrary(.sync) } label: {
                     Image(systemName: main.workspace?.queue.isEmpty == false ? "clock.badge.exclamationmark" : "internaldrive")
-                        .foregroundStyle(main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
+                        .foregroundStyle(baseActive ? Theme.signal :
+                            main.workspace?.connected == true && main.workspace?.queue.isEmpty == true ? Theme.secondary : Theme.warning)
+                        .frame(width: 20, height: 22).background(baseActive ? Theme.accent.opacity(0.13) : Color.clear,
+                                               in: RoundedRectangle(cornerRadius: 5))
                 }.help("База и очередь изменений").accessibilityLabel("База и очередь")
+                    .accessibilityAddTraits(baseActive ? .isSelected : [])
             }.frame(height: 28)
         }.padding(.horizontal, 12).padding(.bottom, 12)
         .buttonStyle(.plain).disabled(unavailable)
@@ -187,7 +203,7 @@ struct ChatRail: View {
     private func row(_ title: String, _ icon: String, active: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundStyle(active ? Theme.signal : Theme.accent).frame(width: 18)
-            Text(title).fontWeight(.medium)
+            Text(title).font(.callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer()
             if icon == "square.grid.2x2" { Image(systemName: "chevron.down").font(.caption) }
         }.padding(.horizontal, 8).frame(height: 29)
