@@ -62,6 +62,7 @@ package struct LocalObservationHost: Sendable {
 }
 
 package struct LocalObservationPage: Sendable {
+    let grant: ObservationGrant?
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]
     package let attention: AttentionAssessment
@@ -73,29 +74,31 @@ package struct LocalObservationPage: Sendable {
 
 
 package enum ObservationCacheSource: String, CaseIterable, Hashable, Sendable {
-    case gmail, calendar
+    case gmail, calendar, todoist
     package var source: ObservationSource {
-        switch self { case .gmail: .gmail; case .calendar: .calendar }
+        switch self { case .gmail: .gmail; case .calendar: .calendar; case .todoist: .todoist }
     }
     package var readSource: AgentServiceSource {
-        switch self { case .gmail: .gmail; case .calendar: .calendar }
+        switch self { case .gmail: .gmail; case .calendar: .calendar; case .todoist: .todoist }
     }
     package var kinds: Set<ObservationKind> {
-        switch self { case .gmail: [.message]; case .calendar: [.appointment] }
+        switch self { case .gmail: [.message]; case .calendar: [.appointment]; case .todoist: [.taskChanged] }
     }
 }
 package enum ObservationCache: Sendable {
     case gmail(GmailInbox)
     case calendar(CalendarReadPage, fetched: Date)
+    case todoist(TodoistSnapshot)
     package var source: ObservationCacheSource {
-        switch self { case .gmail: .gmail; case .calendar: .calendar }
+        switch self { case .gmail: .gmail; case .calendar: .calendar; case .todoist: .todoist }
     }
     package var fetched: Date {
-        switch self { case .gmail(let page): page.fetched; case .calendar(_, let fetched): fetched }
+        switch self { case .gmail(let page): page.fetched; case .calendar(_, let fetched): fetched; case .todoist(let snapshot): snapshot.fetched }
     }
     package var partial: Bool {
         switch self { case .gmail(let page): page.hasMore || page.messages.count > 10
-        case .calendar(let page, _): page.additional > 0 || page.rows.count > 20 }
+        case .calendar(let page, _): page.additional > 0 || page.rows.count > 20
+        case .todoist(let snapshot): snapshot.tasks.count > 20 }
     }
     package func fresh(now: Date) -> Bool {
         let age = now.timeIntervalSince(fetched)
@@ -136,6 +139,20 @@ extension LocalObservationHost {
                     String(row.end.timeIntervalSinceReferenceDate.bitPattern)
                 return identity(fingerprint, version: version)
             }
+        case .todoist(let snapshot):
+            // Existing agent read scope limits the local result to 20 rows
+            // from the explicitly fetched today/overdue list.
+            let limited = TodoistSnapshot(tasks: Array(snapshot.tasks.prefix(20)), fetched: snapshot.fetched)
+            projected = ObservationProjection.todoist(limited, scope: scope) { task in
+                guard !task.id.isEmpty, task.id.utf8.count <= 100,
+                      task.id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                          (97...122).contains($0) || [45, 95].contains($0) }) else { return nil }
+                let due = task.deadlineAt ?? task.dueAt
+                let time = due.map { String($0.timeIntervalSinceReferenceDate.bitPattern) } ?? "unknown"
+                let band = LocalDomainObservationRules.deadlineBand(due, now: now)
+                return identity(task.id, version: (task.priority >= 3 ? "important" : "routine") +
+                    "/" + time + "/" + band.rawValue)
+            }
         }
         // Duplicate opaque identity in a source page is ambiguous: do not
         // silently replace the prior snapshot.
@@ -146,6 +163,7 @@ extension LocalObservationHost {
 }
 
 package struct ObservationCachePage: Sendable {
+    let grant: ObservationGrant?
     package let source: ObservationCacheSource
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]
@@ -199,6 +217,7 @@ extension LocalObservationHost {
 }
 
 package struct GitHubObservationPage: Sendable {
+    let grant: ObservationGrant?
     package let status: ObservationSourceStatus
     package let entries: [ObservationJournalEntry]
     package let attention: AttentionAssessment
@@ -231,6 +250,7 @@ package enum DomainObservationSource: String, CaseIterable, Hashable, Sendable {
 }
 
 package struct DomainObservationPage: Sendable {
+    let grant: ObservationGrant?
     package let source: DomainObservationSource
     package let status: ObservationSourceStatus
     package let allowed: Bool
@@ -328,4 +348,24 @@ extension LocalObservationHost {
               Set(events.map(\.id)).count == events.count else { throw ObservationIssue.capacity }
         return events
     }
+}
+
+extension LocalObservationHost {
+    package var manualActivityScope: ObservationScope {
+        .init(source: .macActivity, id: Self.opaque("manual-activity/owner-selected/v1", key: identityKey))
+    }
+
+    package func manualActivityEvent(_ digest: WorkActivityDigest, session: UUID, capturedAt: Date) throws -> ObservationEvent {
+        guard digest.valid, ObservationEvent.validDate(capturedAt) else { throw ObservationIssue.invalid }
+        let scope = manualActivityScope
+        let subject = Self.opaque("manual-activity-subject/" + session.uuidString, key: identityKey)
+        let eventID = Self.opaque("manual-activity-digest/" + session.uuidString, key: identityKey)
+        return .init(id: eventID, scope: scope, subject: subject, kind: .activity,
+                     observedAt: capturedAt, activityDigest: digest)
+    }
+}
+
+package struct SavedManualActivityDigest: Equatable, Sendable {
+    package let digest: WorkActivityDigest
+    package let capturedAt: Date
 }

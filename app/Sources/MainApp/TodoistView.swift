@@ -11,6 +11,8 @@ struct TodoistView: View {
     @State private var saveKey = false
     @State private var loading = false
     @State private var snapshot: TodoistSnapshot?
+    @State private var observationLease: TodoistObservationLease?
+    @State private var loadRun = UUID()
     @State private var selected = Set<String>()
     @State private var notice: String?
     @State private var task: Task<Void, Never>?
@@ -20,6 +22,68 @@ struct TodoistView: View {
     @State private var pendingWrite = false
     @State private var confirmingResolution = false
     private var vault: TodoistKeychain { TodoistKeychain(namespace: main.profileNamespace) }
+
+    private struct SelectionKey: Equatable {
+        let fieldBinding: String?
+        let empty: Bool
+        let saved: Bool
+        let saveChoice: Bool
+    }
+    private var selectionKey: SelectionKey {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .init(fieldBinding: trimmed.isEmpty ? nil : AgentServiceBinding.todoist(trimmed, profile: main.profileNamespace.scope),
+                     empty: trimmed.isEmpty, saved: useSavedKey, saveChoice: saveKey)
+    }
+    private struct AuthorityKey: Equatable {
+        let profile: UUID
+        let workspace: UUID?
+        let namespace: String
+        let confidential: Bool
+        let lab: Bool
+        let mode: String
+        let grants: [AgentServiceStoredGrant]
+    }
+    private var authorityKey: AuthorityKey {
+        .init(profile: space.navigationIdentity, workspace: main.workspace?.navigationIdentity,
+              namespace: main.profileNamespace.scope, confidential: main.confidential, lab: main.inLab,
+              mode: main.mode.rawValue, grants: space.agentServiceReadGrants)
+    }
+
+
+    /// Only the exact digest from the successful, user-initiated read is
+    /// eligible. A manually typed credential must still match its field;
+    /// saved-key mode refers only to the token read during that fetch, not
+    /// a subsequent Keychain lookup. No token is kept in this lease.
+    private var matchingLease: TodoistObservationLease? {
+        guard let lease = observationLease, let snapshot, main.workspace === space,
+              !main.inLab, !main.confidential else { return nil }
+        let selection = selectionKey
+        guard lease.matches(profile: space.navigationIdentity, namespace: main.profileNamespace.scope,
+                            usesSavedKey: selection.saved, saveChoice: selection.saveChoice, fetched: snapshot.fetched,
+                            fieldBinding: selection.fieldBinding, fieldEmpty: selection.empty) else { return nil }
+        return lease
+    }
+
+    @ViewBuilder private var observationPanel: some View {
+        if main.workspace === space, !main.inLab, !main.confidential,
+           main.mode != .demo, !space.networked {
+            ObservationCachePanel(source: .todoist, space: space, binding: matchingLease?.binding,
+                cache: matchingLease != nil ? snapshot.map(ObservationCache.todoist) : nil,
+                confidential: main.confidential).disabled(loading || main.locked)
+        }
+    }
+
+    private func invalidateReadCache() {
+        loadRun = UUID(); task?.cancel(); task = nil; loading = false
+        snapshot = nil; observationLease = nil; selected.removeAll()
+    }
+    private func selectionChanged() {
+        // Programmatic switch to the exact token just saved within the
+        // successful read is verified by its newly installed lease; any
+        // other token/mode/save change invalidates both snapshot and lease.
+        if matchingLease == nil { invalidateReadCache() }
+    }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -48,7 +112,7 @@ struct TodoistView: View {
                     .disabled(loading || main.locked || (!useSavedKey && key.isEmpty) || main.inLab || main.confidential)
                 Button("Удалить сохранённый ключ") {
                     guard main.workspace === space, !main.inLab, !main.confidential else { return }
-                    do { try vault.erase(); useSavedKey = false; key = ""; refreshWriteStatus(); notice = "Локальный ключ удалён." }
+                    do { try vault.erase(); invalidateReadCache(); useSavedKey = false; key = ""; refreshWriteStatus(); notice = "Локальный ключ удалён." }
                     catch { notice = "Не удалось удалить ключ." }
                 }.disabled(loading || main.locked)
                 Spacer()
@@ -56,7 +120,8 @@ struct TodoistView: View {
                 if let snapshot { Text(snapshot.fetched, style: .time).font(.caption) }
             }
             writeControls
-            if let snapshot {
+            observationPanel
+            if let snapshot, matchingLease != nil {
                 let eligible = snapshot.tasks.filter(\.safeToCopy)
                 let overdue = snapshot.tasks.filter(\.overdue).count
                 Text("Просрочено: \(overdue) · Сегодня: \(snapshot.tasks.count - overdue)")
@@ -109,7 +174,12 @@ struct TodoistView: View {
         }
         .padding(24).frame(minWidth: 680, idealWidth: 760, minHeight: 540)
         .onAppear { refreshWriteStatus(); useSavedKey = savedKeyAvailable }
-        .onDisappear { task?.cancel(); task = nil; key = ""; snapshot = nil; selected.removeAll() }
+        .onChange(of: selectionKey) {
+            if useSavedKey && !key.isEmpty { key = "" }
+            selectionChanged()
+        }
+        .onChange(of: authorityKey) { invalidateReadCache() }
+        .onDisappear { invalidateReadCache(); key = "" }
         .confirmationDialog("Создать локальные копии \(selected.count) задач?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Копировать только на Mac") {
                 copy(snapshot?.tasks.filter { selected.contains($0.id) } ?? [])
@@ -119,7 +189,7 @@ struct TodoistView: View {
     }
 
     private var copyingBlocked: Bool {
-        main.locked || main.inLab || main.confidential || main.workspace !== space || loading || space.networked
+        main.locked || main.inLab || main.confidential || main.workspace !== space || loading || space.networked || matchingLease == nil
     }
 
     private func copy(_ rows: [TodoistTask]) {
@@ -193,23 +263,41 @@ struct TodoistView: View {
             guard TodoistReader.validToken(token) else { notice = TodoistIssue.token.errorDescription; return }
         } catch { notice = "Связка ключей недоступна."; return }
         let shouldSave = saveKey && !useSavedKey
+        let namespace = main.profileNamespace.scope, profile = space.navigationIdentity
+        let authority = authorityKey
+        let initialSaved = useSavedKey, initialSaveChoice = saveKey
+        let binding = AgentServiceBinding.todoist(token, profile: namespace)
+        let id = UUID(); loadRun = id
         loading = true
-        selected.removeAll()
-        snapshot = nil
-        notice = nil
+        selected.removeAll(); snapshot = nil; observationLease = nil; notice = nil
         task = Task {
-            defer { loading = false }
+            defer { if loadRun == id { loading = false; task = nil } }
             do {
                 let found = try await TodoistReader().todayAndOverdue(token: token)
                 try Task.checkCancellation()
-                guard main.workspace === space, !main.inLab, !main.confidential else { return }
-                snapshot = found
+                guard loadRun == id, main.workspace === space, !main.inLab, !main.confidential,
+                      main.profileNamespace.scope == namespace, space.navigationIdentity == profile,
+                      authorityKey == authority, useSavedKey == initialSaved, saveKey == initialSaveChoice
+                else { return }
+                if !initialSaved {
+                    guard AgentServiceBinding.todoist(key.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                      profile: namespace) == binding else { return }
+                }
                 if shouldSave {
+                    // Same token from this explicit fetch; switching to saved
+                    // mode does not imply a different connection.
                     do { try vault.save(token); useSavedKey = true; key = ""; refreshWriteStatus() }
                     catch { notice = "Список получен, но ключ не сохранён." }
                 }
+                if let binding {
+                    observationLease = TodoistObservationLease(binding: binding, profile: profile, namespace: namespace,
+                        usesSavedKey: useSavedKey, saveChoice: saveKey, fetched: found.fetched)
+                    snapshot = found
+                }
             } catch is CancellationError {} catch {
-                notice = (error as? TodoistIssue)?.errorDescription ?? "Не удалось загрузить Todoist."
+                if loadRun == id && !Task.isCancelled {
+                    notice = (error as? TodoistIssue)?.errorDescription ?? "Не удалось загрузить Todoist."
+                }
             }
         }
     }

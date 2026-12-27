@@ -15,6 +15,7 @@ struct ObservationDashboardView: View {
     @State private var issue: String?
     @State private var report: String?
     @State private var showPending = false
+    @State private var workActivityOpen = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var cadence = ForegroundObservationSchedule()
     @State private var clockOrigin = ContinuousClock().now
@@ -100,6 +101,15 @@ struct ObservationDashboardView: View {
         .onChange(of: scenePhase) { if scenePhase != .active { stopAutomatic() } }
         .onChange(of: space.localObservationAvailable) { if !space.localObservationAvailable { stopAutomatic() } }
         .onDisappear { stopAutomatic() }
+        .sheet(isPresented: $workActivityOpen) {
+            VStack(alignment: .leading) {
+                HStack {
+                    Spacer()
+                    Button("Готово") { workActivityOpen = false }.keyboardShortcut(.cancelAction)
+                }.padding()
+                MacActivityObservationView(space: space, confidential: confidential)
+            }.frame(width: 720, height: 600).background(Theme.background)
+        }
     }
 
     private var automaticControls: some View {
@@ -288,8 +298,7 @@ struct ObservationDashboardView: View {
             Text("Другие источники").font(.headline)
             ForEach(cacheOverview, id: \.source) { item in
                 HStack {
-                    Label(item.source == .gmail ? "Gmail" : "Календарь",
-                          systemImage: item.source == .gmail ? "envelope" : "calendar")
+                    Label(cacheName(item.source), systemImage: cacheIcon(item.source))
                     Spacer()
                     Text(item.enabled ? (item.readPermissionExists ? "Разрешено · ручной кэш" : "Доступ изменился") : "Выключено")
                         .font(.caption).foregroundStyle(Theme.secondary)
@@ -307,13 +316,22 @@ struct ObservationDashboardView: View {
                         .font(.caption2).foregroundStyle(Theme.secondary)
                 }
             }
-            Text("Gmail и Календарь: откройте соответствующий сервис, разрешите чтение выбранного подключения и обработайте уже загруженный кэш в блоке «Локальное наблюдение». Здесь проверяются только локальные настройки; актуальность подключения не подтверждается.")
+            Text("Gmail, Календарь и Todoist: откройте соответствующий сервис, разрешите чтение выбранного подключения и обработайте уже загруженный кэш в блоке «Локальное наблюдение». Здесь проверяются только локальные настройки; актуальность подключения не подтверждается.")
                 .font(.caption).foregroundStyle(Theme.secondary)
-            Text("GitHub: ручной обзор публичного репозитория в отдельном экране, без фоновых обращений. Todoist, прямой доступ к LMS, macOS, мобильное устройство, финансовые сервисы, внешние фитнес-сервисы и диалоги: пока выключены.")
+            Text("GitHub: ручной обзор публичного репозитория в отдельном экране, без фоновых обращений. Деятельность Mac: только отдельная добровольная ручная сессия. Прямой доступ к LMS, мобильное устройство, финансовые сервисы, внешние фитнес-сервисы и диалоги: пока выключены.")
                 .font(.callout).foregroundStyle(Theme.secondary)
+            Button { stopAutomatic(); workActivityOpen = true } label: { Label("Ручной учёт работы", systemImage: "timer") }
+                .buttonStyle(PlanActionStyle()).disabled(confidential || space.networked)
             Text("Нет записи экрана, клавиатуры или микрофона. Нет автоматических уведомлений и действий.").font(.caption)
         }
     }
+    private func cacheName(_ source: ObservationCacheSource) -> String {
+        switch source { case .gmail: "Gmail"; case .calendar: "Календарь"; case .todoist: "Todoist" }
+    }
+    private func cacheIcon(_ source: ObservationCacheSource) -> String {
+        switch source { case .gmail: "envelope"; case .calendar: "calendar"; case .todoist: "checklist" }
+    }
+
     private func reason(_ value: AttentionReason) -> String {
         switch value {
         case .urgent: "Срочный сигнал"

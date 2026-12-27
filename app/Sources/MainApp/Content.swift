@@ -9,6 +9,7 @@ struct Content: View {
     @FocusState private var focused: Bool
     @State private var copied = false
     @State private var workPair = DualChatPair()
+    @State private var mainScroll = ChatScrollState()
     private var chat: Dialogue { main.chat }
     private var status: Capabilities { chat.provider.capabilities }
 
@@ -292,9 +293,9 @@ struct Content: View {
     }
 
     private var history: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+        ChatFollowScroll(scroll: mainScroll, conversationID: chat.conversationID,
+                         lastTurnID: chat.exchanges.last?.id) {
+                LazyVStack(alignment: .leading, spacing: 26) {
                     ForEach(chat.exchanges) { item in
                         VStack(alignment: .leading, spacing: 20) {
                             AttachmentStrip(files: item.attachments)
@@ -388,12 +389,9 @@ struct Content: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    Color.clear.frame(height: 1).id("end")
                 }
                 .font(.system(size: 16)).frame(maxWidth: 720).padding(.horizontal, 20).padding(.top, 24)
                 .frame(maxWidth: .infinity)
-            }
-            .onChange(of: chat.exchanges.last) { reader.scrollTo("end", anchor: .bottom) }
         }
     }
 

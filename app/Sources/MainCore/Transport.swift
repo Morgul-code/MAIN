@@ -28,6 +28,7 @@ extension Failure {
         }
         switch status {
         case 401: return .expired
+        case 402: return .budget
         case 403: return .restricted
         case 429: return .quota
         default: return .provider
@@ -38,6 +39,37 @@ extension Failure {
 @MainActor protocol Transport {
     func fetch(_ request: URLRequest) async throws -> Reply
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws
+}
+
+/// Bound memory BEFORE accepting an untrusted response byte. A provider
+/// cannot force the HTTP client to allocate an unbounded line or body.
+struct BoundedResponseBytes {
+    let limit: Int
+    private(set) var data = Data()
+    mutating func append(_ byte: UInt8) throws {
+        guard limit > 0, data.count < limit - 1 else { throw Failure.provider }
+        data.append(byte)
+    }
+}
+struct BoundedResponseLine {
+    let limit: Int
+    private var bytes = Data()
+    mutating func append(_ byte: UInt8) throws -> String? {
+        if byte == 10 { return try takeLine() }
+        guard limit > 0, bytes.count < limit - 1 else { throw Failure.interrupted }
+        bytes.append(byte)
+        return nil
+    }
+    mutating func finish() throws -> String? {
+        guard !bytes.isEmpty else { return nil }
+        return try takeLine()
+    }
+    private mutating func takeLine() throws -> String {
+        if bytes.last == 13 { bytes.removeLast() }
+        guard let line = String(data: bytes, encoding: .utf8) else { throw Failure.interrupted }
+        bytes.removeAll(keepingCapacity: true)
+        return line
+    }
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -72,9 +104,19 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     func fetch(_ request: URLRequest) async throws -> Reply {
         try Task.checkCancellation()
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, data.count < 8_000_000 else { throw Failure.provider }
-        return Reply(status: http.statusCode, body: data)
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        let limit = 8_000_000
+        guard let http = response as? HTTPURLResponse, http.expectedContentLength < Int64(limit) else { throw Failure.provider }
+        return try await withTaskCancellationHandler {
+            var body = BoundedResponseBytes(limit: limit)
+            for try await byte in bytes {
+                if body.data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+                try body.append(byte)
+            }
+            try Task.checkCancellation()
+            return Reply(status: http.statusCode, body: body.data)
+        } onCancel: { [task = bytes.task] in task.cancel() }
     }
 
     func lines(_ request: URLRequest, read: @escaping @MainActor (String) throws -> Bool) async throws {
@@ -91,11 +133,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             throw Failure.remote(http.statusCode, Reply(status: http.statusCode, body: data).code)
         }
         try await withTaskCancellationHandler {
-            for try await line in bytes.lines {
-                try Task.checkCancellation()
-                guard line.utf8.count < 2_000_000 else { throw Failure.interrupted }
-                if try read(line) { return }
+            var line = BoundedResponseLine(limit: 2_000_000)
+            var seen = 0
+            for try await byte in bytes {
+                if seen.isMultiple(of: 4096) { try Task.checkCancellation() }
+                seen = (seen + 1) % 4096
+                if let complete = try line.append(byte), try read(complete) { return }
             }
+            try Task.checkCancellation()
+            if let final = try line.finish(), try read(final) { return }
             throw Failure.interrupted
         } onCancel: { [task = bytes.task] in
             task.cancel()

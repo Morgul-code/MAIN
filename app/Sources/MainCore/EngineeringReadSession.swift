@@ -17,15 +17,11 @@ private final class EngineeringReadRoot {
     private let scopedURL: URL?
 
     init(selected url: URL) throws {
-        // NSOpenPanel may mark a selected directory URL with one terminal
-        // slash. Remove only that directory marker, never resolve links,
-        // collapse interior slashes, or normalize dot path components.
-        let rawPath = url.path
-        let selectedPath = url.hasDirectoryPath && rawPath.count > 1 && rawPath.hasSuffix("/")
-            ? String(rawPath.dropLast()) : rawPath
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
               url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
-              let components = EngineeringReadPolicy.rootComponents(selectedPath) else { throw EngineeringReadIssue.unsafeRoot }
+              let components = EngineeringReadPolicy.pickerRootComponents(url.path, directoryHint: url.hasDirectoryPath) else {
+            throw EngineeringReadIssue.unsafeRoot
+        }
         #if os(macOS)
         let scoped = url.startAccessingSecurityScopedResource()
         #endif

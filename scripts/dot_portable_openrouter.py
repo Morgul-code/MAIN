@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory(prefix='main-openrouter-') as name:
     shutil.copyfile(ROOT/'app/Sources/MainCore/OpenRouterProvider.swift',work/'core/OpenRouterProvider.swift')
     shutil.copyfile(ROOT/'app/Tests/MainCoreTests/OpenRouterProviderTests.swift',work/'tests/OpenRouterProviderTests.swift')
     shutil.copyfile(ROOT/'app/Tests/MainCoreTests/ModelBudgetRoutingTests.swift',work/'tests/ModelBudgetRoutingTests.swift')
+    shutil.copyfile(ROOT/'app/Tests/MainCoreTests/ModelModuleBudgetTests.swift',work/'tests/ModelModuleBudgetTests.swift')
     for file in ('ModelRouting','ModelBudgetLedger','ModelBudgetAuthority','OpenRouterContextPlanner'):
         shutil.copyfile(ROOT/f'app/Sources/MainCore/{file}.swift',work/f'core/{file}.swift')
     source=(ROOT/'app/Sources/MainCore/Dialogue.swift').read_text()
@@ -23,6 +24,7 @@ with tempfile.TemporaryDirectory(prefix='main-openrouter-') as name:
 package struct ActionRequest {}
 package struct Attachment: Equatable, Sendable {}
 """)
+    shutil.copyfile(ROOT/'app/Tests/MainCoreTests/TransportBoundsTests.swift',work/'tests/TransportBoundsTests.swift')
     source=(ROOT/'app/Sources/MainCore/Transport.swift').read_text()
     (work/'core/Transport.swift').write_text('import Foundation\nimport FoundationNetworking\n' +
         source[source.index('struct Reply'):source.index('private final class NoRedirect:')] +

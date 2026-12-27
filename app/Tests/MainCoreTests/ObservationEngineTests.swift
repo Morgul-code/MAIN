@@ -63,7 +63,7 @@ struct ObservationEngineTests {
         #expect(await first.status(scope).health == .ready)
         let restarted = try ObservationService(storage: store, limit: 4)
         #expect(await restarted.pending() == [e])
-        try await restarted.acknowledge([e.id])
+        try await restarted.acknowledge([e.id], grant: grant)
         #expect(await restarted.pending().isEmpty)
         let duplicate = try await restarted.ingest([e], grant: grant, now: now)
         #expect(duplicate.duplicates == 1 && duplicate.accepted == 0)
@@ -73,13 +73,37 @@ struct ObservationEngineTests {
         #expect(await restarted.status(scope).health == .disabled)
     }
 
+    @Test func staleAcknowledgementCannotHideNewGrantEventsOrOtherScope() async throws {
+        let store = ObservationFixtureStore()
+        let scope = ObservationScope(source: .localTasks, id: UUID())
+        let other = ObservationScope(source: .calendar, id: UUID())
+        let service = try ObservationService(storage: store, limit: 4)
+        let oldGrant = try await service.enable(scope: scope, kinds: [.taskChanged])
+        let first = event(scope), unrelated = event(other)
+        _ = try await service.replaceLocalTasks([first], grant: oldGrant, now: now)
+        try await service.disable(scope: scope)
+        let newGrant = try await service.enable(scope: scope, kinds: [.taskChanged])
+        _ = try await service.replaceLocalTasks([first], grant: newGrant, now: now)
+        let otherGrant = try await service.enable(scope: other, kinds: [.taskChanged])
+        _ = try await service.ingest([unrelated], grant: otherGrant, now: now)
+        await #expect(throws: ObservationIssue.staleGrant) {
+            try await service.acknowledge([first.id], grant: oldGrant)
+        }
+        await #expect(throws: ObservationIssue.invalid) {
+            try await service.acknowledge([first.id, unrelated.id], grant: newGrant)
+        }
+        #expect(Set(await service.pending().map(\.id)) == [first.id, unrelated.id])
+        try await service.acknowledge([first.id], grant: newGrant)
+        #expect(await service.pending() == [unrelated])
+    }
+
     @Test func localAuthoritativeRefreshPreservesUnchangedACKAndRemovesObsoleteRows() async throws {
         let store = ObservationFixtureStore(), scope = ObservationScope(source: .localTasks, id: UUID())
         let service = try ObservationService(storage: store, limit: 3)
         let grant = try await service.enable(scope: scope, kinds: [.taskChanged])
         let a = event(scope), b = event(scope), updated = event(scope, subject: b.subject)
         _ = try await service.replaceLocalTasks([a,b], grant: grant, now: now)
-        try await service.acknowledge([a.id])
+        try await service.acknowledge([a.id], grant: grant)
         let result = try await service.replaceLocalTasks([a,updated], grant: grant, now: now)
         #expect(result.accepted == 1 && result.duplicates == 1 && result.pending == 1)
         #expect(await service.pending() == [updated])
@@ -102,7 +126,7 @@ struct ObservationEngineTests {
         let grant = try await service.enableCache(scope: scope, kinds: [.message])
         let event = event(scope, kind: .message)
         _ = try await service.replaceCacheSnapshot([event], grant: grant, now: now)
-        try await service.acknowledge([event.id])
+        try await service.acknowledge([event.id], grant: grant)
         let later = now.addingTimeInterval(60)
         let same = ObservationEvent(id: event.id, scope: scope, subject: event.subject, kind: .message, observedAt: later)
         let receipt = try await service.replaceCacheSnapshot([same], grant: grant, now: later)
@@ -133,10 +157,10 @@ struct ObservationEngineTests {
         await #expect(throws: ObservationIssue.capacity) { _ = try await service.ingest([c], grant: grant, now: now) }
         #expect(await service.pending() == [a,b])
         store.setFailure(true)
-        await #expect(throws: ObservationIssue.storage) { try await service.acknowledge([a.id]) }
+        await #expect(throws: ObservationIssue.storage) { try await service.acknowledge([a.id], grant: grant) }
         #expect(await service.pending() == [a,b])
         store.setFailure(false)
-        try await service.acknowledge([a.id])
+        try await service.acknowledge([a.id], grant: grant)
         _ = try await service.ingest([c], grant: grant, now: now)
         #expect(await service.pending() == [b,c])
         let restored = try ObservationService(storage: store, limit: 2)

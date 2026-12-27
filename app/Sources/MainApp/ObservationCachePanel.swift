@@ -15,6 +15,8 @@ struct ObservationCachePanel: View {
     @State private var error: String?
     @State private var report: String?
     @State private var expanded = false
+    @State private var actionTask: Task<Void, Never>?
+    @State private var actionID = UUID()
 
     private struct Key: Hashable {
         let identity: UUID
@@ -35,7 +37,9 @@ struct ObservationCachePanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Только категории событий, приоритеты и время; без текста, заголовков, отправителей, исходных идентификаторов и запросов моделей.")
                     .font(.caption).foregroundStyle(Theme.secondary)
-                if !permitted {
+                if binding == nil {
+                    Text("Сначала вручную загрузите список для текущего подключения. Наблюдение не запрашивает его самостоятельно.").font(.caption).foregroundStyle(Theme.secondary)
+                } else if !permitted {
                     Text("Сначала разрешите чтение именно этого подключения в «Сервисы агента». Наблюдение не запрашивает доступ или данные самостоятельно.")
                         .font(.caption).foregroundStyle(Theme.warning)
                 } else if let page {
@@ -74,6 +78,14 @@ struct ObservationCachePanel: View {
                                 Label("Есть важные непросмотренные события", systemImage: "exclamationmark.circle")
                                     .font(.caption).foregroundStyle(Theme.signal)
                             }
+                            if page.attention.groups.contains(where: { $0.reasons.contains(.overdue) }) {
+                                Label("Среди видимых задач есть прошедшие заданные сроки", systemImage: "exclamationmark.circle")
+                                    .font(.caption).foregroundStyle(Theme.warning)
+                            }
+                            if page.attention.groups.contains(where: { $0.reasons.contains(.deadlineNear) }) {
+                                Label("Есть заданные сроки в ближайшие 24 часа", systemImage: "clock")
+                                    .font(.caption).foregroundStyle(Theme.signal)
+                            }
                             if !page.pending.isEmpty {
                                 Button("Отметить видимые события просмотренными") {
                                     run {
@@ -99,9 +111,11 @@ struct ObservationCachePanel: View {
             .padding(.top, 6)
         } label: { Label("Локальное наблюдение · без сети", systemImage: "waveform.path.ecg").font(.caption.weight(.medium)) }
         .task(id: key) {
+            cancelAction()
             page = nil; report = nil; error = nil
             try? await reload()
         }
+        .onDisappear { cancelAction(); page = nil }
     }
 
     @MainActor private func reload() async throws {
@@ -114,11 +128,19 @@ struct ObservationCachePanel: View {
 
     @MainActor private func run(_ action: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }
-        working = true; report = nil; error = nil
-        Task { @MainActor in
-            defer { working = false }
-            do { try await action() }
-            catch { self.error = "Разрешение или кэш изменились либо журнал недоступен. Обновите список вручную." }
+        let id = UUID(); actionID = id; working = true; report = nil; error = nil
+        actionTask = Task { @MainActor in
+            defer { if actionID == id { working = false; actionTask = nil } }
+            do { try Task.checkCancellation(); try await action() }
+            catch is CancellationError {}
+            catch {
+                if actionID == id && !Task.isCancelled {
+                    self.error = "Разрешение или кэш изменились либо журнал недоступен. Обновите список вручную."
+                }
+            }
         }
+    }
+    @MainActor private func cancelAction() {
+        actionID = UUID(); actionTask?.cancel(); actionTask = nil; working = false
     }
 }

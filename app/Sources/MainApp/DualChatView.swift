@@ -11,6 +11,8 @@ struct DualChatView: View {
     let onClose: (() -> Void)?
     let main: Client?
     @State private var pairVoice: PairVoiceController
+    @State private var leftScroll = ChatScrollState()
+    @State private var rightScroll = ChatScrollState()
 
     init(pair: DualChatPair, namespace: ProfileNamespace, referenceVoice: VoiceSession,
          main: Client? = nil, embedded: Bool = false, onClose: (() -> Void)? = nil) {
@@ -69,9 +71,9 @@ struct DualChatView: View {
             GeometryReader { geo in
                 if geo.size.width >= 540 {
                     HStack(spacing: 0) {
-                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.left) }, onReset: { saveArchive(removing: pair.left) })
+                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, followScroll: leftScroll, onConfigureRouter: { try configureRouter($0, lane: pair.left) }, onReset: { saveArchive(removing: pair.left) })
                         Divider()
-                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.right) }, onReset: { saveArchive(removing: pair.right) })
+                        DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, followScroll: rightScroll, onConfigureRouter: { try configureRouter($0, lane: pair.right) }, onReset: { saveArchive(removing: pair.right) })
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -80,9 +82,9 @@ struct DualChatView: View {
                             Text("B · " + pair.right.selected.rawValue).tag("B")
                         }.pickerStyle(.segmented).padding(6)
                         if compactLane == "A" {
-                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.left) }, onReset: { saveArchive(removing: pair.left) })
+                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.left, target: pair.right, voice: pairVoice, followScroll: leftScroll, onConfigureRouter: { try configureRouter($0, lane: pair.left) }, onReset: { saveArchive(removing: pair.left) })
                         } else {
-                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, onConfigureRouter: { try configureRouter($0, lane: pair.right) }, onReset: { saveArchive(removing: pair.right) })
+                            DualChatLaneView(namespace: namespace, pair: pair, lane: pair.right, target: pair.left, voice: pairVoice, followScroll: rightScroll, onConfigureRouter: { try configureRouter($0, lane: pair.right) }, onReset: { saveArchive(removing: pair.right) })
                         }
                     }
                 }
@@ -314,6 +316,7 @@ private struct DualChatLaneView: View {
     @Bindable var lane: DualChatLane
     let target: DualChatLane
     let voice: PairVoiceController
+    let followScroll: ChatScrollState
     let onConfigureRouter: (String) throws -> Void
     let onReset: () -> Bool
     @State private var message: String?
@@ -494,8 +497,8 @@ private struct DualChatLaneView: View {
     }
 
     private var history: some View {
-        ScrollViewReader { reader in
-            ScrollView {
+        ChatFollowScroll(scroll: followScroll, conversationID: chat.conversationID,
+                         lastTurnID: chat.exchanges.last?.id) {
                 LazyVStack(alignment: .leading, spacing: 13) {
                     if chat.exchanges.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -510,12 +513,8 @@ private struct DualChatLaneView: View {
                     ForEach(chat.exchanges) { item in
                         messageCard(item)
                     }
-                    Color.clear.frame(height: 1).id("end")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .onChange(of: chat.exchanges.last) { reader.scrollTo("end", anchor: .bottom) }
-            .onChange(of: chat.conversationID) { reader.scrollTo("end", anchor: .bottom) }
         }.frame(maxHeight: .infinity)
     }
 

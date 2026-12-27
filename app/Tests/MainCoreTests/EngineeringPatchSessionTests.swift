@@ -4,18 +4,7 @@ import Testing
 
 @MainActor struct EngineeringPatchSessionTests {
     private func fixture() throws -> (URL, URL, URL) {
-        // A unique synthetic directory under the test process home avoids
-        // Darwin's symlinked per-user temporary ancestors. Production root
-        // and nofollow policies remain unchanged.
-        #if os(macOS)
-        let fixtureRoot = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
-        #else
-        let fixtureRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        #endif
-        let base = fixtureRoot
-            .appendingPathComponent("main-patch-" + UUID().uuidString)
-        let project = base.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let (base, project) = try EngineeringInspectorFixture.make(prefix: "main-patch-")
         let file = project.appendingPathComponent("Example.swift")
         try Data("let answer = 1\n".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)

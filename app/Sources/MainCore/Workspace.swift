@@ -94,6 +94,7 @@ private struct Replica: Codable {
     @ObservationIgnored private var localObservationHost: LocalObservationHost?
     @ObservationIgnored private var localEngineeringHost: EngineeringDryRunHost?
     private var replica: Replica
+    @ObservationIgnored private var persistedReplicaData: Data?
     package var networked: Bool { server.networked }
     package var cursor: Int { replica.canonical.cursor }
     package private(set) var receivedRows = 0
@@ -357,8 +358,12 @@ private struct Replica: Codable {
         cache = directory.appendingPathComponent("replica.sealed")
         cipher = Cipher(keys.scoped("replica"), label: "v1")
         try ProtectedFiles.prepare(directory)
-        if FileManager.default.fileExists(atPath: cache.path) {
-            let copy = try cipher.open(Replica.self, Data(contentsOf: cache), context: keys.owner.uuidString)
+        let snapshot = try WorkspaceReplicaGate.locked(directory: directory) {
+            try WorkspaceReplicaGate.read(directory.appendingPathComponent("replica.sealed"))
+        }
+        persistedReplicaData = snapshot
+        if let snapshot {
+            let copy = try cipher.open(Replica.self, snapshot, context: keys.owner.uuidString)
             guard copy.format == 1, copy.canonical.owner == keys.owner, copy.personal.owner == keys.owner
             else { throw DomainError.damaged }
             try copy.projectBoard?.validate()
@@ -457,8 +462,21 @@ private struct Replica: Codable {
         // them revert a model reservation/settlement that committed during
         // that wait. Only the synchronous budget methods write this field.
         if !committingModelBudget { copy.modelBudgetState = replica.modelBudgetState }
+        try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else {
+                // Refuse to overwrite another instance's changes (including
+                // reservations, budget policy, grants and unexpected-cost latch).
+                throw DomainError.conflict
+            }
+            try writeReplicaLocked(copy)
+        }
+    }
+
+    /// Only call while holding the profile's directory lock.
+    private func writeReplicaLocked(_ copy: Replica) throws {
         let data = try cipher.seal(copy, context: keys.owner.uuidString)
         try ProtectedFiles.write(data, to: cache)
+        persistedReplicaData = data
         replica = copy
     }
 
@@ -469,6 +487,17 @@ private struct Replica: Codable {
         var copy = replica
         var state = modelBudgetState
         try state.setPolicy(policy, contour: contour)
+        copy.modelBudgetState = state
+        try persist(copy, committingModelBudget: true)
+    }
+
+    package func setModelModuleBudgetLimits(_ limits: ModelModuleBudgetLimits?,
+                                            contour: IntelligenceContour, module: ModelUsageModule,
+                                            expected: ModelModuleBudgetLimits?) throws {
+        guard !busy, approval == nil else { throw DomainError.pending }
+        var copy = replica
+        var state = modelBudgetState
+        try state.setModuleLimits(limits, contour: contour, module: module, expected: expected)
         copy.modelBudgetState = state
         try persist(copy, committingModelBudget: true)
     }
@@ -486,11 +515,29 @@ private struct Replica: Codable {
 
     package func finishModelCall(ticket: ModelBudgetTicket, usage: ModelUsageActual,
                                  unexpectedBilling: Bool) throws {
-        var copy = replica
-        var state = modelBudgetState
-        try state.finish(ticket: ticket, usage: usage, unexpectedBilling: unexpectedBilling)
-        copy.modelBudgetState = state
-        try persist(copy, committingModelBudget: true)
+        // A reservation was durably committed before dispatch. Settlement
+        // is the sole merge allowed for an already stale Workspace: update
+        // ONLY the ticket in the freshly authenticated on-disk ledger.
+        // Do not re-publish stale grants, settings, history or policy.
+        try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard let disk = try WorkspaceReplicaGate.read(cache) else { throw DomainError.damaged }
+            let wasCurrent = disk == persistedReplicaData
+            var latest = try cipher.open(Replica.self, disk, context: keys.owner.uuidString)
+            guard latest.format == 1, latest.canonical.owner == keys.owner,
+                  latest.personal.owner == keys.owner, var state = latest.modelBudgetState else {
+                throw DomainError.damaged
+            }
+            try state.finish(ticket: ticket, usage: usage, unexpectedBilling: unexpectedBilling)
+            latest.modelBudgetState = state
+            if wasCurrent {
+                try writeReplicaLocked(latest)
+            } else {
+                try ProtectedFiles.write(try cipher.seal(latest, context: keys.owner.uuidString), to: cache)
+                // No adoption of stale non-budget state, or of its new file
+                // stamp: this instance must reopen before future dispatch/writes.
+                replica.modelBudgetState = state
+            }
+        }
     }
 
     package func setPreferred(_ mode: Mode) throws {
@@ -1378,7 +1425,7 @@ private struct Replica: Codable {
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) },
             processedIDs: pending)
-        return .init(status: status, entries: entries, attention: attention,
+        return .init(grant: journal.grants.first { $0.scope == host.scope }, status: status, entries: entries, attention: attention,
             profile: navigationIdentity, generation: version)
     }
 
@@ -1422,7 +1469,8 @@ private struct Replica: Codable {
         guard localObservationAvailable, localObservationCurrent(page, confidential: confidential),
               ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
         let host = try observationHost()
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// Connection-bound cache observation requires both the existing exact
@@ -1482,7 +1530,7 @@ private struct Replica: Codable {
         let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
-        return .init(source: source, status: status, entries: entries, attention: attention,
+        return .init(grant: journal.grants.first { $0.scope == scope }, source: source, status: status, entries: entries, attention: attention,
             partial: cache?.partial ?? false, cacheFresh: fresh, profile: navigationIdentity, generation: version)
     }
 
@@ -1497,8 +1545,9 @@ private struct Replica: Codable {
               generation == version, canObserveCache(source, binding: binding, confidential: confidential),
               !Task.isCancelled else { throw ObservationIssue.denied }
         let events = try host.projectCache(cache, binding: binding, now: now)
+        try Task.checkCancellation()
         let receipt = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
-        guard generation == version, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
+        guard generation == version, !Task.isCancelled, canObserveCache(source, binding: binding, confidential: confidential) else { throw ObservationIssue.staleGrant }
         return receipt
     }
 
@@ -1510,7 +1559,8 @@ private struct Replica: Codable {
         let host = try observationHost()
         let permitted = Set(try host.projectCache(cache, binding: binding, now: now).map(\.id))
         guard page.status.scope == host.cacheScope(cache.source, binding: binding), ids.isSubset(of: permitted) else { throw ObservationIssue.denied }
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// GitHub is a distinct, owner-entered public cache, not an authenticated
@@ -1538,7 +1588,7 @@ private struct Replica: Codable {
         let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
-        return .init(status: status, entries: entries, attention: attention, profile: navigationIdentity, generation: version)
+        return .init(grant: journal.grants.first { $0.scope == scope }, status: status, entries: entries, attention: attention, profile: navigationIdentity, generation: version)
     }
 
     package func enableGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool, now: Date = Date()) async throws {
@@ -1576,7 +1626,8 @@ private struct Replica: Codable {
         let host = try observationHost()
         guard page.status.scope == host.githubScope(snapshot),
               ids.isSubset(of: Set(try host.projectGitHub(snapshot, now: now).map(\.id))) else { throw ObservationIssue.denied }
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
     }
 
     /// Local study, diary and goals observation shares existing confirmed
@@ -1631,7 +1682,7 @@ private struct Replica: Codable {
         let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
         let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
         let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
-        return .init(source: source, status: status, allowed: allowed, dataAvailable: available,
+        return .init(grant: journal.grants.first { $0.scope == scope }, source: source, status: status, allowed: allowed, dataAvailable: available,
                      entries: entries, attention: attention, profile: navigationIdentity, generation: version)
     }
 
@@ -1679,7 +1730,47 @@ private struct Replica: Codable {
         guard input.available, page.status.scope == host.domainScope(source),
               ids.isSubset(of: Set(try host.projectDomain(source, records: input.rows, goals: input.goals, now: now).map(\.id)))
         else { throw ObservationIssue.denied }
-        try await host.service.acknowledge(ids)
+        guard let grant = page.grant, grant.scope == page.status.scope else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids, grant: grant)
+    }
+
+    /// Manual work-category timer only. No OS observer, app activation
+    /// metadata or content. The explicit Save button is the only persistence
+    /// authority; the last saved aggregate replaces the previous aggregate.
+    package func manualActivityAllowed(confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil && grants.memory &&
+            !grants.blockedContext.contains(.routine)
+    }
+
+    package func savedManualActivity(confidential: Bool) async throws -> SavedManualActivityDigest? {
+        guard manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let journal = await host.service.snapshot()
+        guard generation == version, !Task.isCancelled,
+              manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        guard let entry = journal.entries.first(where: { $0.event.scope == host.manualActivityScope }),
+              let digest = entry.event.activityDigest, digest.valid else { return nil }
+        return .init(digest: digest, capturedAt: entry.event.observedAt)
+    }
+
+    package func saveManualActivity(_ digest: WorkActivityDigest, session: UUID, capturedAt: Date,
+                                    confidential: Bool, now: Date = Date()) async throws {
+        guard manualActivityAllowed(confidential: confidential), capturedAt <= now, digest.valid,
+              ObservationEvent.validDate(now) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let grant = try await host.service.enableCache(scope: host.manualActivityScope, kinds: [.activity])
+        guard generation == version, !Task.isCancelled,
+              manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        let event = try host.manualActivityEvent(digest, session: session, capturedAt: capturedAt)
+        _ = try await host.service.replaceCacheSnapshot([event], grant: grant, now: now)
+        guard generation == version, !Task.isCancelled,
+              manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+    }
+
+    package func clearManualActivity(confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: .macActivity)
     }
 
     /// Snapshot bound to this live Workspace, permission state and generation.

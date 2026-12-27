@@ -11,10 +11,10 @@ with tempfile.TemporaryDirectory(prefix='main-engineering-analysis-') as name:
     (work/'core').mkdir(); (work/'tests').mkdir()
     core=ROOT/'app/Sources/MainCore'
     for file in ("EngineeringReadPolicy.swift", "EngineeringReadSession.swift", "EngineeringPatchPolicy.swift",
-                 "EngineeringAnalysisPolicy.swift", "EngineeringLocalReviewer.swift"):
+                 "EngineeringAnalysisPolicy.swift", "EngineeringLocalReviewer.swift", "EngineeringAdvisoryWorkflow.swift"):
         shutil.copyfile(core/file,work/'core'/file)
-    for file in ("EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
-                 "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringAnalysisTests.swift"):
+    for file in ("EngineeringInspectorFixture.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
+                 "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringAnalysisTests.swift", "EngineeringAdvisoryWorkflowTests.swift"):
         shutil.copyfile(ROOT/'app/Tests/MainCoreTests'/file,work/'tests'/file)
     source=(core/'LocalProvider.swift').read_text()
     origin=source[source.index('    static let origin ='):source.index('    static let digest =')]

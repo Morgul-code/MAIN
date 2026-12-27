@@ -500,4 +500,29 @@ import Testing
         #expect(smallHttp.requests.count == 3)
     }
 
+    @Test func moduleCapDeniedBeforeChatTransportButOtherTrustedModuleRemainsAvailable() async throws {
+        let (provider, mock) = try await prepare([entry(chosen)])
+        try provider.choose(chosen)
+        let authority = OpenRouterBudgetFixture()
+        try authority.state.setModuleLimits(.init(daily: .init(requests: 0)),
+            contour: .personal, module: .chat, expected: nil)
+        provider.bindBudget(to: authority)
+        let initialCount = mock.requests.count
+        await #expect(throws: Failure.budget) {
+            try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+        }
+        #expect(mock.requests.count == initialCount && authority.settleCount == 0)
+        let tool = OpenRouterToolDefinition(name: "main_action", description: "fixture",
+            parameters: ["type": "object", "properties": ["title": ["type": "string"]],
+                         "required": ["title"], "additionalProperties": false])
+        try mock.enqueue(["model": chosen, "choices": [["index": 0, "finish_reason": "tool_calls",
+            "message": ["tool_calls": [["type": "function", "function": [
+                "name": "main_action", "arguments": #"{"title":"fixture"}"#]]]]]]])
+        _ = try await provider.proposeTool(goal: "fixture", tool: tool,
+            valid: { true }, authorizeDispatch: { true })
+        #expect(mock.requests.count == initialCount + 1 && authority.settleCount == 1)
+        #expect(authority.state.ledger.totals(contour: .personal, module: .chat, at: Date()).requests == 0)
+        #expect(authority.state.ledger.totals(contour: .personal, module: .planning, at: Date()).requests == 1)
+    }
+
 }

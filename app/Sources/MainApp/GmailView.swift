@@ -23,6 +23,7 @@ struct GmailView: View {
     @State private var eraseOpen = false
     @State private var detailsOpen = false
     @State private var draftOpen = false
+    @State private var formattedPreview = false
     @State private var composeRequest: GmailDraftInitial?
 
     private var allowed: Bool { !main.inLab && !main.confidential }
@@ -203,12 +204,30 @@ struct GmailView: View {
                             .help(preview.header.date)
                     }
                     Divider()
-                    Text(preview.isExcerpt ? "Фрагмент письма" : "Текст письма").font(.caption2).foregroundStyle(Theme.secondary)
+                    HStack(spacing: 8) {
+                        Text(preview.isExcerpt ? "Фрагмент письма" : "Текст письма").font(.caption2).foregroundStyle(Theme.secondary)
+                        Spacer(minLength: 0)
+                        Toggle("Разметка", isOn: $formattedPreview).toggleStyle(.switch).controlSize(.small)
+                            .font(.caption2).help("Только локальное отображение очищенного текста. HTML и ссылки не открываются.")
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(preview.text, forType: .string)
+                        } label: { Image(systemName: "doc.on.doc") }
+                            .buttonStyle(.borderless).disabled(preview.text.isEmpty)
+                            .help("Копировать неизменённый текст предпросмотра")
+                            .accessibilityLabel("Копировать текст письма")
+                    }
                     if preview.truncated { Text("Предпросмотр ограничен 12 000 символами.").font(.caption).foregroundStyle(Theme.warning) }
                     ScrollView {
-                        Text(verbatim: preview.text.isEmpty ? "Текст недоступен." : preview.text)
-                            .font(.system(size: 14)).lineSpacing(6).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if formattedPreview, !preview.text.isEmpty {
+                            // This is the sanitizer's already bounded plain
+                            // text. Presentation is local and inert.
+                            ReadableAnswer(source: preview.text).font(.system(size: 14))
+                        } else {
+                            Text(verbatim: preview.text.isEmpty ? "Текст недоступен." : preview.text)
+                                .font(.system(size: 14)).lineSpacing(6).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }.frame(maxHeight: .infinity)
                 }.padding(16).background(Theme.rail, in: RoundedRectangle(cornerRadius: 13))
                 Button { prepareReplyDraft(preview.header.id) } label: {
