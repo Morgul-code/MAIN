@@ -19,16 +19,13 @@ struct ModuleReviewView: View {
         let isCareer = panel.section == .jobs
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                DashboardTitle(title: isCareer ? "Карьера" : "Тренировки",
-                               subtitle: isCareer ? "От вакансии к следующему шагу." : "Регулярность, нагрузка и восстановление.",
-                               icon: isCareer ? "briefcase" : "figure.wrestling",
-                               tint: isCareer ? Theme.signal : Theme.accent)
-                Button {
+                WorkspaceHeading(title: isCareer ? "Карьера" : "Тренировки",
+                                 subtitle: isCareer ? "От вакансии к следующему шагу." : "Регулярность, нагрузка и восстановление.",
+                                 icon: isCareer ? "briefcase" : "figure.wrestling",
+                                 tint: isCareer ? Theme.signal : Theme.accent,
+                                 actionTitle: isCareer ? "Добавить вакансию" : "Записать тренировку") {
                     panel.start(nil, confidential: main.confidential)
-                } label: {
-                    Label(isCareer ? "Добавить вакансию" : "Записать тренировку", systemImage: "plus")
-                        .frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).tint(Theme.control)
+                }
                 if !scope.availableCategories.contains(isCareer ? .career : .sport) {
                     DashboardEmpty(title: "Сводка недоступна", subtitle: "Нет доступного подтверждённого снимка.", icon: "lock")
                 } else if isCareer {
@@ -36,7 +33,7 @@ struct ModuleReviewView: View {
                 } else {
                     training(TrainingReview.make(scope))
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }.workspacePage()
         }
     }
 

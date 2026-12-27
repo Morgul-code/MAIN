@@ -36,8 +36,8 @@ struct FocusView: View {
                 Image(systemName: "timer").foregroundStyle(Theme.accent).font(.title2)
                     .frame(width: 38, height: 38).background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Таймер работы").font(.headline)
-                    Text("Выделите время на одно дело. Таймер не меняет статус задачи.")
+                    Text("Фокус-таймер").font(.headline)
+                    Text("Отсчёт времени для одной задачи. Статус задачи не меняется.")
                         .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -137,17 +137,19 @@ struct FocusView: View {
 /// A compact, legible control style for the planner rather than system steppers.
 struct PlanActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
     var primary = false
     var selected = false
     init(primary: Bool = false, selected: Bool = false) { self.primary = primary; self.selected = selected }
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.callout.weight(.medium))
-            .padding(.horizontal, 11).padding(.vertical, 8)
+            .padding(.horizontal, 11).frame(minHeight: 34)
             .foregroundStyle(primary ? Theme.background : selected ? Theme.accent : Color.primary)
-            .background(primary ? Theme.signal : selected ? Theme.accent.opacity(0.16) : Theme.panel,
+            .background(primary ? Theme.signal : selected ? Theme.accent.opacity(0.16) : hovered && enabled ? Theme.accent.opacity(0.08) : Theme.panel,
                         in: RoundedRectangle(cornerRadius: 9))
             .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(primary ? .clear : selected ? Theme.accent.opacity(0.45) : Theme.stroke) }
             .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.44)
             .contentShape(RoundedRectangle(cornerRadius: 9))
+            .onHover { hovered = $0 }
     }
 }

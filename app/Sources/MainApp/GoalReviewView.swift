@@ -70,7 +70,7 @@ struct GoalReviewView: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)
                         }.padding(8).background(Theme.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(WorkspaceRowButtonStyle())
                 }
                 if goal.steps.count > 5 {
                     Text("Ещё \(goal.steps.count - 5) учтённых шагов.").font(.caption).foregroundStyle(Theme.secondary)
@@ -79,7 +79,7 @@ struct GoalReviewView: View {
                 Text("Связанные шаги недоступны.").font(.caption).foregroundStyle(Theme.secondary)
             }
             Button { open(goal.record, isTask: false) } label: { Label("Открыть цель", systemImage: "arrow.up.right") }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlanActionStyle())
         }
     }
 

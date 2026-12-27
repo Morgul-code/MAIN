@@ -31,7 +31,11 @@ import MainDomain
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+            defer {
+                try? FileManager.default.removeItem(at: root)
+                defaults.removePersistentDomain(forName: suite)
+                ThemePreferences.clearSyntheticAudit()
+            }
             try await client.openWorkspace(at: root, keys: ProfileKeys())
             guard let space = client.workspace else { throw Failure.storage }
             client.chat.reset(to: Fixture())
@@ -61,6 +65,55 @@ import MainDomain
             try await shot("normal")
             window.setContentSize(NSSize(width: 660, height: 540))
             try await shot("narrow")
+            if CommandLine.arguments.contains("--themes") {
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                let preferences = ThemePreferences.shared
+                let originalConversation = client.chat.conversationID
+                let sample = "Синтетический незавершённый черновик"
+                client.chat.draft = sample
+                for palette in ThemePalette.allCases {
+                    preferences.palette = palette
+                    preferences.decoration = true
+                    preferences.animate = false
+                    try await shot("palette-" + palette.rawValue + "-chat")
+                    guard client.chat.draft == sample, client.chat.conversationID == originalConversation else {
+                        throw Failure.input
+                    }
+                }
+                client.chat.draft = ""
+                client.openLibrary(.plan)
+                for palette in ThemePalette.allCases {
+                    preferences.palette = palette
+                    try await shot("palette-" + palette.rawValue + "-plan")
+                }
+                client.libraryOpen = false
+                preferences.palette = .cyan
+            }
+            if CommandLine.arguments.contains("--modules") {
+                // All records are ephemeral and synthetic; no service sheet is opened.
+                for (title, kind) in [("Составить план подготовки", Kind.task),
+                                      ("Подготовить заметки", Kind.task),
+                                      ("Предпочитаю короткие ответы", Kind.fact),
+                                      ("Подготовиться к интервью", Kind.goal)] {
+                    let draft = Draft(title, kind: kind)
+                    let op = try space.propose(.init(draft.isTask ? .createTask : .remember, data: draft))
+                    try await space.confirm(op)
+                }
+                for width in [660.0, 1040.0] {
+                    window.setContentSize(NSSize(width: width, height: width < 800 ? 540 : 720))
+                    for section in [LibraryModel.Section.today, .plan, .memories, .journal, .tasks, .study, .jobs, .sport, .projects, .automations, .integrations, .sync] {
+                        client.openLibrary(section)
+                        try await shot("modules-\(Int(width))-\(section)")
+                        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                            isARepeat: false, keyCode: 53) else { throw Failure.input }
+                        window.sendEvent(event)
+                        try await Task.sleep(for: .milliseconds(150))
+                        guard !client.libraryOpen else { print("Esc failed", section); throw Failure.input }
+                    }
+                }
+            }
             if CommandLine.arguments.contains("--extended") {
                 for title in ["Как подготовиться к выступлению?", "Идеи для проекта", "План короткой презентации"] {
                     client.chat.reset()

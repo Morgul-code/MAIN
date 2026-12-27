@@ -34,11 +34,9 @@ struct StudyOverviewView: View {
             (space.connected || !rows.isEmpty)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                DashboardTitle(title: "Учёба", subtitle: "Предметы, сроки и следующий шаг.", icon: "graduationcap")
-                Button {
+                WorkspaceHeading(title: "Учёба", subtitle: "Предметы, сроки и следующий шаг.", icon: "graduationcap", actionTitle: "Добавить предмет") {
                     panel.start(nil, confidential: main.confidential)
-                } label: { Label("Добавить предмет", systemImage: "plus").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).tint(Theme.control)
+                }
                 if !available {
                     DashboardEmpty(title: "Сводка недоступна", subtitle: "Нет доступных подтверждённых данных об учебе.", icon: "lock")
                 } else {
@@ -67,7 +65,7 @@ struct StudyOverviewView: View {
                     Text("Только подтверждённые доступные записи. Неизвестные баллы и веса не считаются нулями; прогноз не является официальной оценкой.")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            }.workspacePage()
         }
     }
 
@@ -156,11 +154,9 @@ struct MemoryOverviewView: View {
         let rows = entries
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                DashboardTitle(title: "Память", subtitle: "Локальные записи, которые вы можете проверить.", icon: "bookmark")
-                Button {
+                WorkspaceHeading(title: "Память", subtitle: "Локальные записи, которые вы можете проверить.", icon: "bookmark", actionTitle: "Добавить запись") {
                     panel.start(nil, confidential: main.confidential)
-                } label: { Label("Добавить запись", systemImage: "plus").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).tint(Theme.control)
+                }
                 if !space.grants.memory {
                     DashboardEmpty(title: "Память недоступна", subtitle: "Доступ к памяти выключен.", icon: "lock")
                 } else {
@@ -203,7 +199,7 @@ struct MemoryOverviewView: View {
                     Text("Эта сводка не расширяет разрешения моделей; доступность проверяется по текущим правам.")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            }.workspacePage()
         }
     }
 }

@@ -65,7 +65,7 @@ struct GmailView: View {
             }.font(.caption).foregroundStyle(Theme.secondary)
             if credential == nil { setup }
             HStack {
-                Button { refresh() } label: { Label("Обновить", systemImage: "arrow.clockwise") }.buttonStyle(PlanActionStyle(primary: true))
+                Button { refresh() } label: { Label("Обновить", systemImage: "arrow.clockwise") }.buttonStyle(PlanActionStyle())
                     .disabled(credential == nil || session.needsReauth || !allowed || busy || !draft.isEmpty)
                 Button { if composeAllowed { composeRequest = .init() } } label: { Label("Новый черновик", systemImage: "square.and.pencil") }
                     .buttonStyle(PlanActionStyle(primary: true)).disabled(!composeAllowed || busy)
@@ -88,7 +88,10 @@ struct GmailView: View {
                 Text(verbatim: message).font(.caption).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            observationPanel
+            if let space = main.workspace, allowed, main.mode != .demo, !space.networked {
+                DisclosureGroup("Наблюдение за входящими") { observationPanel }
+                    .disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 8))
+            }
             if let inbox {
                 HStack {
                     Text("Писем: \(inbox.messages.count)" + (inbox.hasMore ? " · есть ещё, не загружены" : ""))
@@ -114,10 +117,11 @@ struct GmailView: View {
                                         Text(verbatim: item.subject).font(.callout.weight(item.unread ? .semibold : .regular))
                                             .lineLimit(2).multilineTextAlignment(.leading).padding(.leading, 12)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(10).background(preview?.header.id == item.id ? Theme.control.opacity(0.30) : Theme.panel.opacity(0.45),
-                                                               in: RoundedRectangle(cornerRadius: 8))
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).disabled(busy || !draft.isEmpty || !allowed)
+                                        .padding(10).contentShape(Rectangle())
+                                }.buttonStyle(WorkspaceRowButtonStyle(selected: preview?.header.id == item.id))
+                                    .accessibilityAddTraits(preview?.header.id == item.id ? .isSelected : [])
+                                    .disabled(busy || !draft.isEmpty || !allowed)
+                                Divider().opacity(0.55)
                             }
                             if inbox.messages.isEmpty { Text("Входящие пусты.").font(.caption) }
                         }
@@ -229,7 +233,8 @@ struct GmailView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.frame(maxHeight: .infinity)
-                }.padding(16).background(Theme.rail, in: RoundedRectangle(cornerRadius: 13))
+                }.padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Theme.panel.opacity(0.52), in: RoundedRectangle(cornerRadius: 10))
                 Button { prepareReplyDraft(preview.header.id) } label: {
                     Label("Создать черновик ответа в Gmail…", systemImage: "arrowshape.turn.up.left")
                 }.buttonStyle(PlanActionStyle(primary: true)).disabled(busy || !composeAllowed || credential == nil || session.needsReauth)
@@ -248,7 +253,7 @@ struct GmailView: View {
                 }.font(.callout)
             } else {
                 Spacer()
-                Text("Выберите письмо для просмотра.").font(.callout).foregroundStyle(Theme.secondary)
+                DashboardEmpty(title: "Выберите письмо", subtitle: "Текст выбранного письма появится справа.", icon: "envelope.open")
                 Spacer()
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
