@@ -76,6 +76,24 @@ import Testing
             "data: [DONE]"
         ]
     }
+    @Test func runtimePersonaUsesGregorianLocalDayAndOffsetWithoutLocation() throws {
+        let instant = Date(timeIntervalSince1970: 0)
+        let east = try #require(TimeZone(secondsFromGMT: 5 * 3600 + 30 * 60))
+        let west = try #require(TimeZone(secondsFromGMT: -3 * 3600 - 30 * 60))
+        let india = Persona.runtimeInstructions(at: instant, zone: east)
+        let negative = Persona.runtimeInstructions(at: instant, zone: west)
+        #expect(india.contains("1970-01-01, UTC+05:30"))
+        #expect(negative.contains("1969-12-31, UTC-03:30"))
+        #expect(!india.contains(east.identifier) && !negative.contains(west.identifier))
+        #expect(india.contains("не источник свежих мировых фактов"))
+        #expect(india.contains("не означает, что он доступен этому запросу"))
+        #expect(india.contains("не является мировым рейтингом"))
+        #expect(india.contains("без локальной квитанции"))
+        let named = try #require(TimeZone(identifier: "America/New_York"))
+        let summer = Persona.runtimeInstructions(at: Date(timeIntervalSince1970: 1_719_792_000), zone: named)
+        #expect(summer.contains("UTC-04:00") && !summer.contains(named.identifier))
+    }
+
     @Test func savedModelSelectionRestoresWithoutNetworkAndRequiresFreshCatalog() async throws {
         let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
         let proof = Data(repeating: 8, count: 32), scope = UUID()
@@ -428,9 +446,11 @@ import Testing
         let body = try #require(mock.requests.last?.httpBody)
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         let messages = try #require(json["messages"] as? [[String: String]])
-        #expect(messages == [["role":"system","content":Persona.instructions],
-                             ["role":"user","content":recentUser], ["role":"assistant","content":recentAnswer],
-                             ["role":"user","content":latest]])
+        let system = try #require(messages.first?["content"])
+        #expect(messages.first?["role"] == "system" && system.hasPrefix(Persona.baselineInstructions))
+        #expect(system.contains("Снимок даты устройства при подготовке запроса:") && system.contains("не проверка времени в интернете"))
+        #expect(Array(messages.dropFirst()) == [["role":"user","content":recentUser], ["role":"assistant","content":recentAnswer],
+                                               ["role":"user","content":latest]])
         #expect(!String(decoding: body, as: UTF8.self).contains("OLD-ANSWER"))
         #expect(report.estimatedInputTokens == body.count + 256)
         #expect(report.reservedOutputTokens == json["max_tokens"] as? Int)

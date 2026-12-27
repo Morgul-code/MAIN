@@ -332,6 +332,8 @@ import MainDomain
         await #expect(throws: Failure.denied) { try await provider.stream([first]) { _ in } }
         let preview = try provider.prepare([first])
         #expect(preview.prompt.contains(first.content) && !preview.prompt.contains(key) && http.requests.isEmpty)
+        #expect(preview.prompt.hasPrefix(Persona.baselineInstructions))
+        #expect(preview.prompt.contains("Снимок даты устройства при подготовке запроса:") && preview.prompt.contains("не проверка времени в интернете"))
         try provider.approve(preview)
         try http.enqueue(["modelVersion":GeminiProbe.Model.lite.rawValue,"candidates":[["finishReason":"STOP",
             "content":["role":"model","parts":[["text":"A fictional moon."]]]]],"usageMetadata":["totalTokenCount":50]])
