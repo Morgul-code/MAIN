@@ -417,6 +417,39 @@ import MainCore
                 }
                 Button("Закрыть текст") { session.clearPreview(); clearDraft(); closeAnalysis() }
             }
+            HStack {
+                Button("Проверить файл без модели") {
+                    guard available, let index = session.index, index.projectID == projectID else {
+                        session.clearFileCheck(); return
+                    }
+                    do {
+                        try session.checkSelectedFile(scopeID: index.scopeID, projectID: index.projectID,
+                            entryID: preview.entry.id, readRevision: preview.revision, ownerConfirmed: true)
+                        issue = nil
+                    } catch { issue = message(error) }
+                }.buttonStyle(.bordered).disabled(session.analysisRunning)
+                if session.fileCheckReport != nil {
+                    Button("Скрыть отчёт") { session.clearFileCheck() }
+                }
+            }
+            if let report = session.fileCheckReport, report.binding.readRevision == preview.revision {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Снимок проверки · " + report.checkedAt.formatted(date: .omitted, time: .standard))
+                        .font(.subheadline.bold())
+                    Text(report.jsonStatus.label + (report.jsonErrorLine.map { " · строка \($0)" } ?? ""))
+                    Text("SHA-256: " + report.sha256).font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled)
+                    Text("Эвристика оформления, не компиляция и не проверка схемы JSON. Повторите проверку после изменения файла.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                    if report.findings.isEmpty { Text("Выбранные признаки оформления не обнаружены.").font(.caption) }
+                    ForEach(Array(report.findings.enumerated()), id: \.offset) { _, finding in
+                        Text("Строка \(finding.line): " + finding.kind.label).font(.caption)
+                    }
+                    if report.omittedFindings > 0 {
+                        Text("Дополнительно: \(report.omittedFindings) признаков скрыто лимитом.").font(.caption)
+                    }
+                }
+            }
             Text("Локальная временная копия · \(preview.entry.byteCount) Б · без сохранения")
                 .font(.caption).foregroundStyle(Theme.secondary)
             ScrollView([.vertical, .horizontal]) {

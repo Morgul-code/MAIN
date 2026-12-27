@@ -188,4 +188,56 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         #expect(http.requests.count == 2)
     }
 
+    /// One day-to-day scenario crosses the real local observation journal,
+    /// task transaction, chat navigation and OpenRouter transport boundary.
+    /// No API key, account, model, microphone or network is involved.
+    @Test func manualDeadlineTaskAndFollowupStayLocalThenOrdinaryOpenRouterWorks() async throws {
+        let http = OpenRouterAppTransport(), provider = try await ready(http)
+        let main = Client(openRouter: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-openrouter-day-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keys = ProfileKeys(), server = OpenRouterAppOfflineServer()
+        let space = try Workspace(directory: root, keys: keys, server: server)
+        main.workspace = space; main.chat.reset(to: provider)
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let due = now.addingTimeInterval(3600)
+        let fmt = ISO8601DateFormatter()
+        try await space.enableManualObservation(.finance, confidential: false)
+        let initial = try await space.manualObservationPage(.finance, confidential: false)
+        let metadata = try ManualObservationImport.parse(
+            "MAIN-METADATA-v1\ndeadline " + fmt.string(from: now) + " " + fmt.string(from: due),
+            source: .finance, now: now)
+        _ = try await space.importManualObservation(metadata, page: initial, confidential: false, now: now)
+        let current = try await space.manualObservationPage(.finance, confidential: false)
+        let pending = try #require(current.pending.first)
+        let preview = try #require(space.manualDeadlineTaskPreview(pending, page: current, confidential: false))
+        let task = try space.createManualDeadlineTask(preview, ownerConfirmed: true, confidential: false, now: now)
+        #expect(task.delivery == .device && space.records.count == 1)
+        let memory = try MemoryImport.curated("Я предпочитаю синтетические закрытые заметки", now: now)
+        _ = try space.importMemory(memory.candidates, confidential: false, now: now)
+        main.chat.draft = "Покажи задачи"
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true)
+        #expect(main.chat.exchanges.last?.answer.contains(preview.title) == true)
+        main.chat.draft = "Из чего бы ты предложил начать"
+        main.submit()
+        #expect(main.chat.exchanges.last?.localOperation == true)
+        #expect(main.chat.exchanges.last?.answer.contains(preview.title) == true)
+        #expect(http.requests.count == 2)
+        main.chat.draft = "Объясни замыкания на вымышленном примере."
+        main.submit()
+        try await wait { !main.chat.streaming }
+        let response = try #require(main.chat.exchanges.last)
+        #expect(response.state == .complete && !response.localOperation && response.contextCount == 0)
+        let wire = String(decoding: try #require(http.requests.last?.httpBody), as: UTF8.self)
+        #expect(http.requests.count == 3 && !wire.contains(preview.title) &&
+                !wire.contains("синтетические закрытые заметки"))
+        let restored = try Workspace(directory: root, keys: keys, server: server)
+        #expect(restored.records.first { $0.id == task.target }?.current?.due == due)
+        let totals = restored.modelBudgetState.ledger.totals(contour: .personal, at: Date(), monthly: true)
+        #expect(totals.requests == 1 && totals.pendingRequests == 0 &&
+                totals.knownInputTokens == 4 && totals.knownOutputTokens == 2)
+        #expect(restored.modelBudgetState.ledger.totals(contour: .engineering, at: Date(), monthly: true).requests == 0)
+    }
+
 }

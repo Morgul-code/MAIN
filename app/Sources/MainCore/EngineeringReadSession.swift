@@ -160,6 +160,7 @@ private struct EngineeringReadWalker {
     @ObservationIgnored private var patchBytes: Data?
     @ObservationIgnored private var analysisRunID: UUID?
     @ObservationIgnored private var analysisClaimed = false
+    package private(set) var fileCheckReport: EngineeringFileCheckReport?
     package private(set) var analysisDraft: EngineeringAnalysisDraft?
     package private(set) var analysisResult: EngineeringAnalysisResult?
     package private(set) var analysisRunning = false
@@ -455,6 +456,19 @@ private struct EngineeringReadWalker {
         return (bytes, entry)
     }
 
+    /// One explicitly requested local check against the exact currently displayed bytes.
+    package func checkSelectedFile(scopeID: UUID, projectID: UUID, entryID: UUID,
+                                   readRevision: UUID, ownerConfirmed: Bool) throws {
+        fileCheckReport = nil
+        guard ownerConfirmed, !analysisRunning else { throw EngineeringReadIssue.denied }
+        let base = try currentPatchBase(scopeID: scopeID, projectID: projectID, entryID: entryID,
+                                        readRevision: readRevision, requiresNonExecutable: false)
+        let binding = try EngineeringPatchBinding(scopeID: scopeID, projectID: projectID, entryID: entryID,
+                                                    readRevision: readRevision, relativePath: base.entry.relativePath)
+        fileCheckReport = try EngineeringFileChecks.check(base.data, binding: binding)
+    }
+    package func clearFileCheck() { fileCheckReport = nil }
+
     /// Owner selects a line range and reviews the exact JSON user payload
     /// before any inference. No provider or other file is accessed here.
     package func prepareAnalysis(scopeID: UUID, projectID: UUID, entryID: UUID, readRevision: UUID,
@@ -567,6 +581,7 @@ private struct EngineeringReadWalker {
         patchBytes = nil
     }
     package func clearPreview() {
+        clearFileCheck()
         clearAnalysis()
         invalidatePatch()
         previewBytes = nil

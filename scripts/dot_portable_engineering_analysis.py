@@ -10,10 +10,10 @@ with tempfile.TemporaryDirectory(prefix='main-engineering-analysis-') as name:
     work=Path(name)
     (work/'core').mkdir(); (work/'tests').mkdir()
     core=ROOT/'app/Sources/MainCore'
-    for file in ("EngineeringReadPolicy.swift", "EngineeringCreatePolicy.swift", "EngineeringReadSession.swift", "EngineeringPatchPolicy.swift",
+    for file in ("EngineeringReadPolicy.swift", "EngineeringCreatePolicy.swift", "EngineeringReadSession.swift", "EngineeringFileChecks.swift", "EngineeringPatchPolicy.swift",
                  "EngineeringAnalysisPolicy.swift", "EngineeringLocalReviewer.swift", "EngineeringAdvisoryWorkflow.swift"):
         shutil.copyfile(core/file,work/'core'/file)
-    for file in ("EngineeringInspectorFixture.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
+    for file in ("EngineeringInspectorFixture.swift", "EngineeringFileChecksTests.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
                  "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringAnalysisTests.swift", "EngineeringAdvisoryWorkflowTests.swift"):
         shutil.copyfile(ROOT/'app/Tests/MainCoreTests'/file,work/'tests'/file)
     source=(core/'LocalProvider.swift').read_text()
