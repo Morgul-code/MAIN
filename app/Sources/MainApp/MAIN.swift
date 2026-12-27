@@ -163,6 +163,13 @@ import MainDomain
         return chat.temporaryChats(profile: workspace.navigationIdentity)
     }
 
+    /// Includes hidden same-key OpenRouter model buffers. Provider changes
+    /// must never silently discard an unrelated parked draft.
+    var hasParkedConversations: Bool {
+        !temporaryArchive.isEmpty ||
+            (workspace.map { chat.hasOpenRouterTemporaryChats(profile: $0.navigationIdentity) } ?? false)
+    }
+
     func switchChat(to id: UUID? = nil, allowDiscard: Bool = false) {
         guard !locked, !panel.editing, !integrations.busy else { return }
         if id == chat.conversationID {
@@ -499,10 +506,13 @@ import MainDomain
     func setLocalModel(_ model: LocalProvider.Model) {
         guard !locked else { return }
         guard model != local.model else { return }
+        if mode == .local && hasParkedConversations {
+            notice = "Сначала закончи или сохрани временные беседы этой модели."
+            return
+        }
         do {
             try workspace?.setLocalModel(model)
-            chat.clearTemporaryChats()
-            localTaskNavigation = nil
+            if mode == .local { chat.clearTemporaryChats(); localTaskNavigation = nil }
             local.choose(model)
             workspace?.search.clear()
             if mode == .local { perform { try await self.connectLocal() } }
@@ -518,7 +528,10 @@ import MainDomain
 
     func setGeminiModel(_ model: GeminiProbe.Model) {
         guard !locked, !inLab, !confidential else { return }
-        if model != gemini.model { chat.clearTemporaryChats(); localTaskNavigation = nil }
+        if mode == .gemini && model != gemini.model {
+            guard !hasParkedConversations else { notice = "Сначала закончи или сохрани временные беседы этой модели."; return }
+            chat.clearTemporaryChats(); localTaskNavigation = nil
+        }
         gemini.choose(model)
         do {
             if let workspace {
@@ -580,6 +593,12 @@ import MainDomain
         guard mode == .openrouter, !locked, !confidential else { return }
         let draft = chat.draft
         guard chat.attachments.isEmpty else { return }
+        // Automatic fallback may preserve the fresh unsent draft, but it
+        // must never clear a completed conversation or another model's buffer.
+        guard !hasParkedConversations, !chat.exchanges.contains(where: { $0.state == .complete }) else {
+            notice = "OpenRouter: " + reason + " Черновик и история сохранены. Выбери локальную модель вручную после сохранения нужных диалогов."
+            return
+        }
         apply(.local, remember: false)
         chat.draft = draft
         notice = "OpenRouter: " + reason + " Переключено на локальную модель. Черновик сохранён; автоматически не отправлен."
@@ -589,7 +608,7 @@ import MainDomain
 
     func change(to chosen: Mode, temporary: Bool) {
         guard !locked, mode != chosen else { return }
-        if !chat.exchanges.isEmpty || chat.hasDraft {
+        if !chat.exchanges.isEmpty || chat.hasDraft || hasParkedConversations {
             pendingTemporary = temporary
             pendingMode = chosen
         } else { apply(chosen, remember: !temporary) }

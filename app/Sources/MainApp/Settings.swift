@@ -218,7 +218,7 @@ struct ProviderSettings: View {
             Button("Отмена", role: .cancel) {}
             Button("Переключить", role: .destructive) { main.apply(choice, remember: !main.pendingTemporary) }
         } message: { _ in
-            Text("Переписка и черновик не переносятся между провайдерами.")
+            Text("Переписка и незаписанные временные черновики не переносятся между провайдерами. Сохранённые диалоги останутся в истории.")
         }
         .alert("Вы используете план ChatGPT", isPresented: Binding(
             get: { plan.showWelcome }, set: { if !$0 { plan.dismissWelcome() } }

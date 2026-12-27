@@ -29,7 +29,7 @@ struct AutoRouteDraftReview {
 
     var canStageAutoRoutedDraft: Bool {
         !locked && !panel.editing && !integrations.busy &&
-            !chat.hasDraft && chat.exchanges.isEmpty && temporaryArchive.isEmpty
+            !chat.hasDraft && chat.exchanges.isEmpty && !hasParkedConversations
     }
 
     /// The sheet remains separate from the current chat until the explicit

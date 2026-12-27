@@ -16,7 +16,10 @@ import Testing
         case "/api/v1/models":
             object = ["data": [["id": "openrouter/free", "name": "Synthetic free router",
                                "pricing": ["prompt": "0", "completion": "0"], "context_length": 32768,
-                               "supported_parameters": ["tools", "tool_choice"]]]]
+                               "supported_parameters": ["tools", "tool_choice"]],
+                                ["id": "fixture/alternate:free", "name": "Synthetic alternate free model",
+                                 "pricing": ["prompt": "0", "completion": "0"], "context_length": 32768,
+                                 "supported_parameters": ["tools", "tool_choice"]]]]
         case "/api/v1/chat/completions":
             object = ["model": "openrouter/free", "choices": [[
                 "index": 0, "finish_reason": "tool_calls", "message": [
@@ -163,6 +166,26 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         let text = String(decoding: body, as: UTF8.self)
         #expect(http.requests.count == 3)
         #expect(!text.contains("Synthetic confidential source fixture") && !text.contains("Fixture Alpha"))
+    }
+
+    @Test func hiddenModelDraftPreventsSilentProviderSwitchOrAutoRouting() async throws {
+        let http = OpenRouterAppTransport(), provider = try await ready(http)
+        let main = Client(openRouter: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-openrouter-park-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try Workspace(directory: root, keys: ProfileKeys(), server: OpenRouterAppOfflineServer())
+        main.workspace = space; main.chat.reset(to: provider)
+        main.chat.draft = "Синтетический черновик первого варианта."
+        let result = try main.chat.switchOpenRouterModel(to: "fixture/alternate:free", profile: space.navigationIdentity,
+            confidential: false, archived: [], select: { try provider.choose("fixture/alternate:free") })
+        #expect(!result.blocked && main.chat.draft.isEmpty)
+        #expect(main.temporaryArchive.isEmpty && main.hasParkedConversations)
+        #expect(!main.canStageAutoRoutedDraft)
+        main.switchFromOpenRouterToLocal(reason: "Синтетическое ограничение")
+        #expect(main.mode == .openrouter && main.hasParkedConversations)
+        main.change(to: .local)
+        #expect(main.mode == .openrouter && main.pendingMode == .local && main.hasParkedConversations)
+        #expect(http.requests.count == 2)
     }
 
 }
