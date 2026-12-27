@@ -834,7 +834,13 @@ struct EvidenceSufficiency {
         // unrelated sentences. Exact metadata dates belong to the same entry.
         // Newly strict value slots require literal source text. A topic tag
         // or other metadata must never supply a missing property or relation.
-        let literalOnly = relation == .size || relation == .breed || relation == .containedCount || relation == .location || relation == .material || relation == .negativeCause || relation == .servicePrice || relation == .purchasePrice || relation == .clubSupport || relation == .scopedActivity || (relation == .completedAction && invertedCompletion) || requiresFieldContext || requiresPostHoliday
+        // Physical attributes have no typed metadata value. A topic tag, job
+        // stack or course-part title may help retrieve the row, but cannot
+        // supply either the object or a dimension/color/mass in its assertion.
+        // Leave unparsed subjects and structured event metadata on their
+        // existing routes; this only tightens explicit attribute proof.
+        let literalAttribute = !needed.isEmpty && [Relation.attribute, .brand, .mass, .volume, .dimension, .temperature].contains { $0 == relation }
+        let literalOnly = literalAttribute || relation == .size || relation == .breed || relation == .containedCount || relation == .location || relation == .material || relation == .negativeCause || relation == .servicePrice || relation == .purchasePrice || relation == .clubSupport || relation == .scopedActivity || (relation == .completedAction && invertedCompletion) || requiresFieldContext || requiresPostHoliday
         if literalOnly && needed.isEmpty && !requiresFieldContext && !requiresPostHoliday { return false }
         var text = literalOnly ? entry.statement : entry.raw
         if literalOnly {
