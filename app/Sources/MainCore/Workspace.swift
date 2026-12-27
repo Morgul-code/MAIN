@@ -1253,8 +1253,8 @@ private struct Replica: Codable {
     /// One review/confirmation for the owner's checked import rows. All
     /// accepted rows are staged on a copy and encrypted in one local write.
     /// No server call or model approval; rejected/duplicate rows never replace data.
-    package func importMemory(_ selected: [MemoryImportCandidate], now: Date = Date()) throws -> MemoryImportResult {
-        guard !networked, !busy, approval == nil, grants.memory else { throw DomainError.forbidden }
+    package func importMemory(_ selected: [MemoryImportCandidate], confidential: Bool, now: Date = Date()) throws -> MemoryImportResult {
+        guard !confidential, !networked, !busy, approval == nil, grants.memory else { throw DomainError.forbidden }
         guard !selected.isEmpty, selected.count <= MemoryImport.candidateLimit,
               Set(selected.map(\.id)).count == selected.count else { throw DomainError.invalid }
         var known = Set(records.compactMap { $0.current?.text.normalized })

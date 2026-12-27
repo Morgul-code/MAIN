@@ -14,7 +14,7 @@ import Testing
         #expect(first.id == projectID && ws.projects(confidential: true).isEmpty)
         try ws.editProject(first.id, revision: first.revision, edit: .linkChat(chat.conversationID), chat: chat, confidential: false)
         let memory = try MemoryImport.curated("Я учусь на инженерном факультете")
-        _ = try ws.importMemory(memory.candidates)
+        _ = try ws.importMemory(memory.candidates, confidential: false)
         let record = try #require(ws.records.first)
         let next = try #require(ws.projects(confidential: false).first)
         try ws.editProject(next.id, revision: next.revision, edit: .linkRecord(record.id), chat: chat, confidential: false)
@@ -55,7 +55,7 @@ import Testing
             try ws.editProject(id, revision: 1, edit: .addStep("Private"), chat: chat, confidential: true)
         }
         let memory = try MemoryImport.curated("Я учусь на инженерном факультете")
-        _ = try ws.importMemory(memory.candidates)
+        _ = try ws.importMemory(memory.candidates, confidential: false)
         let row = try #require(ws.records.first)
         var grants = ws.grants; grants.memory = false
         try ws.allow(grants)

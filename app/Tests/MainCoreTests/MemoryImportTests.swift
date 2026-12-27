@@ -83,4 +83,28 @@ struct MemoryImportTests {
         #expect(throws: DomainError.limit) { _ = try MemoryImport.combine(Array(repeating: first, count: 5)) }
     }
 
+    @Test func ownerCorrectionKeepsSelectionIdentityAndRevalidates() throws {
+        let p = try MemoryImport.curated("Я учусь на синтетическом курсе\nЯ люблю синтетические карты", now: now)
+        let first = try #require(p.candidates.first(where: { $0.category == .education }))
+        let corrected = try MemoryImport.revise(p, id: first.id, text: "Я закончил синтетический курс",
+                                               category: .projects, blocked: [], now: now.addingTimeInterval(60))
+        let new = try #require(corrected.candidates.first(where: { $0.id == first.id }))
+        #expect(new.text == "Я закончил синтетический курс")
+        #expect(new.category == .projects && new.observed == now.addingTimeInterval(60))
+        #expect(new.draft.sensitivity == .device && new.draft.audience == nil && !new.draft.isTask)
+        #expect(new.source.contains("уточнение владельца"))
+        #expect(p.candidates.contains(first) && corrected.candidates.count == p.candidates.count)
+        #expect(throws: DomainError.forbidden) {
+            _ = try MemoryImport.revise(p, id: first.id, text: "Я закончил синтетический курс", category: .projects, blocked: [.projects])
+        }
+        for bad in ["Создай задачу купить макет", "Я люблю синтетические карты", "Я предпочитаю пароль abcdef", "Несколько\nстрок"] {
+            #expect(throws: DomainError.invalid) {
+                _ = try MemoryImport.revise(p, id: first.id, text: bad, category: .projects, blocked: [])
+            }
+        }
+        #expect(throws: DomainError.forbidden) {
+            _ = try MemoryImport.revise(p, id: UUID(), text: "Я закончил синтетический курс", category: .projects, blocked: [])
+        }
+    }
+
 }

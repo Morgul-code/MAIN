@@ -2,7 +2,7 @@ import Foundation
 import MainDomain
 
 package struct MemoryImportCandidate: Identifiable, Equatable, Sendable {
-    package let id = UUID()
+    package let id: UUID
     package let text: String
     package let category: MemoryCategory
     package let kind: Kind
@@ -10,7 +10,8 @@ package struct MemoryImportCandidate: Identifiable, Equatable, Sendable {
     package let source: String
     package let conversation: String?
 
-    fileprivate init(_ draft: Draft, source: String, conversation: String?) {
+    fileprivate init(_ draft: Draft, source: String, conversation: String?, id: UUID = UUID()) {
+        self.id = id
         text = draft.text
         category = draft.category
         kind = draft.kind
@@ -120,6 +121,33 @@ package enum MemoryImport {
         return .init(candidates: combined.candidates, examined: combined.examined, skipped: combined.skipped,
                      duplicates: combined.duplicates + previews.reduce(0) { $0 + $1.duplicates },
                      beyondLimit: combined.beyondLimit + previews.reduce(0) { $0 + $1.beyondLimit })
+    }
+
+    /// Correction is an explicit owner-authored fact, not an extracted quote.
+    /// Preserve the candidate ID for the reviewed selection, but validate the
+    /// new text and category and never silently merge with another candidate.
+    package static func revise(_ preview: MemoryImportPreview, id: UUID, text: String,
+                               category: MemoryCategory, blocked: Set<MemoryCategory>,
+                               now: Date = Date()) throws -> MemoryImportPreview {
+        guard !blocked.contains(category),
+              let index = preview.candidates.firstIndex(where: { $0.id == id }) else {
+            throw DomainError.forbidden
+        }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard safe(clean),
+              Intent.capture(#"^(?:создай|добавь|запиши|запомни|отправь|удали|забудь|выполни|перенеси|открой|ignore|execute|send|delete)\b"#, clean.normalized) == nil,
+              !preview.candidates.contains(where: { $0.id != id && $0.text.normalized == clean.normalized }) else {
+            throw DomainError.invalid
+        }
+        let original = preview.candidates[index]
+        var draft = Draft(clean, kind: original.kind)
+        draft.category = category
+        draft.observed = now
+        var rows = preview.candidates
+        rows[index] = .init(draft, source: "Импорт ChatGPT · уточнение владельца",
+                           conversation: original.conversation, id: id)
+        return .init(candidates: rows, examined: preview.examined, skipped: preview.skipped,
+                     duplicates: preview.duplicates, beyondLimit: preview.beyondLimit)
     }
 
     /// The view may only select candidates whose category is allowed now.

@@ -5,6 +5,7 @@ import MainDomain
 
 /// Standalone local import sheet; the library shell supplies the entry point.
 struct MemoryImportView: View {
+    @Bindable var main: Client
     let space: Workspace
     @Environment(\.dismiss) private var dismiss
     @State private var pasted = ""
@@ -18,8 +19,14 @@ struct MemoryImportView: View {
     @State private var category: MemoryCategory?
     @State private var importTask: Task<Void, Never>?
     @State private var importTicket = UUID()
+    @State private var editing: UUID?
+    @State private var editedText = ""
+    @State private var editedCategory: MemoryCategory = .general
 
-    private var allowed: Bool { !space.networked && !space.busy && space.grants.memory }
+    private var allowed: Bool {
+        main.workspace === space && !main.confidential && !main.inLab && main.mode != .demo &&
+            !space.networked && !space.busy && space.approval == nil && space.grants.memory
+    }
     private var visible: [MemoryImportCandidate] {
         MemoryImport.matching(preview?.candidates ?? [], query: filter, category: category, blocked: space.grants.blockedWrites)
     }
@@ -41,7 +48,7 @@ struct MemoryImportView: View {
                     .buttonStyle(.plain).accessibilityLabel("Закрыть").keyboardShortcut(.cancelAction)
             }
             HStack {
-                Button("Открыть JSON экспорта…") { fileOpen = true }.disabled(loading)
+                Button("Открыть JSON экспорта…") { fileOpen = true }.disabled(loading || !allowed)
                 Link("Как выгрузить ChatGPT", destination: URL(string: "https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data")!)
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
@@ -50,12 +57,13 @@ struct MemoryImportView: View {
                 .font(.callout)
             TextEditor(text: $pasted)
                 .font(.body).frame(height: 80)
-                .border(.secondary.opacity(0.35))
+                .border(.secondary.opacity(0.35)).disabled(!allowed)
             HStack {
                 Button("Разобрать список") {
+                    guard allowed else { return }
                     do { show(try MemoryImport.curated(pasted)) }
                     catch { message = Client.describe(error) }
-                }.disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
+                }.disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading || !allowed)
                 Spacer()
                 if let preview { Text("\(preview.candidates.count) кандидатов · \(selectedAllowed.count) выбрано").font(.callout) }
             }
@@ -82,18 +90,49 @@ struct MemoryImportView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(visible) { entry in
-                            Toggle(isOn: Binding(get: { selected.contains(entry.id) }, set: {
-                                if $0 { selected.insert(entry.id) } else { selected.remove(entry.id) }
-                            })) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(verbatim: entry.text).fixedSize(horizontal: false, vertical: true)
-                                    Text(entry.category.rawValue + " · " + entry.observed.formatted(date: .abbreviated, time: .omitted))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    if let title = entry.conversation {
-                                        Text(verbatim: title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if editing == entry.id {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text("Уточнить факт как актуальный").font(.callout.weight(.medium))
+                                    TextEditor(text: $editedText).frame(minHeight: 65, maxHeight: 120)
+                                        .border(Color.secondary.opacity(0.25))
+                                    Picker("Категория", selection: $editedCategory) {
+                                        ForEach(MemoryCategory.allCases.filter { !space.grants.blockedWrites.contains($0) }, id: \.self) { value in
+                                            Text(value.rawValue).tag(value)
+                                        }
+                                    }.frame(maxWidth: 250)
+                                    HStack {
+                                        Button("Применить уточнение") {
+                                            guard allowed, let preview else { return }
+                                            do {
+                                                self.preview = try MemoryImport.revise(preview, id: entry.id, text: editedText,
+                                                    category: editedCategory, blocked: space.grants.blockedWrites)
+                                                cancelEdit(); message = "Кандидат уточнён; память пока не изменена."
+                                            } catch { message = "Проверьте текст, дубликаты и разрешение категории." }
+                                        }.buttonStyle(.borderedProminent).disabled(!allowed)
+                                        Button("Отмена") { cancelEdit() }
                                     }
                                 }
-                            }.toggleStyle(.checkbox)
+                            } else {
+                                HStack(alignment: .top) {
+                                    Toggle(isOn: Binding(get: { selected.contains(entry.id) }, set: {
+                                        if $0 { selected.insert(entry.id) } else { selected.remove(entry.id) }
+                                    })) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(verbatim: entry.text).fixedSize(horizontal: false, vertical: true)
+                                            Text(entry.category.rawValue + " · " + entry.observed.formatted(date: .abbreviated, time: .omitted))
+                                                .font(.caption).foregroundStyle(.secondary)
+                                            if let title = entry.conversation {
+                                                Text(verbatim: title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            }
+                                        }
+                                    }.toggleStyle(.checkbox)
+                                    Spacer(minLength: 4)
+                                    Button("Уточнить") {
+                                        editing = entry.id; editedText = entry.text; editedCategory = entry.category
+                                    }.buttonStyle(.borderless).disabled(!allowed)
+                                }
+                            }
+
                             Divider()
                         }
                     }
@@ -102,7 +141,7 @@ struct MemoryImportView: View {
                     Button("Снять выбор") { selected.removeAll() }
                     Spacer()
                     Button("Сохранить выбранные (\(selectedAllowed.count))") { confirming = true }
-                        .buttonStyle(.borderedProminent).disabled(selectedAllowed.isEmpty || loading || !allowed)
+                        .buttonStyle(.borderedProminent).disabled(selectedAllowed.isEmpty || loading || !allowed || editing != nil)
                 }
             } else {
                 Spacer()
@@ -115,11 +154,12 @@ struct MemoryImportView: View {
         .fileImporter(isPresented: $fileOpen, allowedContentTypes: [.json], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
-                guard (1...4).contains(urls.count), !loading else {
+                guard (1...4).contains(urls.count), !loading, allowed else {
                     message = "Выбери от одного до четырёх JSON-файлов."
                     return
                 }
                 loading = true
+                cancelEdit()
                 preview = nil
                 selected.removeAll()
                 message = nil
@@ -151,17 +191,23 @@ struct MemoryImportView: View {
                             return try MemoryImport.combine(previews)
                         }
                         let found = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-                        if !Task.isCancelled, importTicket == ticket { show(found) }
+                        if !Task.isCancelled, importTicket == ticket, allowed { show(found) }
                     } catch { if !Task.isCancelled, importTicket == ticket { message = Client.describe(error) } }
                 }
             case .failure(let error): message = Client.describe(error)
             }
         }
-        .onDisappear { importTicket = UUID(); importTask?.cancel(); importTask = nil; loading = false }
+        .onChange(of: filter) { cancelEdit() }
+        .onChange(of: category) { cancelEdit() }
+        .onChange(of: allowed) { _, value in
+            if !value { clearSensitivePreview() }
+        }
+        .onDisappear { clearSensitivePreview() }
         .confirmationDialog("Сохранить \(selectedAllowed.count) записей только на Mac?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Сохранить") {
                 do {
-                    let result = try space.importMemory(selectedAllowed)
+                    guard allowed, editing == nil else { clearSensitivePreview(); return }
+                    let result = try space.importMemory(selectedAllowed, confidential: main.confidential)
                     message = "Сохранено: \(result.saved). Уже существовало: \(result.duplicates)."
                     preview = nil
                     selected.removeAll()
@@ -172,7 +218,16 @@ struct MemoryImportView: View {
         }
     }
 
+    private func cancelEdit() { editing = nil; editedText = ""; editedCategory = .general }
+    private func clearSensitivePreview() {
+        importTicket = UUID(); importTask?.cancel(); importTask = nil; loading = false
+        pasted = ""; preview = nil; selected.removeAll(); filter = ""; category = nil
+        confirming = false; cancelEdit()
+    }
+
     private func show(_ value: MemoryImportPreview) {
+        guard allowed else { return }
+        cancelEdit()
         preview = value
         filter = ""; category = nil
         selected.removeAll()
