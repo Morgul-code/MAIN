@@ -1,0 +1,40 @@
+name: MAIN M8 independent execution audit v2
+on:
+  push:
+    branches: [dot/m8-audit-fix-v2-native]
+permissions:
+  contents: read
+jobs:
+  macos-audit:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 860b70724b0bf5d5412c46134a81e516d3cb29e8
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pinned candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "860b70724b0bf5d5412c46134a81e516d3cb29e8"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 27.2"
+          swift --version
+      - name: Privacy checks
+        run: python3 -B scripts/check_privacy.py
+      - name: New independent fault tests
+        run: scripts/test.sh --no-parallel --filter 'failedPatchStageCannotPublishPartialOrReplaceExistingReview|unknownChildSettlementStaysPendingAndCannotResume|cancelledEngineeringProviderAttemptCountsAsCancellation'
+      - name: System interpreter preflight
+        id: interpreter
+        run: |
+          test -x /usr/bin/sandbox-exec
+          test -x /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
+      - name: Real isolated numeric Python and regression tests
+        run: scripts/test.sh --no-parallel --filter 'EngineeringAgentTests|EngineeringAnalysisSessionTests|EngineeringReadNativeTests|EngineeringJobTests|EngineeringDryRunHostTests'
+      - name: MAINEngineer native console and synthetic PTY lifecycle
+        run: |
+          swift build --product MAINEngineer
+          .build/debug/MAINEngineer --demo
+          python3 -B scripts/check_engineering_m8.py
