@@ -26,10 +26,7 @@ import Testing
 @MainActor struct EngineeringAdvisoryWorkflowTests {
     private let model = LocalProvider.Model.compact
     private func fixture() throws -> (URL, URL, EngineeringReadSession, EngineeringReadIndex) {
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("main-advisory-" + UUID().uuidString)
-        let project = base.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let (base, project) = try EngineeringInspectorFixture.make(prefix: "main-advisory-")
         try Data("unique synthetic alpha\nlet a = 1\n".utf8).write(to: project.appendingPathComponent("Alpha.swift"))
         try Data("unique synthetic beta\nlet b = 2\n".utf8).write(to: project.appendingPathComponent("Beta.swift"))
         let session = EngineeringReadSession()

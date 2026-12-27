@@ -4,13 +4,7 @@ import Testing
 
 @MainActor struct EngineeringReadNativeTests {
     private func fixture() throws -> (URL, URL) {
-        // Canonicalize ONLY the synthetic test temp base: on macOS /var is
-        // normally a symlink, which the production inspector must reject.
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("main-inspector-" + UUID().uuidString)
-        let project = base.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
-        return (base, project)
+        try EngineeringInspectorFixture.make(prefix: "main-inspector-")
     }
     private func write(_ text: String, _ url: URL) throws {
         try Data(text.utf8).write(to: url)

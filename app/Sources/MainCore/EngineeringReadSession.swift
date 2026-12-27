@@ -19,7 +19,9 @@ private final class EngineeringReadRoot {
     init(selected url: URL) throws {
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
               url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
-              let components = EngineeringReadPolicy.rootComponents(url.path) else { throw EngineeringReadIssue.unsafeRoot }
+              let components = EngineeringReadPolicy.pickerRootComponents(url.path, directoryHint: url.hasDirectoryPath) else {
+            throw EngineeringReadIssue.unsafeRoot
+        }
         #if os(macOS)
         let scoped = url.startAccessingSecurityScopedResource()
         #endif

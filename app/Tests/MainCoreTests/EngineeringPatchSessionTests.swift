@@ -4,10 +4,7 @@ import Testing
 
 @MainActor struct EngineeringPatchSessionTests {
     private func fixture() throws -> (URL, URL, URL) {
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("main-patch-" + UUID().uuidString)
-        let project = base.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let (base, project) = try EngineeringInspectorFixture.make(prefix: "main-patch-")
         let file = project.appendingPathComponent("Example.swift")
         try Data("let answer = 1\n".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)

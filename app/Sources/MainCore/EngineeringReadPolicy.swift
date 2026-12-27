@@ -94,6 +94,17 @@ package enum EngineeringReadPolicy {
         return components
     }
 
+    /// Only the URL boundary may remove one explicit directory-hint slash.
+    /// No resolving, standardizing, collapsing separators or dot handling.
+    /// Raw path validation remains unchanged (including trailing slash denial).
+    package static func pickerRootComponents(_ path: String, directoryHint: Bool) -> [String]? {
+        if path.hasSuffix("/") {
+            guard directoryHint else { return nil }
+            return rootComponents(String(path.dropLast()))
+        }
+        return rootComponents(path)
+    }
+
     package static func relativeComponents(_ path: String) -> [String]? {
         guard (1...240).contains(path.utf8.count) else { return nil }
         let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)

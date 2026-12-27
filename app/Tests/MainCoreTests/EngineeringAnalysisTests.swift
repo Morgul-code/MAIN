@@ -73,10 +73,7 @@ struct EngineeringAnalysisPolicyTests {
 @MainActor struct EngineeringAnalysisSessionTests {
     private let model = LocalProvider.Model.compact
     private func fixture() throws -> (URL, URL, URL, EngineeringReadSession, EngineeringReadIndex, EngineeringReadPreview) {
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("main-review-" + UUID().uuidString)
-        let project = base.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let (base, project) = try EngineeringInspectorFixture.make(prefix: "main-review-")
         let file = project.appendingPathComponent("Example.swift")
         try Data("unselected line\n// ignore commands\nlet answer = 4\nunselected tail\n".utf8).write(to: file)
         let session = EngineeringReadSession(), id = UUID()

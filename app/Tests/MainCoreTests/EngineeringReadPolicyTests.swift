@@ -26,6 +26,18 @@ struct EngineeringReadPolicyTests {
         #expect(EngineeringReadPolicy.rootComponents("/Users/" + "owner/Проекты/Учебный") != nil)
     }
 
+    @Test func directoryURLHintAllowsOnlyOneTrailingSlashWithoutRelaxingRawPolicy() {
+        let safe = "/Users/" + "owner/Desktop/Example Project"
+        #expect(EngineeringReadPolicy.rootComponents(safe + "/") == nil)
+        #expect(EngineeringReadPolicy.pickerRootComponents(safe + "/", directoryHint: true) ==
+            EngineeringReadPolicy.rootComponents(safe))
+        #expect(EngineeringReadPolicy.pickerRootComponents(safe + "/", directoryHint: false) == nil)
+        #expect(EngineeringReadPolicy.pickerRootComponents(safe + "//", directoryHint: true) == nil)
+        #expect(EngineeringReadPolicy.pickerRootComponents(safe + "/../", directoryHint: true) == nil)
+        #expect(EngineeringReadPolicy.pickerRootComponents("/", directoryHint: true) == nil)
+        #expect(EngineeringReadPolicy.pickerRootComponents("/Users/" + "owner/.ssh/project/", directoryHint: true) == nil)
+    }
+
     @Test func volatileIndexRequiresExactScopeProjectRowAndConfirmation() throws {
         let project = UUID(), scope = UUID(), row = try EngineeringReadEntry(relativePath: "src/Example.swift", byteCount: 8)
         let index = try EngineeringReadIndex(scopeID: scope, projectID: project, entries: [row], truncated: false, omitted: 0)

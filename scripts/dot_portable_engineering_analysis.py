@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='main-engineering-analysis-') as name:
     for file in ("EngineeringReadPolicy.swift", "EngineeringReadSession.swift", "EngineeringPatchPolicy.swift",
                  "EngineeringAnalysisPolicy.swift", "EngineeringLocalReviewer.swift", "EngineeringAdvisoryWorkflow.swift"):
         shutil.copyfile(core/file,work/'core'/file)
-    for file in ("EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
+    for file in ("EngineeringInspectorFixture.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
                  "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringAnalysisTests.swift", "EngineeringAdvisoryWorkflowTests.swift"):
         shutil.copyfile(ROOT/'app/Tests/MainCoreTests'/file,work/'tests'/file)
     source=(core/'LocalProvider.swift').read_text()
