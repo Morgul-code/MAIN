@@ -42,8 +42,31 @@ import MainCore
     }
     private var staleOrMissing: Bool { provider.catalogNeedsRefresh || provider.selectedModelUnavailable || provider.needsExplicitModelSelection }
 
+    // A checked provider/catalog is not evidence that local inference is
+    // authorized. Surface the existing local budget snapshot beside setup.
+    // The durable authority still rechecks the exact journal at dispatch.
+    private var localBudgetNotice: String? {
+        guard let workspace else { return nil }
+        let state = workspace.modelBudgetState
+        let dashboard = ModelBudgetDashboard.make(state: state, contour: .personal)
+        switch dashboard.status {
+        case .billingBlocked: return "Генерация остановлена: поставщик сообщил неожиданную стоимость. Обновление каталога и смена ключа не снимают блокировку профиля."
+        case .disabled: return "Облачный личный контур выключен в бюджете MAIN."
+        case .exhausted: return "Локальный дневной или месячный бюджет MAIN исчерпан."
+        case .unavailable: return "Локальный журнал расходов недоступен."
+        case .open:
+            let day = ModelBudgetDashboard.module(state: state, contour: .personal, module: .chat)
+            let month = ModelBudgetDashboard.module(state: state, contour: .personal, module: .chat, monthly: true)
+            if [day?.requests.remaining, day?.tokens.remaining, month?.requests.remaining, month?.tokens.remaining].contains(0) {
+                return "Локальный бюджет обычного чата исчерпан."
+            }
+            return nil
+        }
+    }
+
     private var nextStep: (label: String, icon: String) {
         if !provider.hasKey { return ("1 из 3 · Введите API-ключ", "key") }
+        if localBudgetNotice != nil { return ("Проверьте бюджет моделей MAIN", "exclamationmark.shield") }
         if case .budget? = provider.capabilities.problem { return ("Проверьте журнал расходов MAIN", "exclamationmark.triangle") }
         if !provider.connected || provider.catalogNeedsRefresh { return ("2 из 3 · Проверьте подключение и каталог", "arrow.clockwise") }
         if provider.selectedModelUnavailable || provider.needsExplicitModelSelection { return ("3 из 3 · Выберите бесплатную модель", "list.bullet") }
@@ -65,10 +88,13 @@ import MainCore
                 .foregroundStyle(staleOrMissing ? Theme.warning : provider.connected ? Theme.accent : Theme.secondary)
             Label(nextStep.label, systemImage: nextStep.icon)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(provider.capabilities.ready ? Theme.accent : Theme.secondary)
+                .foregroundStyle(localBudgetNotice != nil ? Theme.warning : provider.capabilities.ready ? Theme.accent : Theme.secondary)
                 .padding(.vertical, 8).padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            if let budgetNotice = localBudgetNotice {
+                Text(budgetNotice).font(.caption).foregroundStyle(Theme.warning)
+            }
             Text("Только бесплатные модели. Запросы при запуске не выполняются.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             SecureField("API-ключ OpenRouter", text: $key)
