@@ -109,6 +109,30 @@ package enum MemoryImport {
         return finish(entries, examined: lines.count, skipped: skipped)
     }
 
+    /// Combine owner-selected exports locally. Each part was independently
+    /// bounded and filtered; keep newest exact normalized fact once. Existing
+    /// truncated counts remain explicit (they are not assumed unique).
+    package static func combine(_ previews: [MemoryImportPreview]) throws -> MemoryImportPreview {
+        guard (1...4).contains(previews.count) else { throw DomainError.limit }
+        let combined = finish(previews.flatMap(\.candidates),
+                              examined: previews.reduce(0) { $0 + $1.examined },
+                              skipped: previews.reduce(0) { $0 + $1.skipped })
+        return .init(candidates: combined.candidates, examined: combined.examined, skipped: combined.skipped,
+                     duplicates: combined.duplicates + previews.reduce(0) { $0 + $1.duplicates },
+                     beyondLimit: combined.beyondLimit + previews.reduce(0) { $0 + $1.beyondLimit })
+    }
+
+    /// The view may only select candidates whose category is allowed now.
+    /// The actual import still verifies all grants and writes atomically.
+    package static func matching(_ candidates: [MemoryImportCandidate], query: String,
+                                 category: MemoryCategory?, blocked: Set<MemoryCategory>) -> [MemoryImportCandidate] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return candidates.filter { candidate in
+            !blocked.contains(candidate.category) && (category == nil || candidate.category == category) &&
+                (q.isEmpty || candidate.text.localizedCaseInsensitiveContains(q) || candidate.conversation?.localizedCaseInsensitiveContains(q) == true)
+        }
+    }
+
     private static func historyDraft(_ input: String, observed: Date) -> Draft? {
         if let direct = NaturalFactRequest.extract(input), safe(direct) {
             var d = Draft(direct)

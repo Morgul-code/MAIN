@@ -52,6 +52,28 @@ import MainDomain
     let voice: VoiceSession
     let mock = MockProvider()
     let local: LocalProvider
+    let engineeringReviewTelemetry: ModelUsageTelemetry = {
+        let meter = ModelUsageTelemetry(provider: .ollama)
+        meter.setContour(.engineering)
+        return meter
+    }()
+    @ObservationIgnored private var engineeringReviewSession: EngineeringLocalReviewer?
+    var engineeringReviewer: EngineeringLocalReviewer {
+        if let engineeringReviewSession { return engineeringReviewSession }
+        let meter = engineeringReviewTelemetry
+        let reviewer = EngineeringLocalReviewer(hooks: .init(begin: { meter.begin(.engineering) },
+            finish: { ticket, status, sample in
+                let completion: ModelUsageCompletion = switch status {
+                case .completed: .completed
+                case .failed: .failed
+                case .cancelled: .cancelled
+                }
+                meter.finish(ticket, completion: completion, sample: .init(inputTokens: sample.inputTokens,
+                    outputTokens: sample.outputTokens, totalTokens: sample.totalTokens))
+            }))
+        engineeringReviewSession = reviewer
+        return reviewer
+    }
     let gemini: GeminiChatProvider
     let openRouter: OpenRouterProvider
     let plan: PlanProvider
@@ -72,7 +94,10 @@ import MainDomain
     var workspace: Workspace? {
         didSet {
             openRouter.bindBudget(to: workspace)
-            if oldValue !== workspace { resetProviderUsageTelemetry() }
+            if oldValue !== workspace {
+                resetProviderUsageTelemetry()
+                engineeringReviewSession = nil
+            }
         }
     }
     var labDevice: String?

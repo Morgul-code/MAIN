@@ -71,4 +71,16 @@ struct MemoryImportTests {
         #expect(p.candidates.count == 200 && p.beyondLimit == 20)
         #expect(Set(p.candidates.map(\.id)).count == 200)
     }
+    @Test func multipleOwnerSelectedExportsDeduplicateAndRespectVisibleFilters() throws {
+        let first = try MemoryImport.curated("Я люблю синтетические карты\nЯ учусь на синтетическом курсе", now: now)
+        let second = try MemoryImport.curated("Я люблю синтетические карты\nЯ предпочитаю синтетические схемы", now: now.addingTimeInterval(-60))
+        let combined = try MemoryImport.combine([first, second])
+        #expect(combined.examined == 4 && combined.duplicates == 1 && combined.candidates.count == 3)
+        #expect(MemoryImport.matching(combined.candidates, query: "схемы", category: nil, blocked: []).count == 1)
+        let allBlocked = Set(combined.candidates.map(\.category))
+        #expect(MemoryImport.matching(combined.candidates, query: "", category: nil, blocked: allBlocked).isEmpty)
+        #expect(throws: DomainError.limit) { _ = try MemoryImport.combine([]) }
+        #expect(throws: DomainError.limit) { _ = try MemoryImport.combine(Array(repeating: first, count: 5)) }
+    }
+
 }

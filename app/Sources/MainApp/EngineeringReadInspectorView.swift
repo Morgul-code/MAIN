@@ -7,6 +7,8 @@ import MainCore
 @MainActor struct EngineeringReadInspectorView: View {
     let space: Workspace
     let confidential: Bool
+    var reviewer: EngineeringLocalReviewer? = nil
+    var selectedModel: @MainActor () -> LocalProvider.Model = { .compact }
     @State private var session = EngineeringReadSession()
     @State private var projectID: UUID?
     @State private var pickerProject: UUID?
@@ -16,6 +18,12 @@ import MainCore
     @State private var filter = ""
     @State private var replacement = ""
     @State private var drafting = false
+    @State private var analysisOpen = false
+    @State private var firstLine = 1
+    @State private var lastLine = 1
+    @State private var analysisKind: EngineeringAnalysisKind = .risks
+    @State private var analysisTask: Task<Void, Never>?
+    @State private var analysisTaskID: UUID?
 
     private var available: Bool {
         !confidential && !space.networked && !space.busy && space.approval == nil
@@ -47,6 +55,7 @@ import MainCore
                         if let preview = session.preview, preview.scopeID == index.scopeID {
                             previewPanel(preview)
                             if drafting { patchPanel(preview, projectID: index.projectID) }
+                            if analysisOpen { analysisPanel(preview, projectID: index.projectID) }
                         }
                     }
                     if let issue {
@@ -79,7 +88,12 @@ import MainCore
         .onChange(of: projectID) { _, _ in revoke() }
         .onChange(of: session.preview?.revision) { _, _ in
             clearDraft()
+            closeAnalysis()
         }
+        .onChange(of: firstLine) { _, _ in cancelAnalysis() }
+        .onChange(of: lastLine) { _, _ in cancelAnalysis() }
+        .onChange(of: analysisKind) { _, _ in cancelAnalysis() }
+        .onChange(of: selectedModel().rawValue) { _, _ in cancelAnalysis() }
         .onChange(of: Data(replacement.utf8)) { old, new in
             session.invalidatePatch()
             if new.count > EngineeringReadPolicy.fileLimit {
@@ -181,9 +195,18 @@ import MainCore
                 Spacer()
                 Button(drafting ? "Закрыть черновик" : "Подготовить правку") {
                     if drafting { clearDraft() }
-                    else { replacement = preview.text; drafting = true }
+                    else { closeAnalysis(); replacement = preview.text; drafting = true }
                 }
-                Button("Закрыть текст") { session.clearPreview(); clearDraft() }
+                Button(analysisOpen ? "Закрыть анализ" : "Локальный анализ") {
+                    if analysisOpen { closeAnalysis() }
+                    else {
+                        clearDraft()
+                        firstLine = 1
+                        lastLine = max(1, min(20, session.analysisLineCount))
+                        analysisOpen = true
+                    }
+                }
+                Button("Закрыть текст") { session.clearPreview(); clearDraft(); closeAnalysis() }
             }
             Text("Локальная временная копия · \(preview.entry.byteCount) Б · без сохранения")
                 .font(.caption).foregroundStyle(Theme.secondary)
@@ -272,12 +295,150 @@ import MainCore
         }
     }
 
+    /// Separate owner-selected source analysis; no patch editor content,
+    /// project context, memory or cloud provider runs through this panel.
+    private func analysisPanel(_ preview: EngineeringReadPreview, projectID: UUID) -> some View {
+        let lineCount = session.analysisLineCount
+        let model = selectedModel()
+        return DashboardCard(tint: Theme.signal, emphasized: true) {
+            Text("Локальная консультация по фрагменту").font(.headline)
+            Text("Выбери строки исходного файла (не черновика правки), проверь точный запрос и отдельно разреши один вызов установленной Qwen на Mac. Это советы, а не исправление файла или запуск теста.")
+                .font(.callout).foregroundStyle(Theme.secondary)
+            DashboardTag(title: "Только 127.0.0.1 · \(model.title) · без облака", icon: "lock.shield")
+            if lineCount == 0 {
+                Text("Файл пуст или имеет неподдерживаемые окончания строк. Анализ недоступен.").font(.caption)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Stepper("Первая строка: \(firstLine)", value: $firstLine, in: 1...max(1,lineCount))
+                    Stepper("Последняя строка: \(lastLine)", value: $lastLine, in: 1...max(1,lineCount))
+                    Picker("Цель", selection: $analysisKind) {
+                        ForEach(EngineeringAnalysisKind.allCases) { kind in Text(kind.title).tag(kind) }
+                    }
+                    Text("Строк в файле: \(lineCount) · максимум 40 строк / 2 000 Б выбранного текста.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                    Button("Подготовить локальный запрос") {
+                        guard available, projectID == self.projectID else { revoke(); return }
+                        do {
+                            _ = try session.prepareAnalysis(scopeID: preview.scopeID, projectID: projectID,
+                                entryID: preview.entry.id, readRevision: preview.revision,
+                                firstLine: firstLine, lastLine: lastLine, kind: analysisKind,
+                                modelID: model.rawValue, ownerConfirmed: true)
+                            issue = nil
+                        } catch { issue = message(error) }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(firstLine > lastLine || lastLine - firstLine >= EngineeringAnalysisPolicy.maxLines)
+                }.disabled(session.analysisRunning)
+            }
+            if let draft = session.analysisDraft, draft.binding.readRevision == preview.revision {
+                analysisPayload(draft, model: model)
+            }
+            if let result = session.analysisResult {
+                VStack(alignment: .leading, spacing: 8) {
+                    DashboardTag(title: "Консультация · действий не выполнялось", icon: "text.bubble")
+                    advisory("Краткий вывод", result.summary)
+                    advisory("Возможные риски", result.risks)
+                    advisory("Предлагаемые проверки", result.checks)
+                }
+            }
+            if let reviewer {
+                Text("Локальный инженерный учёт сеанса: запросов \(reviewer.totals.requests), завершено \(reviewer.totals.completed), ошибок \(reviewer.totals.failed), отменено \(reviewer.totals.cancelled). Токены вход \(reviewer.totals.inputTokens), ответ \(reviewer.totals.outputTokens); неизвестно: \(reviewer.totals.unknownInput)/\(reviewer.totals.unknownOutput).")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    private func analysisPayload(_ draft: EngineeringAnalysisDraft, model: LocalProvider.Model) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Проверь перед отправкой · строки \(draft.firstLine)–\(draft.lastLine) · \(draft.byteCount) Б")
+                .font(.headline)
+            Text("SHA-256 фрагмента: " + draft.excerptSHA256)
+                .font(.system(.caption2, design: .monospaced)).foregroundStyle(Theme.secondary)
+            ScrollView([.vertical, .horizontal]) {
+                Text(verbatim: draft.excerpt).font(.system(.caption, design: .monospaced)).padding(6)
+            }.frame(maxHeight: 140)
+            Text("Точный JSON user-сообщения:").font(.caption.weight(.medium))
+            ScrollView([.vertical, .horizontal]) {
+                Text(verbatim: draft.payload).font(.system(.caption, design: .monospaced)).padding(6)
+            }.frame(maxHeight: 130)
+            DisclosureGroup("Фиксированная системная инструкция") {
+                Text(verbatim: draft.instructions).font(.caption)
+            }
+            Text("Модель: " + draft.modelID + " · максимум 384 токена ответа. Ни путь, ни имя проекта, ни память, ни другие файлы не отправляются.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            if let reviewer {
+                HStack {
+                    Button("Проанализировать локально") { launchAnalysis(draft, reviewer: reviewer, model: model) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(session.analysisRunning || session.analysisResult != nil || reviewer.busy || draft.modelID != model.rawValue)
+                    if session.analysisRunning {
+                        ProgressView().controlSize(.small)
+                        Button("Отменить") { cancelAnalysis() }
+                    } else { Button("Очистить запрос") { cancelAnalysis() } }
+                }
+                Text("Модель должна уже работать на Mac; MAIN не запускает загрузку модели и не переключается на облако.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+            } else {
+                Text("Доступен только предпросмотр запроса: локальный анализатор не подключён.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+                Button("Очистить запрос") { cancelAnalysis() }
+            }
+        }
+    }
+
+    private func advisory(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.callout.weight(.medium))
+            Text(verbatim: text).font(.callout).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    private func launchAnalysis(_ draft: EngineeringAnalysisDraft, reviewer: EngineeringLocalReviewer, model: LocalProvider.Model) {
+        guard available, projectID == draft.binding.projectID, selectedModel() == model, analysisTask == nil else { return }
+        do {
+            let run = try session.beginAnalysis(draftID: draft.id, modelID: model.rawValue, ownerConfirmed: true)
+            analysisTaskID = run.id
+            analysisTask = Task { @MainActor in
+                defer {
+                    if analysisTaskID == run.id { analysisTask = nil; analysisTaskID = nil }
+                }
+                do {
+                    let result = try await reviewer.review(run, model: model, valid: {
+                        available && projectID == draft.binding.projectID && selectedModel() == model &&
+                            session.analysisCurrent(run, modelID: model.rawValue)
+                    }, authorizeDispatch: {
+                        available && projectID == draft.binding.projectID && selectedModel() == model &&
+                            session.claimAnalysis(run, modelID: model.rawValue)
+                    })
+                    guard !Task.isCancelled, available, projectID == draft.binding.projectID,
+                          selectedModel() == model else { throw EngineeringAnalysisIssue.cancelled }
+                    try session.completeAnalysis(run, modelID: model.rawValue, result: result)
+                    if analysisTaskID == run.id { issue = nil }
+                } catch {
+                    session.failAnalysis(run)
+                    if analysisTaskID == run.id, !Task.isCancelled { issue = message(error) }
+                }
+            }
+        } catch { issue = message(error) }
+    }
+
+    private func cancelAnalysis() {
+        analysisTask?.cancel()
+        analysisTask = nil
+        analysisTaskID = nil
+        session.clearAnalysis()
+    }
+    private func closeAnalysis() {
+        cancelAnalysis()
+        analysisOpen = false
+    }
+
     private func clearDraft() {
         session.invalidatePatch()
         replacement = ""
         drafting = false
     }
     private func revoke() {
+        closeAnalysis()
         clearDraft()
         session.revoke()
         filter = ""
@@ -285,6 +446,18 @@ import MainCore
         pickerProject = nil; pickerProfile = nil
     }
     private func message(_ error: Error) -> String {
+        if let analysis = error as? EngineeringAnalysisIssue {
+            switch analysis {
+            case .denied, .stale: return "Сеанс, выбранная модель или подтверждение запроса устарели."
+            case .changedSource: return "Исходник изменился. Анализ не выполнен или результат отброшен; открой файл снова."
+            case .invalidRange: return "Выбран некорректный диапазон строк."
+            case .tooLarge: return "Фрагмент или полный JSON-запрос превышает безопасный предел; выбери меньше строк."
+            case .busy: return "Локальная модель уже занята анализом."
+            case .unavailable: return "Запусти уже установленную локальную модель в MAIN и проверь её доступность. Ничего не скачано, облако не использовалось."
+            case .invalidResponse: return "Модель не вернула полный безопасный совет. Автоматического повтора нет."
+            case .cancelled: return "Локальный анализ отменён."
+            }
+        }
         if let patch = error as? EngineeringPatchIssue {
             switch patch {
             case .denied, .stalePreview: return "Сеанс, проект или исходный предпросмотр устарел. Открой файл снова."
