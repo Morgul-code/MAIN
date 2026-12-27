@@ -19,6 +19,13 @@ struct ProjectCenterView: View {
     @State private var previewFile: ProjectTextCopy?
     @State private var deleteTarget: ProjectItem?
     @State private var error: String?
+    @State private var engineeringScope: EngineeringScope?
+
+    private struct EngineeringScope: Identifiable {
+        let id = UUID()
+        let profile: UUID
+        let generation: Int
+    }
 
     private enum Tab: String, CaseIterable, Identifiable {
         case tasks = "Задачи"
@@ -83,6 +90,12 @@ struct ProjectCenterView: View {
             if !allowed { editor = nil; links = nil; pendingFile = nil; previewFile = nil; deleteTarget = nil; fileTarget = nil; importingFile = false }
         }
         .onChange(of: projects.map(\.id)) { if let selectedID, !projects.contains(where: { $0.id == selectedID }) { self.selectedID = projects.first?.id } }
+        .sheet(item: $engineeringScope) { scope in
+            EngineeringAgentSheet(reviewer: main.engineeringReviewer, valid: {
+                main.workspace === space && space.navigationIdentity == scope.profile && space.generation == scope.generation &&
+                    !main.confidential && !main.inLab && !main.locked && !space.networked && !space.busy && space.approval == nil
+            })
+        }
         .sheet(item: $editor) { spec in
             ProjectEditorSheet(spec: spec) { title, detail in
                 guard !blocked else { throw DomainError.forbidden }
@@ -153,6 +166,13 @@ struct ProjectCenterView: View {
                     }
                 }
             }
+            Button {
+                guard !blocked, !space.networked else { return }
+                engineeringScope = .init(profile: space.navigationIdentity, generation: space.generation)
+            } label: { Label("Инженерный агент", systemImage: "hammer") }
+                .buttonStyle(.bordered).disabled(blocked || space.networked)
+                .help("Локальная изолированная инженерная задача M8.1")
+                .accessibilityLabel("Открыть инженерного агента")
             Button { editor = .create } label: { Image(systemName: "plus").frame(width: 26, height: 24) }
                 .buttonStyle(.bordered).help("Новый проект").accessibilityLabel("Создать проект")
                 .disabled(blocked || projects.count >= 16)

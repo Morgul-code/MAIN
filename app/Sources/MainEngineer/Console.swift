@@ -1,4 +1,3 @@
-import CommonCrypto
 import CryptoKit
 import Darwin
 import Foundation
@@ -29,13 +28,9 @@ import MainCore
         guard readpassphrase("Фраза защиты задачи, от 12 байт (не пароль MAIN): ", &buffer,
                              length, RPP_REQUIRE_TTY) != nil else { throw EngineeringIssue.denied }
         let count = strlen(buffer)
-        guard (12...254).contains(count) else { throw EngineeringIssue.denied }
-        var result = [UInt8](repeating: 0, count: 32)
-        let salt = Array(id.uuidString.utf8)
-        guard CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), buffer, count, salt, salt.count,
-                                   CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600_000, &result, 32) == kCCSuccess
-        else { throw EngineeringIssue.denied }
-        return Data(result)
+        return try buffer.withUnsafeBytes { bytes in
+            try EngineeringJournalKey.derive(UnsafeRawBufferPointer(rebasing: bytes.prefix(count)), jobID: id)
+        }
     }
 
     static func start(_ args: [String]) async throws {

@@ -102,13 +102,17 @@ final class MainDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in await Audit31.run(Client()) }
             return
         }
-        let diagnostics = ["--smoke", "--smoke-m1", "--smoke-m2", "--smoke-m3", "--check-restart", "--check-m42"]
+        let diagnostics = ["--smoke", "--smoke-m1", "--smoke-m2", "--smoke-m3", "--check-restart", "--check-m42", "--check-m81"]
         if CommandLine.arguments.contains(where: diagnostics.contains) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
                 FileHandle.standardError.write(Data("FAIL MAIN · diagnostic timeout\n".utf8))
                 Runtime.shared.stop()
                 exit(1)
             }
+        }
+        if CommandLine.arguments.contains("--check-m81") {
+            Task { @MainActor in await M81Smoke.run() }
+            return
         }
         if CommandLine.arguments.contains("--check-m42") {
             Task { @MainActor in

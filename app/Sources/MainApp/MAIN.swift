@@ -379,7 +379,7 @@ import MainDomain
         launched = true
         let args = CommandLine.arguments
         if args.contains("--ux-audit") { return }
-        if args.contains("--check-m42") { return }
+        if args.contains("--check-m42") || args.contains("--check-m81") { return }
         if args.contains("--smoke-m3") || args.contains("--audit31") || args.contains("--audit32") { return }
         if args.contains("--server-lab") {
             guard args.count == 3, args[1] == "--server-lab", ["A", "B"].contains(args[2]) else { exit(64) }
