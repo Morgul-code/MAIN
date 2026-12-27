@@ -14,21 +14,16 @@ struct DashboardCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) { content() }
-            .padding(14)
+        VStack(alignment: .leading, spacing: 10) { content() }
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Theme.panel)
-                    .overlay(alignment: .top) {
-                        RoundedRectangle(cornerRadius: 12).fill(
-                            LinearGradient(colors: [tint.opacity(emphasized ? 0.12 : 0), .clear],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
+                RoundedRectangle(cornerRadius: 11)
+                    .fill(emphasized ? tint.opacity(0.10) : Theme.panel.opacity(0.78))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(emphasized ? tint.opacity(0.35) : Theme.stroke)
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(emphasized ? tint.opacity(0.40) : Theme.stroke)
             }
     }
 }
@@ -40,20 +35,16 @@ struct DashboardTitle: View {
     var tint: Color = Theme.accent
 
     var body: some View {
-        HStack(alignment: .center, spacing: 11) {
-            Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 40, height: 40)
-                .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                Text(subtitle).font(.callout).foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(tint).accessibilityHidden(true)
+                Text(title).font(.system(size: 28, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+            Text(subtitle).font(.callout).foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -66,20 +57,21 @@ struct DashboardMetric: View {
 
     var body: some View {
         DashboardCard(tint: tint) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            Text(value).font(.system(size: 26, weight: .bold, design: .rounded))
+            HStack(alignment: .top, spacing: 6) {
+                Text(title).font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: icon).font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(tint).accessibilityHidden(true)
+            }
+            Text(value).font(.system(size: 29, weight: .semibold))
                 .monospacedDigit().foregroundStyle(tint)
                 .lineLimit(1).minimumScaleFactor(0.65)
-            Text(title).font(.caption.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             if let footnote {
                 Text(footnote).foregroundStyle(Theme.secondary).font(.caption2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-        .accessibilityElement(children: .combine)
+        }.accessibilityElement(children: .combine)
     }
 }
 
@@ -107,13 +99,20 @@ struct DashboardEmpty: View {
     let icon: String
 
     var body: some View {
-        DashboardCard {
-            Image(systemName: icon).font(.system(size: 26)).foregroundStyle(Theme.accent)
+        HStack(alignment: .top, spacing: 13) {
+            Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Theme.accent).frame(width: 32, height: 32)
+                .background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            Text(title).font(.headline)
-            Text(subtitle).font(.callout).foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.callout).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.panel.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            .accessibilityElement(children: .combine)
     }
 }
 

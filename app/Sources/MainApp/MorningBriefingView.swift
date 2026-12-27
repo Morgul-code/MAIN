@@ -48,8 +48,8 @@ struct MorningBriefingView: View {
                     if brief.available {
                         if brief.taskDataAvailable {
                             metrics(brief)
-                            agenda(brief)
                             focus(brief)
+                            agenda(brief)
                             windows(brief)
                         }
                         if brief.memoryDataAvailable || brief.taskDataAvailable { deadlines(brief) }
@@ -86,14 +86,23 @@ struct MorningBriefingView: View {
     private func heading(_ brief: MorningBriefing) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(greeting(brief.date)).font(.system(size: 28, weight: .semibold))
+                Text(greeting(brief.date)).font(.system(size: 31, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button { reload() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
                     .help("Обновить локальную сводку без сетевых запросов")
                     .accessibilityLabel("Обновить локальную сводку")
             }
-            Text(dateLabel(brief.date)).font(.subheadline).foregroundStyle(Theme.secondary)
+            Text(dateLabel(brief.date)).font(.callout).foregroundStyle(Theme.secondary)
+            if brief.taskDataAvailable {
+                HStack(spacing: 8) {
+                    Button(action: openTasks) { Label("Мои задачи", systemImage: "checklist") }
+                        .buttonStyle(PlanActionStyle(primary: true))
+                    Button(action: openPlan) { Label("План дня", systemImage: "calendar") }
+                        .buttonStyle(PlanActionStyle())
+                }
+            }
             if let next = brief.meetings.first(where: { !$0.late }) {
                 Text("Ближайшее по плану: " + next.title)
                     .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
@@ -151,10 +160,11 @@ struct MorningBriefingView: View {
 
     private func focus(_ brief: MorningBriefing) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            section("Что сделать в первую очередь", button: "Все задачи", action: openTasks)
+            section("Следующий шаг", button: "Все задачи", action: openTasks)
             if brief.focusCandidates.isEmpty {
-                Text("Нет доступных неназначенных на сегодня задач со сроком сегодня или высоким приоритетом.")
-                    .foregroundStyle(Theme.secondary).font(.callout)
+                DashboardEmpty(title: "Срочных действий в выборке нет",
+                               subtitle: "Среди доступных неназначенных задач нет срока сегодня или высокого приоритета.",
+                               icon: "checkmark.circle")
             } else {
                 ForEach(showAllFocus ? brief.focusCandidates : Array(brief.focusCandidates.prefix(4))) { entry in
                     row(entry, badge: entry.time.map(compactDate), icon: entry.late ? "exclamationmark.circle" : "flag")
