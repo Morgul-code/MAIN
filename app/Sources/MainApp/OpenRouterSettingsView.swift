@@ -200,7 +200,12 @@ import MainCore
                 Text("Запросы: \(provider.usage.requests) · завершено: \(provider.usage.completed) · ошибки: \(provider.usage.failed)")
                 Text("Учтённые токены: вход \(provider.usage.promptTokens), ответ \(provider.usage.completionTokens), всего \(provider.usage.totalTokens)")
                 Text("Запросы без сведений об использовании: \(provider.usage.unknownUsageRequests)")
-                Text("Известная стоимость по данным API: $\(NSDecimalNumber(decimal: provider.usage.reportedCostUSD).stringValue)")
+                if provider.usage.knownCostRequests > 0 {
+                    Text("Подтверждённая API стоимость: $\(NSDecimalNumber(decimal: provider.usage.reportedCostUSD).stringValue) · запросов: \(provider.usage.knownCostRequests)")
+                } else {
+                    Text("Стоимость: нет подтверждённых данных API")
+                }
+                Text("Запросы без подтверждённой стоимости: \(provider.usage.unknownCostRequests)")
                 if let report = provider.lastContextReport {
                     Text("Последний контекст: пар \(report.includedPairs)/\(report.suppliedPairs), опущено \(report.omittedPairs) · оценка входа \(report.estimatedInputTokens) · резерв ответа \(report.reservedOutputTokens)")
                     Text("Оценка до отправки, окно модели: \(report.catalogContextLimit).").foregroundStyle(Theme.secondary)

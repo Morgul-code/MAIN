@@ -31,7 +31,11 @@ package struct OpenRouterUsage: Equatable, Sendable {
     package fileprivate(set) var completionTokens = 0
     package fileprivate(set) var totalTokens = 0
     package fileprivate(set) var unknownUsageRequests = 0
+    package fileprivate(set) var unknownCostRequests = 0
     package fileprivate(set) var reportedCostUSD: Decimal = 0
+    // Count only completed accounting records; an in-flight call has not
+    // yet been classified either as known or unknown.
+    package var knownCostRequests: Int { max(0, completed + failed - unknownCostRequests) }
 }
 
 /// A sanitized, read-only snapshot of OpenRouter's current KEY metadata.
@@ -651,8 +655,9 @@ package struct OpenRouterToolDefinition: Sendable {
             usage.promptTokens += meter.promptTokens
             usage.completionTokens += meter.completionTokens
             usage.totalTokens += meter.totalTokens
-            usage.reportedCostUSD += meter.cost ?? 0
         } else { usage.unknownUsageRequests += 1 }
+        if let cost = meter?.cost { usage.reportedCostUSD += cost }
+        else { usage.unknownCostRequests += 1 }
     }
     private func payload(_ messages: [Turn], key: String, streaming: Bool) throws -> [String: Any] {
         guard !messages.isEmpty, messages.last?.role == .user, messages.count <= 32,

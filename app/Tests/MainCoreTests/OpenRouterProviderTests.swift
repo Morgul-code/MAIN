@@ -320,6 +320,26 @@ import Testing
         #expect(ready.usage.completed == 1 && ready.usage.unknownUsageRequests == 1 && ready.usage.totalTokens == 0)
     }
 
+    @Test func tokenOnlyUsageAndExplicitZeroCostAreDistinctInSessionDiagnostics() async throws {
+        let (provider, mock) = try await prepare()
+        let input = [Turn(role: .user, content: "synthetic")]
+        try stream(mock)
+        // Complete token metering with no cost is not proof of reported zero.
+        mock.streamLines[mock.streamLines.count - 2] = try frame(["choices": [],
+            "usage": ["prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6]])
+        try await provider.stream(input) { _ in }
+        #expect(provider.usage.totalTokens == 6 && provider.usage.unknownUsageRequests == 0)
+        #expect(provider.usage.knownCostRequests == 0 && provider.usage.unknownCostRequests == 1)
+        try stream(mock)
+        try await provider.stream(input) { _ in }
+        #expect(provider.usage.knownCostRequests == 1 && provider.usage.unknownCostRequests == 1)
+        #expect(provider.usage.reportedCostUSD == 0 && provider.usage.totalTokens == 12)
+        mock.failure = .offline
+        await #expect(throws: Failure.offline) { try await provider.stream(input) { _ in } }
+        #expect(provider.usage.knownCostRequests == 1 && provider.usage.unknownCostRequests == 2)
+        #expect(provider.usage.unknownUsageRequests == 1 && provider.usage.requests == 3)
+    }
+
     @Test func reportedNonzeroCostStopsFutureDispatch() async throws {
         let (provider, mock) = try await prepare()
         try provider.choose(chosen)
