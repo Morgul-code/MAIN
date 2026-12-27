@@ -18,6 +18,9 @@ import MainCore
     @State private var refreshTask: Task<Void, Never>?
     @State private var removeConfirmation = false
     @State private var modelFilter = ""
+    @State private var showKeyDetails = false
+    @State private var showQuotaDetails = false
+    @State private var showDiagnostics = false
 
     private var running: Bool { provider.busy || refreshTask != nil }
     private var visibleModels: [OpenRouterModel] {
@@ -39,6 +42,14 @@ import MainCore
     }
     private var staleOrMissing: Bool { provider.catalogNeedsRefresh || provider.selectedModelUnavailable || provider.needsExplicitModelSelection }
 
+    private var nextStep: (label: String, icon: String) {
+        if !provider.hasKey { return ("1 из 3 · Введите API-ключ", "key") }
+        if case .budget? = provider.capabilities.problem { return ("Проверьте журнал расходов MAIN", "exclamationmark.triangle") }
+        if !provider.connected || provider.catalogNeedsRefresh { return ("2 из 3 · Проверьте подключение и каталог", "arrow.clockwise") }
+        if provider.selectedModelUnavailable || provider.needsExplicitModelSelection { return ("3 из 3 · Выберите бесплатную модель", "list.bullet") }
+        return ("Каталог и выбранная модель проверены", "checkmark.circle.fill")
+    }
+
     var body: some View {
         // Local repaint only: elapsed freshness becomes visible even when the
         // window is idle. No network request is tied to this timeline.
@@ -52,7 +63,13 @@ import MainCore
             Label("OpenRouter · бесплатные модели", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
             Label(statusText, systemImage: provider.connected && !staleOrMissing ? "checkmark.circle" : "exclamationmark.circle")
                 .foregroundStyle(staleOrMissing ? Theme.warning : provider.connected ? Theme.accent : Theme.secondary)
-            Text("При запуске запросы не выполняются. MAIN показывает бесплатные варианты из проверенного каталога; платный маршрут автоматически не выбирается.")
+            Label(nextStep.label, systemImage: nextStep.icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(provider.capabilities.ready ? Theme.accent : Theme.secondary)
+                .padding(.vertical, 8).padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            Text("Только бесплатные модели. Запросы при запуске не выполняются.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             SecureField("API-ключ OpenRouter", text: $key)
                 .textFieldStyle(.roundedBorder).disabled(!allowSessionChanges)
@@ -60,12 +77,16 @@ import MainCore
                 Button("Использовать в сеансе") { configure(save: false) }
                 Button("Сохранить на Mac") { configure(save: true) }
             }.font(.caption).disabled(!allowSessionChanges || !OpenRouterKeychain.isValidKey(key))
-            HStack {
-                Button("Загрузить сохранённый") { load() }
-                Button("Удалить локальный ключ…", role: .destructive) { removeConfirmation = true }
-            }.font(.caption).disabled(!allowSessionChanges)
-            Text("Ключ хранится только в отдельной Связке ключей этого профиля. Смена ключа завершает текущий сеанс; проверенные модели имеют отдельные временные чаты.")
-                .font(.caption).foregroundStyle(Theme.secondary)
+            DisclosureGroup("Управление сохранённым ключом", isExpanded: $showKeyDetails) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Button("Загрузить сохранённый") { load() }
+                        Button("Удалить локальный ключ…", role: .destructive) { removeConfirmation = true }
+                    }.font(.caption).disabled(!allowSessionChanges)
+                    Text("Ключ хранится в Связке ключей этого профиля. Смена ключа завершает сеанс; диалоги моделей разделены.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }.padding(.top, 4)
+            }.font(.subheadline)
             if !allowSessionChanges {
                 Text("Можно обновить каталог и сменить модель с сохранением черновика. Перед сменой ключа завершите или сохраните открытые и временные чаты.")
                     .font(.caption).foregroundStyle(Theme.warning)
@@ -139,10 +160,17 @@ import MainCore
             }
 
             Divider()
-            quotaView
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Диагностика текущего сеанса").font(.subheadline.bold())
+            if let daily = provider.keyQuota?.dailyRequests {
+                Label("Осталось бесплатных запросов: " + String(daily.remaining) + " / " + String(daily.limit) + (provider.quotaSnapshotOutdated ? " · снимок устарел" : ""), systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.subheadline).foregroundStyle(daily.remaining == 0 ? Theme.warning : Theme.accent)
+            } else {
+                Text("Дневная квота: нет данных API").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            DisclosureGroup("Подробности квоты", isExpanded: $showQuotaDetails) {
+                quotaView.padding(.top, 4)
+            }.font(.subheadline)
+            DisclosureGroup("Диагностика сеанса", isExpanded: $showDiagnostics) {
+              VStack(alignment: .leading, spacing: 4) {
                 Text("Запросы: \(provider.usage.requests) · завершено: \(provider.usage.completed) · ошибки: \(provider.usage.failed)")
                 Text("Учтённые токены: вход \(provider.usage.promptTokens), ответ \(provider.usage.completionTokens), всего \(provider.usage.totalTokens)")
                 Text("Запросы без сведений об использовании: \(provider.usage.unknownUsageRequests)")
@@ -153,12 +181,13 @@ import MainCore
                 }
                 Text("Это известные данные API, а не гарантия фактического счёта или остатка квоты.")
                     .foregroundStyle(Theme.secondary)
-            }.font(.caption)
-            if let phase = provider.metadataPhase {
-                let request = phase == .key ? "GET /key" : "GET /models"
-                Text(request + (provider.metadataHTTPStatus.map { " · HTTP " + String($0) } ?? " · нет ответа"))
-                    .font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled)
-            }
+                if let phase = provider.metadataPhase {
+                    let request = phase == .key ? "GET /key" : "GET /models"
+                    Text(request + (provider.metadataHTTPStatus.map { " · HTTP " + String($0) } ?? " · нет ответа"))
+                        .font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                }
+              }.font(.caption).padding(.top, 4)
+            }.font(.subheadline)
             if let issue = provider.lastIssue {
                 Label(issue, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(Theme.warning)
