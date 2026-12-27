@@ -432,6 +432,19 @@ struct Content: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
             }
+            if let packet = main.agentOrderedRemotePreview {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Один план от " + packet.model).font(.headline)
+                    Text(verbatim: packet.goal).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text("Только отображённая обезличенная цель отправится OpenRouter. Каждая предложенная локальная запись требует отдельного подтверждения. Автоматического повтора нет.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                    HStack {
+                        Button("Отмена") { main.cancelRemoteOrderedPacket() }
+                        Button("Отправить обезличенную цель") { main.approveRemoteOrderedPacket(packet) }.buttonStyle(.borderedProminent)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            }
             if let progress = main.agentChatStatus {
                 HStack {
                     ProgressView().controlSize(.small)
@@ -534,7 +547,7 @@ struct Content: View {
                     .help("Прикрепить до 4 файлов · 12 МБ каждый").accessibilityLabel("Прикрепить файлы")
                 TextField("Сообщение для MAIN", text: $session.draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...6).textFieldStyle(.plain)
-                    .disabled(main.remoteAgentPreview != nil || main.agentChatTask != nil || main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
+                    .disabled(main.remoteAgentPreview != nil || main.agentOrderedRemotePreview != nil || main.agentChatTask != nil || main.voice.capturing || (main.voice.conversational && !main.voice.reviewRequired))
                     .focused($focused).padding(.vertical, 10).onSubmit { send() }
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }
@@ -542,7 +555,7 @@ struct Content: View {
                         return .handled
                     }
                 VoiceControls(main: main)
-                if main.agentChatTask != nil || main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
+                if main.agentOrderedRemotePreview != nil || main.agentChatTask != nil || main.importing != nil || main.extraction != nil || chat.streaming || main.voice.phase != .idle {
                     Button { main.interrupt() } label: {
                         Image(systemName: main.voice.capturing ? "xmark" : "stop.fill")
                     }

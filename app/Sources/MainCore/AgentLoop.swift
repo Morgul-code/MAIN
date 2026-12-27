@@ -822,6 +822,24 @@ package struct AgentOrderedPlan: Sendable {
         return value
     }
 
+    package static func remoteModelGoal(_ goal: String) -> String? {
+        let prefix = "облачный пакет:"
+        guard goal.lowercased().hasPrefix(prefix) else { return nil }
+        let value = String(goal.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 4000, AgentMissionModelContract.remoteInput(value) == value else { return nil }
+        return value
+    }
+
+    /// The existing one-tool OpenRouter contract is deliberately flat. The
+    /// value is a bounded JSON string, not an array of executable tool calls.
+    package static func remotePlan(_ raw: String, goal: String) throws -> Self {
+        guard AgentMissionModelContract.remoteInput(goal) == goal,
+              raw.utf8.count <= 2048, let fields = AgentLoopContract.strictObject(raw),
+              Set(fields.keys) == ["plan_json"], let plan = fields["plan_json"],
+              plan.utf8.count <= 1500, plan.count <= 1200 else { throw AgentLoopIssue.invalidAction }
+        return try modelPlan(plan, goal: goal)
+    }
+
     /// Accept strict JSON objects with exact fields. Reject malformed or
     /// duplicate-key output as a whole; never re-feed it to the agent.
     package static func modelPlan(_ raw: String, goal: String) throws -> Self {

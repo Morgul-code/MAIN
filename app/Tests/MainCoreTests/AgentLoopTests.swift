@@ -388,4 +388,19 @@ import Testing
         ] { #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.modelPlan(invalid, goal: goal) } }
     }
 
+    @Test func remotePacketAcceptsOnlyOneBoundedPlanString() throws {
+        let goal = "Разбей изготовление керамики на задачи"
+        let plan = #"[{"tool":"create_task","title":"Эскиз"},{"tool":"create_task","title":"Обжиг"}]"#
+        let raw = String(decoding: try JSONEncoder().encode(["plan_json": plan]), as: UTF8.self)
+        #expect(try AgentOrderedPlan.remotePlan(raw, goal: goal).actions.count == 2)
+        #expect(AgentOrderedPlan.remoteModelGoal("облачный пакет: " + goal) == goal)
+        #expect(AgentOrderedPlan.remoteModelGoal("облачный пакет: Сведения паспорт номер") == nil)
+        for malformed in [#"{"plan_json":"[]","extra":"1"}"#, #"{"plan_json":"[]","plan_json":"[]"}"#,
+                          #"{"plan_json":[{"tool":"create_task","title":"Эскиз"}]}"#,
+                          String(decoding: try JSONEncoder().encode(["plan_json": String(repeating: "я", count: 800)]), as: UTF8.self)] {
+            #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.remotePlan(malformed, goal: goal) }
+        }
+        #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.remotePlan(raw, goal: "паспорт номер") }
+    }
+
 }

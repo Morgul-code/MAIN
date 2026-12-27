@@ -90,12 +90,13 @@ import MainDomain
         importing?.cancel()
         importing = nil
     }
-    var locked: Bool { openRouter.busy || remoteAgentPreview != nil || agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
+    var locked: Bool { openRouter.busy || remoteAgentPreview != nil || agentOrderedRemotePreview != nil || agentChatTask != nil || importing != nil || calendarChatDraft != nil || voice.capturing || geminiApproval != nil || busy || chat.streaming || plan.busy || workspace?.busy == true || workspace?.approval != nil }
     var workspace: Workspace? {
         didSet {
             openRouter.bindBudget(to: workspace)
             if oldValue !== workspace {
                 agentOrderedCheckpoint = nil
+                agentOrderedRemotePreview = nil
                 chat.discardReviewedContext()
                 resetProviderUsageTelemetry()
                 engineeringReviewSession = nil
@@ -133,6 +134,7 @@ import MainDomain
     var agentChatTask: Task<Void, Never>?
     var agentChatArmed = false
     var remoteAgentPreview: RemoteAgentGoalPreview?
+    var agentOrderedRemotePreview: AgentOrderedRemotePreview?
     var agentChatContinuation: AgentChatContinuation?
     var agentOrderedCheckpoint: AgentOrderedCheckpoint?
     var agentChatEnabled: Bool { agentChatArmed && !confidential && !inLab && mode != .demo && workspace?.networked == false }

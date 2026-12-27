@@ -12,6 +12,7 @@ struct AgentChatContinuation: Sendable {
 struct AgentOrderedCheckpoint {
     let remaining: [AgentLoopAction]
     let fromModel: Bool
+    let fromCloud: Bool
     let goal: String
     let completed: Int
     let profile: UUID
@@ -25,6 +26,20 @@ struct AgentOrderedCheckpoint {
     let expires: Date
 }
 
+struct AgentOrderedRemotePreview: Equatable, Sendable {
+    let id = UUID()
+    let goal: String
+    let original: String
+    let profile: UUID
+    let generation: Int
+    let grants: Grants
+    let dialogue: UUID
+    let provider: ObjectIdentifier
+    let session: UUID
+    let model: String
+    let expires: Date
+}
+
 extension Client {
     func followsAgentChat(_ text: String) -> Bool {
         guard AgentChatCommand.isFollowup(text), let context = agentChatContinuation, context.expires > Date(),
@@ -33,6 +48,87 @@ extension Client {
               chat.exchanges.last?.localOperation == true,
               chat.exchanges.last?.answer.hasPrefix("Локальный агент ·") == true else { return false }
         return true
+    }
+
+    private func prepareRemoteOrderedPacket(_ command: AgentChatCommand) {
+        guard !locked, let space = workspace, !space.networked, !confidential, !inLab, space.grants.tasks,
+              let goal = AgentOrderedPlan.remoteModelGoal(command.goal),
+              let provider = chat.provider as? OpenRouterProvider, provider.capabilities.ready,
+              let session = provider.sessionID,
+              provider.models.first(where: { $0.id == provider.selectedModelID })?.supportsTools == true else {
+            chat.localReply("Облачный пакет MAIN", "Нужны подключённый OpenRouter, бесплатная модель с поддержкой инструментов, разрешение на задачи и обезличенная цель. Запрос не отправлен.")
+            return
+        }
+        agentOrderedCheckpoint = nil; agentChatContinuation = nil
+        localTaskNavigation = nil; conversation = Conversation()
+        voice.stop(); voice.clearPreview()
+        agentOrderedRemotePreview = .init(goal: goal, original: chat.draft.trimmingCharacters(in: .whitespacesAndNewlines),
+            profile: space.navigationIdentity, generation: space.generation, grants: space.grants,
+            dialogue: chat.conversationID, provider: ObjectIdentifier(provider),
+            session: session, model: provider.selectedModelID, expires: Date().addingTimeInterval(120))
+    }
+
+    func cancelRemoteOrderedPacket() { agentOrderedRemotePreview = nil }
+
+    /// A one-shot, explicit review of only the displayed goal. The provider
+    /// enforces the existing free-only pricing, reservation, limits and
+    /// single-tool contract. The local executor never re-feeds observations.
+    func approveRemoteOrderedPacket(_ preview: AgentOrderedRemotePreview) {
+        guard agentOrderedRemotePreview == preview, preview.expires > Date(),
+              let space = workspace, space.navigationIdentity == preview.profile,
+              space.generation == preview.generation, space.grants == preview.grants, space.grants.tasks,
+              chat.conversationID == preview.dialogue, let provider = chat.provider as? OpenRouterProvider,
+              ObjectIdentifier(provider) == preview.provider, provider.sessionID == preview.session,
+              provider.selectedModelID == preview.model, provider.capabilities.ready,
+              !confidential, !inLab, !space.networked,
+              chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == preview.original else {
+            cancelRemoteOrderedPacket()
+            actionMessage = "Цель или подключение изменились. Запрос не отправлен."
+            return
+        }
+        agentOrderedRemotePreview = nil
+        guard let command = AgentChatCommand.parse(preview.original),
+              AgentOrderedPlan.remoteModelGoal(command.goal) == preview.goal else {
+            actionMessage = "Цель пакета больше недоступна. Запрос не отправлен."
+            return
+        }
+        chat.draft = ""
+        let description = AgentOrderedPlan.modelInstructions.replacingOccurrences(of: "локальный планировщик", with: "планировщик")
+            .replacingOccurrences(of: "Верни только JSON-массив", with: "Подготовь JSON-массив в plan_json") +
+            "\nВызови main_plan ровно один раз; передай массив JSON как строку plan_json (не более 1500 байт UTF-8). Короткие названия. Не вызывай иных инструментов."
+        let fields: [String: any Sendable] = ["plan_json": ["type": "string", "maxLength": 1200] as [String: any Sendable]]
+        let parameters: [String: any Sendable] = [
+            "type": "object", "properties": fields,
+            "required": ["plan_json"], "additionalProperties": false
+        ]
+        let tool = OpenRouterToolDefinition(name: "main_plan", description: description, parameters: parameters)
+        agentChatStatus = "OpenRouter · одно предложение пакета"
+        agentChatTask = Task { @MainActor in
+            var handoff = false, consumed = false
+            defer { if !handoff { agentChatTask = nil; agentChatStatus = nil } }
+            let current: @MainActor () -> Bool = { [self] in
+                workspace === space && space.navigationIdentity == preview.profile && space.generation == preview.generation &&
+                space.grants == preview.grants && chat.conversationID == preview.dialogue &&
+                ObjectIdentifier(chat.provider) == preview.provider && provider.sessionID == preview.session &&
+                provider.selectedModelID == preview.model && !confidential && !inLab && !space.networked && !Task.isCancelled
+            }
+            do {
+                guard current(), preview.expires > Date() else { return }
+                let raw = try await provider.proposeTool(goal: preview.goal, tool: tool, valid: current, authorizeDispatch: {
+                    guard !consumed, current(), preview.expires > Date() else { return false }
+                    consumed = true
+                    return true
+                })
+                guard current() else { return }
+                let proposed = try AgentOrderedPlan.remotePlan(raw, goal: preview.goal)
+                handoff = true
+                agentChatTask = nil; agentChatStatus = nil
+                startAgentChat(command, preparedPlan: proposed, preparedByCloud: true)
+            } catch {
+                guard current() else { return }
+                chat.localReply(command.goal, "OpenRouter не подготовил допустимый пакет. Ничего не записано; автоматического повтора нет. " + Failure.safe(error).message)
+            }
+        }
     }
 
     /// One local structured planning request. No prior messages, memory,
@@ -84,9 +180,13 @@ extension Client {
     /// An explicit owner work request in the normal composer. The chat
     /// stays on its current provider; tool orchestration is labelled local
     /// and never sends workspace data to the selected cloud provider.
-    func startAgentChat(_ command: AgentChatCommand, preparedPlan: AgentOrderedPlan? = nil) {
+    func startAgentChat(_ command: AgentChatCommand, preparedPlan: AgentOrderedPlan? = nil, preparedByCloud: Bool = false) {
         guard !locked, let space = workspace, !space.networked, !confidential, !inLab, mode != .demo else {
             actionMessage = "Локальный агент недоступен в этом режиме. Ничего не отправлено."; return
+        }
+        if preparedPlan == nil && command.goal.lowercased().hasPrefix("облачный пакет:") {
+            prepareRemoteOrderedPacket(command)
+            return
         }
         if preparedPlan == nil && command.goal.lowercased().hasPrefix("спланируй пакет:") {
             startModelOrderedPacket(command)
@@ -99,6 +199,7 @@ extension Client {
         var orderedGoal = ownerGoal
         var previouslyCompleted = 0
         var plannedByModel = preparedPlan != nil
+        var plannedByCloud = preparedByCloud
         if resume {
             guard let checkpoint = agentOrderedCheckpoint, checkpoint.expires > Date(),
                   checkpoint.profile == profile, checkpoint.dialogue == chatID,
@@ -113,6 +214,7 @@ extension Client {
             orderedGoal = checkpoint.goal
             previouslyCompleted = checkpoint.completed
             plannedByModel = checkpoint.fromModel
+            plannedByCloud = checkpoint.fromCloud
         } else if let preparedPlan {
             ordered = preparedPlan.actions
         } else if isOrdered {
@@ -127,7 +229,7 @@ extension Client {
         // every other new agent request invalidates the ephemeral checkpoint.
         agentOrderedCheckpoint = nil
         if isOrdered { agentChatContinuation = nil }
-        let orderedActions = ordered, orderedSource = orderedGoal, completedBefore = previouslyCompleted, orderedFromModel = plannedByModel
+        let orderedActions = ordered, orderedSource = orderedGoal, completedBefore = previouslyCompleted, orderedFromModel = plannedByModel, orderedFromCloud = plannedByCloud
         let selectedSession = chat.session, selectedModelID = chat.provider.capabilities.model, orderedStartingGeneration = space.generation
 
         let previousGoal = orderedActions == nil && followsAgentChat(ownerGoal) ? agentChatContinuation?.sourceGoal : nil
@@ -265,7 +367,7 @@ extension Client {
             let planText = orderedActions.enumerated().map {
                 "\(completedBefore + $0.offset + 1). \($0.element.tool.label): \($0.element.argument ?? "")"
             }.joined(separator: "\n")
-            chat.localReply("План пакета MAIN", (orderedFromModel ? "Локальная модель предложила следующие действия; проверь их перед записью:\n" : "Будут предложены только эти локальные шаги, по одному:\n") + planText + "\nКаждый требует отдельного подтверждения. Пока ни одной новой записи.")
+            chat.localReply("План пакета MAIN", (orderedFromModel ? (orderedFromCloud ? "OpenRouter предложил следующие действия; проверь их перед записью:\n" : "Локальная модель предложила следующие действия; проверь их перед записью:\n") : "Будут предложены только эти локальные шаги, по одному:\n") + planText + "\nКаждый требует отдельного подтверждения. Пока ни одной новой записи.")
         }
         agentChatStatus = orderedActions != nil ? "Пакет MAIN · ожидаю проверки" : exactEdit ? "Локальный агент · проверяю точную команду" : "Локальный агент · подключаю " + selected.title
         agentChatTask = Task { @MainActor in
@@ -542,10 +644,11 @@ extension Client {
             let suffix = current() ? orderedActions.flatMap { AgentOrderedPlan.resumableSuffix($0, outcome: result) } : nil
             let totalNotice = orderedActions != nil && current() ? "\nВсего подтверждено в пакете: \(completedBefore + result.receipts.count)." : ""
             let packetNotice = suffix == nil ? "" : "\nДля продолжения оставшихся шагов в этом чате: «Автопилот: продолжить пакет». Все дальнейшие записи по-прежнему требуют подтверждения."
-            chat.localReply(ownerGoal, "Локальный агент · " + (orderedActions != nil ? (orderedFromModel ? "пакет с локальным планом модели" : "точный пакет без модели") : exactEdit ? "точная команда без модели" : selected.title) + "\n\n" + reply + totalNotice + packetNotice +
-                            "\n\nОблачный чат не получил данные. Внешние сервисы не изменялись.")
+            let finalBoundary = orderedFromCloud ? "\n\nOpenRouter получил только отдельно подтверждённую цель. Локальные сведения и результаты записи не отправлялись. Внешние сервисы не изменялись." : "\n\nОблачный чат не получил данные. Внешние сервисы не изменялись."
+            chat.localReply(ownerGoal, "Локальный агент · " + (orderedActions != nil ? (orderedFromModel ? (orderedFromCloud ? "пакет с предложением OpenRouter" : "пакет с локальным планом модели") : "точный пакет без модели") : exactEdit ? "точная команда без модели" : selected.title) + "\n\n" + reply + totalNotice + packetNotice +
+                            finalBoundary)
             if let suffix, let exchange = chat.exchanges.last?.id {
-                agentOrderedCheckpoint = .init(remaining: suffix, fromModel: orderedFromModel, goal: orderedSource,
+                agentOrderedCheckpoint = .init(remaining: suffix, fromModel: orderedFromModel, fromCloud: orderedFromCloud, goal: orderedSource,
                     completed: completedBefore + result.receipts.count, profile: profile, dialogue: chatID,
                     provider: selectedChat, session: selectedSession, model: selectedModelID, generation: space.generation,
                     grants: startingGrants, lastExchange: exchange, expires: Date().addingTimeInterval(900))
@@ -555,6 +658,7 @@ extension Client {
 
     func cancelAgentChat() {
         cancelRemoteAgentGoal()
+        cancelRemoteOrderedPacket()
         agentLoop.cancel()
         agentChatReview.resolve(false)
         agentExistingReview.resolve(nil)
