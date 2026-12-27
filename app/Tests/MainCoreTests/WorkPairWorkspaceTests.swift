@@ -43,6 +43,48 @@ import Testing
         #expect(restored.left.dialogue.hasDraft)
     }
 
+    @Test func routerArchiveProofAndEncryptedDraftSurviveWorkspaceRestartOnlyForExactLaneAndKey() throws {
+        let lab = Lab(), another = Lab()
+        defer { lab.clean(); another.clean() }
+        let one = try lab.workspace(lab.server()), reopened = try lab.workspace(lab.server())
+        let other = try another.workspace(another.server()), key = "fixture-router-credential"
+        let a = try one.workPairOpenRouterAuthorization(key, lane: "A", confidential: false)
+        let b = try one.workPairOpenRouterAuthorization(key, lane: "B", confidential: false)
+        #expect(a.proof.count == 32 && a.proof != Data(key.utf8) && a.proof != b.proof)
+        #expect(a.proof == (try reopened.workPairOpenRouterAuthorization(key, lane: "A", confidential: false).proof))
+        #expect(a.proof != (try other.workPairOpenRouterAuthorization(key, lane: "A", confidential: false).proof))
+        #expect(a.proof != (try one.workPairOpenRouterAuthorization("different-fixture-key", lane: "A", confidential: false).proof))
+        #expect(a.proof != (try one.workPairGeminiAuthorization(key, confidential: false).proof))
+        #expect(throws: DomainError.forbidden) { try one.workPairOpenRouterAuthorization(key, lane: "C", confidential: false) }
+        #expect(throws: DomainError.forbidden) { try one.workPairOpenRouterAuthorization(key, lane: "A", confidential: true) }
+
+        let pair = DualChatPair()
+        try pair.bindProfile(one.navigationIdentity, archive: nil)
+        #expect(pair.left.choose(.openRouter))
+        try pair.configureOpenRouter(a, lane: pair.left)
+        pair.left.dialogue.draft = "Synthetic private left draft"
+        let item = try pair.checkpoint(profile: one.navigationIdentity)
+        #expect(throws: DomainError.forbidden) {
+            try one.saveWorkPair(item.archive, profile: one.navigationIdentity, confidential: false)
+        }
+        try one.setWorkPairPersistence(true, confidential: false)
+        try one.saveWorkPair(item.archive, profile: one.navigationIdentity, confidential: false)
+        let sealed = try Data(contentsOf: lab.dir.appendingPathComponent("client/replica.sealed"))
+        #expect(sealed.range(of: Data("Synthetic private left draft".utf8)) == nil && sealed.range(of: Data(key.utf8)) == nil)
+        let second = try lab.workspace(lab.server())
+        let restored = DualChatPair()
+        try restored.bindProfile(second.navigationIdentity, archive: second.savedWorkPair(confidential: false))
+        #expect(restored.left.hasDeferredRouterHistory && !restored.left.dialogue.hasDraft)
+        #expect(throws: Failure.identity) { try restored.configureOpenRouter(a, lane: restored.left) }
+        let authorization = try second.workPairOpenRouterAuthorization(key, lane: "A", confidential: false)
+        try restored.configureOpenRouter(authorization, lane: restored.left)
+        #expect(restored.left.dialogue.draft == "Synthetic private left draft")
+        #expect(!restored.left.canDispatch && restored.right.dialogue.draft.isEmpty)
+        try second.setWorkPairPersistence(false, confidential: false)
+        let disabled = try lab.workspace(lab.server())
+        #expect(!disabled.workPairPersistenceEnabled && disabled.savedWorkPair(confidential: false) == nil)
+    }
+
     @Test func credentialProofIsStableOnlyInsideSameEncryptedProfile() throws {
         let lab = Lab(), another = Lab()
         defer { lab.clean(); another.clean() }

@@ -8,4 +8,10 @@ enum WorkPairCredentialProof {
         Data(HMAC<SHA256>.authenticationCode(for: Data(("MAIN/work-pair/gemini/v1/" + apiKey).utf8),
                                              using: SymmetricKey(data: scopedKey)))
     }
+    static func makeOpenRouter(_ apiKey: String, lane: String, scopedKey: Data) -> Data {
+        // Domain-separated, lane-bound proof prevents even identical keys
+        // from unlocking the opposite panel or a Gemini archive.
+        Data(HMAC<SHA256>.authenticationCode(for: Data(("MAIN/work-pair/openrouter/v2/" + lane + "/" + apiKey).utf8),
+                                             using: SymmetricKey(data: scopedKey)))
+    }
 }

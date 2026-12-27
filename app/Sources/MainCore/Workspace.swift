@@ -1810,6 +1810,17 @@ private struct Replica: Codable {
             scopedKey: keys.scoped("work-pair.gemini-proof.v1")))
     }
 
+    /// Separate OpenRouter archive audience proof. No provider request, raw
+    /// key persistence or authority to call a model is implied.
+    package func workPairOpenRouterAuthorization(_ apiKey: String, lane: String,
+                                                 confidential: Bool) throws -> WorkPairOpenRouterAuthorization {
+        guard !confidential, !networked, !busy, approval == nil,
+              ["A", "B"].contains(lane), OpenRouterProvider.isValidKey(apiKey) else { throw DomainError.forbidden }
+        return WorkPairOpenRouterAuthorization(profile: navigationIdentity, lane: lane, key: apiKey,
+            proof: WorkPairCredentialProof.makeOpenRouter(apiKey, lane: lane,
+                scopedKey: keys.scoped("work-pair.openrouter-proof.v2")))
+    }
+
     package func setWorkPairPersistence(_ enabled: Bool, confidential: Bool) throws {
         guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
         var copy = replica

@@ -23,11 +23,29 @@ package struct WorkPairArchive: Codable, Equatable, Sendable {
         let id: UUID
         let draft: String
         let rows: [Row]
+        let routerModelID: String?
+        let routerProof: Data?
+        init(model: DualChatModel, id: UUID, draft: String, rows: [Row],
+             routerModelID: String? = nil, routerProof: Data? = nil) {
+            self.model = model; self.id = id; self.draft = draft; self.rows = rows
+            self.routerModelID = routerModelID; self.routerProof = routerProof
+        }
         var bytes: Int { 512 + draft.utf8.count + rows.reduce(0) { $0 + $1.bytes } }
         var valid: Bool {
-            model != .openRouter && draft.count <= 4000 && !Attachment.suspect(draft) &&
+            (model == .openRouter
+                ? routerModelID.map(Self.validRouterID) == true && routerProof?.count == 32
+                : routerModelID == nil && routerProof == nil) &&
+                draft.count <= 4000 && !Attachment.suspect(draft) &&
                 rows.count <= WorkPairArchive.turnLimit && rows.allSatisfy(\.valid) &&
                 bytes <= WorkPairArchive.sessionBytes && (!draft.isEmpty || !rows.isEmpty)
+        }
+        static func validRouterID(_ id: String) -> Bool {
+            (1...250).contains(id.utf8.count) && id.contains("/") &&
+                (id == "openrouter/free" || id.hasSuffix(":free")) &&
+                id.utf8.allSatisfy {
+                    (65...90).contains($0) || (97...122).contains($0) ||
+                    (48...57).contains($0) || [45, 46, 47, 58, 95].contains($0)
+                }
         }
     }
 
@@ -45,7 +63,7 @@ package struct WorkPairArchive: Codable, Equatable, Sendable {
     static let sessionBytes = 96_000
     static let archiveBytes = 1_000_000
     static let lifetime: TimeInterval = 30 * 86400
-    let format = 1
+    let format = 2
     let saved: Date
     let left: Lane
     let right: Lane
@@ -59,23 +77,25 @@ package struct WorkPairArchive: Codable, Equatable, Sendable {
 
     package init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        guard try c.decode(Int.self, forKey: .format) == 1 else { throw Failure.storage }
+        let version = try c.decode(Int.self, forKey: .format)
+        guard version == 1 || version == 2 else { throw Failure.storage }
         saved = try c.decode(Date.self, forKey: .saved)
         left = try c.decode(Lane.self, forKey: .left)
         right = try c.decode(Lane.self, forKey: .right)
         cloudBinding = try c.decodeIfPresent(Data.self, forKey: .cloudBinding)
-        guard valid else { throw Failure.storage }
+        guard valid, version == 2 || !(left.sessions + right.sessions).contains(where: { $0.model == .openRouter }) else { throw Failure.storage }
     }
 
     package var expires: Date { saved.addingTimeInterval(Self.lifetime) }
     var cloudCount: Int { (left.sessions + right.sessions).filter { $0.model.isCloud }.count }
+    var geminiCount: Int { (left.sessions + right.sessions).filter { $0.model.isGemini }.count }
     var sessionCount: Int { left.sessions.count + right.sessions.count }
     var valid: Bool {
         let all = left.sessions + right.sessions
         return (0...7258118400).contains(saved.timeIntervalSince1970) &&
             left.valid && right.valid && Set(all.map(\.id)).count == all.count &&
             all.reduce(1024, { $0 + $1.bytes }) <= Self.archiveBytes &&
-            (cloudCount == 0 ? cloudBinding == nil : cloudBinding?.count == 32)
+            (geminiCount == 0 ? cloudBinding == nil : cloudBinding?.count == 32)
     }
 
     func sameContent(as rhs: Self) -> Bool {
@@ -92,6 +112,15 @@ package struct WorkPairGeminiAuthorization: Sendable {
     let proof: Data
 }
 
+/// Returned only by the owning encrypted Workspace. A lane-scoped proof
+/// cannot be supplied by an unrelated UI as an arbitrary provider audience.
+package struct WorkPairOpenRouterAuthorization: Sendable {
+    let profile: UUID
+    let lane: String
+    let key: String
+    let proof: Data
+}
+
 package struct WorkPairCheckpoint: Sendable {
     package let archive: WorkPairArchive
     /// Unsupported, partial, excessive, or sensitive turns/drafts deliberately
@@ -102,7 +131,8 @@ package struct WorkPairCheckpoint: Sendable {
 @MainActor extension Dialogue {
     /// Only a plain workbench session, not a general Workspace archive.
     /// No source/receipt/context capability can be serialized through this API.
-    func workPairSession(model: DualChatModel, credential: String?) -> (WorkPairArchive.Session?, Int) {
+    func workPairSession(model: DualChatModel, credential: String?, routerModelID: String? = nil,
+                         routerProof: Data? = nil) -> (WorkPairArchive.Session?, Int) {
         func safe(_ value: String) -> Bool {
             !Attachment.suspect(value) && (credential.map { !$0.isEmpty && !value.contains($0) } ?? true)
         }
@@ -129,6 +159,7 @@ package struct WorkPairCheckpoint: Sendable {
                   item.contextCount == 0, item.sources.isEmpty, item.searchCoverage == nil, !item.withheld,
                   item.receipt == nil, item.attachments.isEmpty,
                   item.registration == registration, item.session == session,
+                  (model != .openRouter || item.modelLabel == routerModelID),
                   row.valid, safe(row.prompt), safe(row.answer),
                   rows.count < WorkPairArchive.turnLimit, row.bytes <= WorkPairArchive.sessionBytes - used else {
                 omitted += 1
@@ -137,7 +168,8 @@ package struct WorkPairCheckpoint: Sendable {
             rows.append(row); used += row.bytes
         }
         rows.reverse()
-        let result = WorkPairArchive.Session(model: model, id: conversationID, draft: restoredDraft, rows: rows)
+        let result = WorkPairArchive.Session(model: model, id: conversationID, draft: restoredDraft, rows: rows,
+                                             routerModelID: routerModelID, routerProof: routerProof)
         return (result.valid ? result : nil, omitted)
     }
 

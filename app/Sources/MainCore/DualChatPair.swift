@@ -54,7 +54,22 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     package var openRouter: OpenRouterProvider? { dialogue.provider as? OpenRouterProvider }
     @ObservationIgnored private var authorizeOpenRouter: (@MainActor (OpenRouterProvider) throws -> Void)?
     package private(set) var openRouterDispatchBound = false
-    package var canDispatch: Bool { dialogue.canSend && (selected != .openRouter || openRouterDispatchBound) }
+    @ObservationIgnored private var routerCredential: String?
+    private var routerProof: Data?
+    private var routerSessionID: UUID?
+    private var deferredRouter: WorkPairArchive.Session?
+    private var expectedRouterModelID: String?
+    package var hasDeferredRouterHistory: Bool { deferredRouter != nil }
+    package var preferredRouterModelID: String? {
+        deferredRouter?.routerModelID ?? expectedRouterModelID ?? openRouter?.selectedModelID
+    }
+    package var routerSelectionReady: Bool {
+        guard let router = openRouter, let routerSessionID, router.sessionID == routerSessionID else { return false }
+        return !hasDeferredRouterHistory && expectedRouterModelID == router.selectedModelID
+    }
+    package var canDispatch: Bool {
+        dialogue.canSend && (selected != .openRouter || (openRouterDispatchBound && routerSelectionReady))
+    }
 
     /// Register only an owner-scoped engineering budget guard. No default bypass.
     package func bindOpenRouterDispatch(_ authorize: (@MainActor (OpenRouterProvider) throws -> Void)?) {
@@ -64,27 +79,68 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 
     package func configureOpenRouter(_ key: String) throws {
-        guard let router = openRouter, !busy, !router.hasKey else { throw Failure.denied }
+        try configureOpenRouter(key, proof: nil)
+    }
+
+    fileprivate func configureOpenRouter(_ key: String, proof: Data?) throws {
+        guard let router = openRouter, !busy, !router.hasKey,
+              proof.map({ $0.count == 32 }) ?? true else { throw Failure.denied }
+        if let deferredRouter {
+            guard let proof, deferredRouter.routerProof == proof else { throw Failure.identity }
+            // Never overwrite a newly typed draft with restored content.
+            guard dialogue.exchanges.isEmpty, !dialogue.hasDraft, !deferredRouter.draft.contains(key),
+                  deferredRouter.rows.allSatisfy({ !$0.prompt.contains(key) && !$0.answer.contains(key) }) else { throw Failure.denied }
+        }
         let pendingDraft = dialogue.draft
         try router.configure(key: key)
-        dialogue.reset()
-        dialogue.draft = pendingDraft
+        do {
+            if let deferredRouter, let modelID = deferredRouter.routerModelID {
+                try dialogue.restorePlainSession(id: deferredRouter.id, draft: deferredRouter.draft,
+                    rows: deferredRouter.rows.map { ($0.prompt, $0.answer) }, routerModelID: modelID)
+                expectedRouterModelID = modelID
+                self.deferredRouter = nil
+            } else {
+                dialogue.reset()
+                dialogue.draft = pendingDraft
+                expectedRouterModelID = router.selectedModelID
+            }
+        } catch {
+            router.clear()
+            throw error
+        }
+        routerCredential = key
+        routerProof = proof
+        routerSessionID = router.sessionID
+    }
+
+    fileprivate func loadDeferredRouter(_ session: WorkPairArchive.Session?) {
+        deferredRouter = session
+    }
+    fileprivate func forgetDeferredRouter() {
+        deferredRouter = nil
     }
 
     package func refreshOpenRouter() async throws {
-        guard let router = openRouter, !busy, router.hasKey else { throw Failure.denied }
+        guard let router = openRouter, !busy, let routerSessionID, router.sessionID == routerSessionID else { throw Failure.denied }
         checking = true
         defer { checking = false }
         try await router.refreshCatalog()
+        // The archived model ID is intentionally not accepted as a verified
+        // route until a fresh free catalog contains that exact ID.
+        if let saved = expectedRouterModelID, router.models.contains(where: { $0.id == saved }),
+           router.selectedModelID != saved {
+            try router.choose(saved)
+        }
     }
 
     /// Another model cannot inherit this model’s ordinary history. Clear the
     /// selected OpenRouter conversation explicitly before changing model IDs.
     package func chooseOpenRouter(_ id: String) throws {
-        guard let router = openRouter, !busy else { throw Failure.denied }
+        guard let router = openRouter, !busy, let routerSessionID, router.sessionID == routerSessionID else { throw Failure.denied }
         guard id != router.selectedModelID else { return }
         guard !dialogue.hasDraft, dialogue.exchanges.isEmpty else { throw Failure.denied }
         try router.choose(id)
+        expectedRouterModelID = router.selectedModelID
         dialogue.reset()
     }
 
@@ -92,10 +148,11 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         guard let router = openRouter, !busy else { return }
         dialogue.reset()
         router.clear()
+        routerCredential = nil; routerProof = nil; routerSessionID = nil; expectedRouterModelID = nil; deferredRouter = nil
     }
 
     package var occupied: Bool {
-        dialogues.values.contains { $0.hasDraft || !$0.exchanges.isEmpty }
+        hasDeferredRouterHistory || dialogues.values.contains { $0.hasDraft || !$0.exchanges.isEmpty }
     }
     package var busy: Bool { dialogue.streaming || checking }
 
@@ -137,6 +194,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         for provider in cloudProviders { provider.clear() }
         for chat in dialogues.values { (chat.provider as? OpenRouterProvider)?.clear() }
         bindOpenRouterDispatch(nil)
+        routerCredential = nil; routerProof = nil; routerSessionID = nil; expectedRouterModelID = nil; deferredRouter = nil
         dialogues.removeAll()
         selected = model
         dialogues[model] = Dialogue(factory(model))
@@ -156,11 +214,24 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     fileprivate func archiveSessions(cloudBinding: Data?, credential: String?) -> ([WorkPairArchive.Session], Int) {
         var entries: [WorkPairArchive.Session] = [], omitted = 0
         for model in DualChatModel.allCases {
+            if model == .openRouter, let deferredRouter {
+                // Untouched encrypted history stays sealed across local and
+                // Gemini saves until the matching lane proof is supplied.
+                entries.append(deferredRouter)
+                continue
+            }
             guard let dialogue = dialogues[model] else { continue }
-            // Router credentials do not use the Gemini proof format. Keep
-            // its ordinary conversations in RAM only; never mis-bind them.
             if model == .openRouter {
-                omitted += dialogue.exchanges.count + (dialogue.hasDraft ? 1 : 0)
+                guard let router = dialogue.provider as? OpenRouterProvider, let routerSessionID, router.sessionID == routerSessionID,
+                      let proof = routerProof, let credential = routerCredential else {
+                    omitted += dialogue.exchanges.count + (dialogue.hasDraft ? 1 : 0)
+                    continue
+                }
+                let modelID = expectedRouterModelID ?? router.selectedModelID
+                let (entry, dropped) = dialogue.workPairSession(model: model, credential: credential,
+                    routerModelID: modelID, routerProof: proof)
+                omitted += dropped
+                if let entry { entries.append(entry) }
                 continue
             }
             let eligibleMode = dialogue.provider.capabilities.mode == (model.isCloud ? .gemini : .local)
@@ -206,7 +277,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         let cap = chat.provider.capabilities
         guard cap.ready else { throw cap.problem ?? Failure.denied }
         if selected == .openRouter {
-            guard let router = openRouter, let authorizeOpenRouter, !Attachment.suspect(question) else { throw Failure.budget }
+            guard let router = openRouter, let authorizeOpenRouter, routerSelectionReady, !Attachment.suspect(question) else { throw Failure.budget }
             try authorizeOpenRouter(router)
         }
         if gemini != nil {
@@ -229,6 +300,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     package func resetSelected() {
         guard !busy else { return }
         dialogue.reset()
+        if selected == .openRouter { expectedRouterModelID = openRouter?.selectedModelID; deferredRouter = nil }
     }
 }
 
@@ -288,8 +360,10 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
                 right.resetAll(to: archive.right.selected)
                 for session in archive.left.sessions where !session.model.isCloud { try left.restore(session) }
                 for session in archive.right.sessions where !session.model.isCloud { try right.restore(session) }
-                deferredLeft = archive.left.sessions.filter { $0.model.isCloud }
-                deferredRight = archive.right.sessions.filter { $0.model.isCloud }
+                deferredLeft = archive.left.sessions.filter { $0.model.isGemini }
+                deferredRight = archive.right.sessions.filter { $0.model.isGemini }
+                left.loadDeferredRouter(archive.left.sessions.first { $0.model == .openRouter })
+                right.loadDeferredRouter(archive.right.sessions.first { $0.model == .openRouter })
                 deferredBinding = archive.cloudBinding
             } catch {
                 invalidateProfile()
@@ -311,24 +385,37 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     // Turning persistence off can explicitly discard deferred encrypted cloud
     // history without deleting active ordinary RAM chats or saved API keys.
     package func forgetDeferredArchive() {
+        forgetDeferredGeminiArchive()
+        left.forgetDeferredRouter(); right.forgetDeferredRouter()
+    }
+    private func forgetDeferredGeminiArchive() {
         deferredLeft = []; deferredRight = []; deferredBinding = nil
     }
 
-    package func checkpoint(profile: UUID, now: Date = Date(), excludingCloud: Bool = false,
+    package func configureOpenRouter(_ authorization: WorkPairOpenRouterAuthorization, lane: DualChatLane) throws {
+        guard boundProfile == authorization.profile, lane === left || lane === right,
+              lane.label == authorization.lane else { throw Failure.identity }
+        try lane.configureOpenRouter(authorization.key, proof: authorization.proof)
+    }
+
+    package func checkpoint(profile: UUID, now: Date = Date(), excludingCloud: Bool = false, excludingGemini: Bool = false,
                             removing lane: DualChatLane? = nil) throws -> WorkPairCheckpoint {
         guard boundProfile == profile, lane == nil || lane === left || lane === right else { throw Failure.identity }
         let a = left.archiveSessions(cloudBinding: access.binding, credential: access.key)
         let b = right.archiveSessions(cloudBinding: access.binding, credential: access.key)
         // Unopened cloud snapshots stay intact across periodic local saves.
         // Never merge sessions from a different key or duplicate one model.
-        var leftSessions = (hasDeferredCloudHistory ? a.0.filter { !$0.model.isCloud } + deferredLeft : a.0)
-        var rightSessions = (hasDeferredCloudHistory ? b.0.filter { !$0.model.isCloud } + deferredRight : b.0)
+        var leftSessions = (hasDeferredCloudHistory ? a.0.filter { !$0.model.isGemini } + deferredLeft : a.0)
+        var rightSessions = (hasDeferredCloudHistory ? b.0.filter { !$0.model.isGemini } + deferredRight : b.0)
         if excludingCloud {
             leftSessions.removeAll { $0.model.isCloud }; rightSessions.removeAll { $0.model.isCloud }
         }
+        if excludingGemini {
+            leftSessions.removeAll { $0.model.isGemini }; rightSessions.removeAll { $0.model.isGemini }
+        }
         if lane === left { leftSessions.removeAll { $0.model == left.selected } }
         if lane === right { rightSessions.removeAll { $0.model == right.selected } }
-        let hasCloud = (leftSessions + rightSessions).contains { $0.model.isCloud }
+        let hasCloud = (leftSessions + rightSessions).contains { $0.model.isGemini }
         let archive = WorkPairArchive(saved: now, left: .init(selected: left.selected, sessions: leftSessions),
                                       right: .init(selected: right.selected, sessions: rightSessions),
                                       cloudBinding: hasCloud ? (deferredBinding ?? access.binding) : nil)
@@ -377,7 +464,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
             left.resetCloud(); right.resetCloud()
             throw error
         }
-        forgetDeferredArchive()
+        forgetDeferredGeminiArchive()
         hasGeminiKey = true; geminiConfirmed = false
     }
 
@@ -399,7 +486,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         guard !busy else { return }
         access.key = nil; access.binding = nil; access.confirmed = false
         hasGeminiKey = false; geminiConfirmed = false
-        forgetDeferredArchive()
+        forgetDeferredGeminiArchive()
         left.resetCloud(); right.resetCloud()
     }
 
@@ -411,7 +498,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
             case .busy: "Дождитесь окончания ответа в соседней панели или остановите его."
             case .tooLong: "Текст вместе с черновиком превышает 4 000 символов. Скопируйте нужный фрагмент вручную."
             case .privateData: "В ответе обнаружен путь или возможный секрет. Перед переносом в облачную модель удалите его вручную."
-            case .lockedHistory: "Сначала подключите сохранённый ключ Gemini или явно сбросьте его архив."
+            case .lockedHistory: "Сначала подключите сохранённый ключ этого чат-провайдера или явно сбросьте его архив."
             }
         }
     }
@@ -427,7 +514,8 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
               !item.localOperation, item.contextCount == 0, !item.withheld, item.attachments.isEmpty
         else { throw TransferIssue.unsupported }
         let target = source === left ? right : left
-        guard !target.selected.isGemini || !hasDeferredCloudHistory else { throw TransferIssue.lockedHistory }
+        guard (!target.selected.isGemini || !hasDeferredCloudHistory),
+              (target.selected != .openRouter || !target.hasDeferredRouterHistory) else { throw TransferIssue.lockedHistory }
         guard !target.busy, target.dialogue.attachments.isEmpty else { throw TransferIssue.busy }
         let previous = target.dialogue.draft
         // Delimit as quoted input; never inject a system/assistant message

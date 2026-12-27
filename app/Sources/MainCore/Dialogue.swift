@@ -374,9 +374,14 @@ enum Persona {
     /// Internal plain-dialogue restoration for an already validated workbench
     /// checkpoint. No local operation, attachment, source, permission or receipt
     /// is accepted. Calling this never sends a request.
-    func restorePlainSession(id: UUID, draft newDraft: String, rows: [(prompt: String, answer: String)]) throws {
+    func restorePlainSession(id: UUID, draft newDraft: String, rows: [(prompt: String, answer: String)],
+                             routerModelID: String? = nil) throws {
         let mode = provider.capabilities.mode
-        guard !streaming, [.local, .gemini].contains(mode),
+        guard !streaming, [.local, .gemini, .openrouter].contains(mode),
+              (mode == .openrouter
+                  ? routerModelID.map(WorkPairArchive.Session.validRouterID) == true &&
+                    (provider as? OpenRouterProvider)?.hasKey == true && session != nil
+                  : routerModelID == nil),
               mode != .gemini || ((provider as? GeminiChatProvider)?.hasKey == true && session != nil),
               newDraft.count <= 4000, !Attachment.suspect(newDraft),
               rows.count <= 20, rows.allSatisfy({ row in
@@ -394,7 +399,7 @@ enum Persona {
         let owner = registration, currentSession = session
         exchanges = rows.map {
             Exchange(prompt: $0.prompt, answer: $0.answer, state: .complete,
-                     modelLabel: provider.capabilities.model, registration: owner, session: currentSession)
+                     modelLabel: routerModelID ?? provider.capabilities.model, registration: owner, session: currentSession)
         }
         draft = newDraft
     }
