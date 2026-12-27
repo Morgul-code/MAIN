@@ -14,6 +14,7 @@ import Glibc
 private final class EngineeringReadRoot {
     let descriptor: Int32
     let device: dev_t
+    let selectedURL: URL
     private let scopedURL: URL?
 
     init(selected url: URL) throws {
@@ -38,7 +39,7 @@ private final class EngineeringReadRoot {
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
                   info.st_uid == getuid() else { throw EngineeringReadIssue.unsafeRoot }
-            descriptor = fd; device = info.st_dev
+            descriptor = fd; device = info.st_dev; selectedURL = url
             #if os(macOS)
             scopedURL = scoped ? url : nil
             #else
@@ -151,6 +152,9 @@ private struct EngineeringReadWalker {
 
 @Observable @MainActor package final class EngineeringReadSession {
     @ObservationIgnored private var root: EngineeringReadRoot?
+    @ObservationIgnored private var createStamp: EngineeringReadIdentity?
+    @ObservationIgnored private var createBytes: Data?
+    package private(set) var createPreview: EngineeringCreatePreview?
     @ObservationIgnored private var identities: [UUID: EngineeringReadIdentity] = [:]
     @ObservationIgnored private var previewBytes: Data?
     @ObservationIgnored private var patchBytes: Data?
@@ -186,6 +190,7 @@ private struct EngineeringReadWalker {
         guard ownerConfirmed else { throw EngineeringReadIssue.denied }
         guard index?.projectID == projectID, root != nil else { throw EngineeringReadIssue.staleSelection }
         clearPreview()
+        invalidateCreate()
         do { try scan(projectID: projectID) }
         catch { revoke(); throw error }
     }
@@ -272,6 +277,110 @@ private struct EngineeringReadWalker {
             throw EngineeringReadIssue.changed
         }
         return data
+    }
+
+    /// Reopen the exact picker path without resolving symlinks. The reopened
+    /// directory must be the same owner-owned inode as our pinned descriptor.
+    private func freshCreateRoot(_ root: EngineeringReadRoot) throws -> EngineeringReadIdentity {
+        let reopened: EngineeringReadRoot
+        do { reopened = try EngineeringReadRoot(selected: root.selectedURL) }
+        catch { throw EngineeringCreateIssue.changed }
+        var original = stat(), current = stat()
+        guard fstat(root.descriptor, &original) == 0, fstat(reopened.descriptor, &current) == 0,
+              EngineeringReadIdentity.directory(original, rootDevice: root.device),
+              EngineeringReadIdentity.directory(current, rootDevice: root.device),
+              original.st_ino == current.st_ino,
+              original.st_mode & 0o7022 == 0,
+              EngineeringReadIdentity(original) == EngineeringReadIdentity(current) else {
+            throw EngineeringCreateIssue.changed
+        }
+        return EngineeringReadIdentity(original)
+    }
+
+    private func assertAbsent(_ root: EngineeringReadRoot, name: String) throws {
+        var existing = stat()
+        if fstatat(root.descriptor, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            throw EngineeringCreateIssue.exists
+        }
+        guard errno == ENOENT else { throw EngineeringCreateIssue.changed }
+    }
+
+    package func invalidateCreate() {
+        createPreview = nil; createStamp = nil; createBytes = nil
+    }
+
+    package func prepareCreate(scopeID: UUID, projectID: UUID, profileID: UUID,
+                               generation: Int, name: String, text: String,
+                               ownerConfirmed: Bool) throws -> EngineeringCreatePreview {
+        invalidateCreate()
+        guard ownerConfirmed else { throw EngineeringCreateIssue.denied }
+        guard let index, index.scopeID == scopeID, index.projectID == projectID,
+              let root, !analysisRunning else { throw EngineeringCreateIssue.stale }
+        let bytes = try EngineeringCreatePolicy.bytes(name: name, text: text)
+        let stamp = try freshCreateRoot(root)
+        try assertAbsent(root, name: name)
+        guard try freshCreateRoot(root) == stamp else { throw EngineeringCreateIssue.changed }
+        let draft = EngineeringCreatePreview(id: UUID(), scopeID: scopeID, projectID: projectID,
+            profileID: profileID, generation: generation, rootPath: root.selectedURL.path, name: name, text: text,
+            byteCount: bytes.count, sha256: EngineeringPatchHash.sha256(bytes))
+        createPreview = draft; createStamp = stamp; createBytes = bytes
+        return draft
+    }
+
+    /// The ONLY write entry point: exclusive creation in the selected root.
+    /// No replacement, chmod, execution or deletion. A noncooperating process
+    /// can still rename this directory after the last check or change its own
+    /// files. The held descriptor ensures we never follow a substituted path.
+    /// On any uncertain I/O after O_EXCL, never retry or unlink: POSIX does not
+    /// provide an atomic compare-inode-and-unlink operation.
+    package func commitCreate(previewID: UUID, scopeID: UUID, projectID: UUID,
+                              profileID: UUID, generation: Int, name: String, text: String,
+                              ownerConfirmed: Bool) throws -> EngineeringCreateReceipt {
+        defer { invalidateCreate() }
+        guard ownerConfirmed else { throw EngineeringCreateIssue.denied }
+        guard let draft = createPreview, draft.id == previewID, draft.scopeID == scopeID,
+              draft.projectID == projectID, draft.profileID == profileID, draft.generation == generation,
+              draft.name == name, let bytes = createBytes, let stamp = createStamp,
+              index?.scopeID == scopeID, index?.projectID == projectID,
+              let root, !analysisRunning else { throw EngineeringCreateIssue.stale }
+        guard try EngineeringCreatePolicy.bytes(name: name, text: text) == bytes,
+              EngineeringPatchHash.sha256(bytes) == draft.sha256 else { throw EngineeringCreateIssue.stale }
+        try assertAbsent(root, name: name)
+        guard try freshCreateRoot(root) == stamp else { throw EngineeringCreateIssue.changed }
+        let fd = openat(root.descriptor, name,
+            O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode_t(0o600))
+        guard fd >= 0 else {
+            if errno == EEXIST { throw EngineeringCreateIssue.exists }
+            throw EngineeringCreateIssue.changed
+        }
+        // At this point creation may have happened. Never leave a stale
+        // reusable preview, delete the path or claim nothing was changed.
+        defer { _ = close(fd); revoke() }
+        var initial = stat()
+        guard fstat(fd, &initial) == 0, EngineeringReadIdentity.allowed(initial, rootDevice: root.device),
+              initial.st_mode & 0o7177 == 0, initial.st_size == 0 else {
+            throw EngineeringCreateIssue.uncertain
+        }
+        let count = bytes.withUnsafeBytes { pointer -> Int in
+            guard let start = pointer.baseAddress else { return 0 }
+            return write(fd, start, pointer.count)
+        }
+        // One bounded write, no automatic retry after uncertain results.
+        guard count == bytes.count, fsync(fd) == 0 else { throw EngineeringCreateIssue.uncertain }
+        var readback = Data(count: bytes.count)
+        let received = readback.withUnsafeMutableBytes { pointer -> Int in
+            guard let start = pointer.baseAddress else { return 0 }
+            return pread(fd, start, pointer.count, 0)
+        }
+        guard received == bytes.count, readback == bytes else { throw EngineeringCreateIssue.uncertain }
+        var finished = stat(), linked = stat()
+        guard fstat(fd, &finished) == 0,
+              EngineeringReadIdentity.allowed(finished, rootDevice: root.device),
+              finished.st_mode & 0o7177 == 0, finished.st_size == bytes.count,
+              fstatat(root.descriptor, name, &linked, AT_SYMLINK_NOFOLLOW) == 0,
+              EngineeringReadIdentity(finished) == EngineeringReadIdentity(linked),
+              (try? freshCreateRoot(root)) != nil else { throw EngineeringCreateIssue.uncertain }
+        return EngineeringCreateReceipt(name: name, byteCount: bytes.count, sha256: draft.sha256)
     }
 
     /// Construct a complete single-file replacement diff only after the
@@ -464,6 +573,7 @@ private struct EngineeringReadWalker {
         preview = nil
     }
     package func revoke() {
+        invalidateCreate()
         clearPreview()
         index = nil
         identities = [:]

@@ -18,6 +18,12 @@ import MainCore
     @State private var issue: String?
     @State private var filter = ""
     @State private var replacement = ""
+    @State private var newName = ""
+    @State private var newText = ""
+    @State private var creating = false
+    @State private var createReceipt: EngineeringCreateReceipt?
+    @State private var createEpoch: UUID?
+    @State private var createProjectRevision: Int?
     @State private var drafting = false
     @State private var analysisOpen = false
     @State private var firstLine = 1
@@ -43,7 +49,7 @@ import MainCore
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 DashboardTitle(title: "Просмотр реального проекта",
-                    subtitle: "Только локальные метаданные и один выбранный текстовый файл. Не инженерная симуляция.",
+                    subtitle: "Локальный просмотр и отдельное создание нового текстового документа. Не инженерная симуляция.",
                     icon: "folder.badge.gearshape", tint: Theme.signal)
                 DashboardTag(title: "Реальное чтение · только на Mac · модель только по явной кнопке", icon: "lock.shield")
                 if !available {
@@ -55,12 +61,19 @@ import MainCore
                         if workflow.scopeID == nil || (workflow.scopeID == index.scopeID && workflow.projectID == index.projectID) {
                             workflowPanel(index)
                         }
+                        createPanel(index)
                         listing(index)
                         if let preview = session.preview, preview.scopeID == index.scopeID {
                             previewPanel(preview)
                             if drafting { patchPanel(preview, projectID: index.projectID) }
                             if analysisOpen { analysisPanel(preview, projectID: index.projectID) }
                         }
+                    }
+                    if let receipt = createReceipt {
+                        Label("Создан новый файл: " + receipt.name + " · " + String(receipt.byteCount) + " Б", systemImage: "checkmark.circle")
+                            .font(.callout).foregroundStyle(Theme.accent)
+                        Text("SHA-256: " + receipt.sha256).font(.system(.caption2, design: .monospaced))
+                        Text("Доступ к папке закрыт. Для следующей операции выбери папку заново.").font(.caption)
                     }
                     if let issue {
                         Label(issue, systemImage: "exclamationmark.triangle")
@@ -89,8 +102,19 @@ import MainCore
                 issue = "Папка не выбрана или недоступна."
             }
         }
+        .onChange(of: newName) { _, _ in session.invalidateCreate() }
+        .onChange(of: Data(newText.utf8)) { old, new in
+            session.invalidateCreate()
+            if new.count > EngineeringCreatePolicy.limit {
+                newText = String(data: old, encoding: .utf8) ?? ""
+                issue = "Документ не может превышать 16 КиБ."
+            }
+        }
+        .onChange(of: space.dialogueObservationEpoch) { _, _ in session.invalidateCreate() }
+        .onChange(of: space.generation) { _, _ in session.invalidateCreate() }
         .onChange(of: projectID) { _, _ in revoke() }
         .onChange(of: session.index?.scopeID) { old, new in
+            if old != new { session.invalidateCreate() }
             if old != new, workflow.scopeID != nil, workflow.scopeID != new {
                 workflow.revoke()
                 cancelAnalysis()
@@ -152,6 +176,68 @@ import MainCore
             }
             Text("Скрытые папки, ссылки, зависимости, подозрительные имена и неподдерживаемые форматы исключаются. Проверка текста консервативна, но не гарантирует обнаружение всех секретов. Не выбирай папки с конфиденциальными данными.")
                 .font(.caption).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    private func createPanel(_ index: EngineeringReadIndex) -> some View {
+        DashboardCard(tint: Theme.signal, emphasized: creating) {
+            HStack {
+                Text("Новый документ").font(.headline)
+                Spacer()
+                Button(creating ? "Отмена" : "Создать…") {
+                    session.invalidateCreate()
+                    createReceipt = nil
+                    creating.toggle()
+                    newName = ""; newText = ""
+                }.disabled(analysisTask != nil)
+            }
+            if creating {
+                Text("Только новый .md или .txt в корне выбранной папки; не более 16 КиБ. Существующий файл никогда не перезаписывается.")
+                    .font(.callout).foregroundStyle(Theme.secondary)
+                TextField("Например, Notes.md", text: $newName).textFieldStyle(.roundedBorder)
+                TextEditor(text: $newText).font(.system(.body, design: .monospaced))
+                    .frame(minHeight: 140)
+                if let draft = session.createPreview {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: "Проверь перед записью: " + draft.name).font(.headline)
+                        Text(verbatim: "Папка: " + draft.rootPath).font(.caption).textSelection(.enabled)
+                        Text(String(draft.byteCount) + " Б · SHA-256 " + draft.sha256)
+                            .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                        ScrollView {
+                            Text(verbatim: draft.text).font(.system(.body, design: .monospaced))
+                                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 230)
+                        Text("Запись только на Mac. При сбое может остаться новый неполный файл. MAIN не удаляет и не повторяет запись автоматически.")
+                            .font(.caption).foregroundStyle(Theme.warning)
+                        Button("Записать именно этот новый файл") {
+                            guard available, projectID == index.projectID, analysisTask == nil,
+                                  let epoch = createEpoch, let revision = createProjectRevision else { return }
+                            do {
+                                let done = try space.commitEngineeringCreate(session: session, preview: draft,
+                                    expectedEpoch: epoch, expectedProjectRevision: revision, name: newName, text: newText,
+                                    confidential: confidential, ownerConfirmed: true)
+                                newName = ""; newText = ""; creating = false
+                                createReceipt = done
+                                issue = nil
+                            } catch { issue = message(error) }
+                        }.buttonStyle(.borderedProminent)
+                        .disabled(analysisTask != nil || draft.generation != space.generation)
+                    }
+                } else {
+                    Button("Подготовить точный предпросмотр") {
+                        guard available, projectID == index.projectID, analysisTask == nil,
+                              let item = projects.first(where: { $0.id == index.projectID }) else { return }
+                        do {
+                            createEpoch = space.dialogueObservationEpoch; createProjectRevision = item.revision
+                            _ = try session.prepareCreate(scopeID: index.scopeID, projectID: index.projectID,
+                                profileID: space.navigationIdentity, generation: space.generation,
+                                name: newName, text: newText, ownerConfirmed: true)
+                            issue = nil
+                        } catch { issue = message(error) }
+                    }.buttonStyle(.borderedProminent)
+                    .disabled(newName.isEmpty || newText.isEmpty || analysisTask != nil)
+                }
+            }
         }
     }
 
@@ -600,10 +686,21 @@ import MainCore
         clearDraft()
         session.revoke()
         filter = ""
+        newName = ""; newText = ""; creating = false; createReceipt = nil; createEpoch = nil; createProjectRevision = nil
         issue = nil
         pickerProject = nil; pickerProfile = nil
     }
     private func message(_ error: Error) -> String {
+        if let create = error as? EngineeringCreateIssue {
+            return switch create {
+            case .denied, .stale: "Предпросмотр устарел или запись не разрешена. Подготовь новый."
+            case .invalidName: "Разрешено новое простое имя документа .md или .txt в корне папки."
+            case .invalidText: "Текст пуст, слишком велик, содержит запрещённые знаки или признаки секретов."
+            case .exists: "Такое имя уже существует. Ничего не перезаписано."
+            case .changed: "Папка изменилась или недоступна. Новый файл не открыт; проверь выбор."
+            case .uncertain: "Создание началось, но результат не подтверждён. Возможен неполный файл. Проверь папку вручную; повторов и удаления нет."
+            }
+        }
         if let workflowError = error as? EngineeringAdvisoryIssue {
             switch workflowError {
             case .denied, .wrongScope: return "План больше не относится к текущему проекту или сеансу."

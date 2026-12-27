@@ -458,6 +458,35 @@ private struct Replica: Codable {
             .sorted { $0.updated == $1.updated ? $0.id.uuidString < $1.id.uuidString : $0.updated > $1.updated }
     }
 
+    /// One explicitly reviewed, local-only new document. Serialize against
+    /// profile writes (including project deletion/revision and permission
+    /// changes) and refuse stale replicas before opening any output file.
+    package func commitEngineeringCreate(session: EngineeringReadSession,
+                                         preview: EngineeringCreatePreview,
+                                         expectedEpoch: UUID, expectedProjectRevision: Int,
+                                         name: String, text: String,
+                                         confidential: Bool, ownerConfirmed: Bool) throws -> EngineeringCreateReceipt {
+        guard ownerConfirmed, !confidential, !networked, !busy, approval == nil,
+              preview.profileID == navigationIdentity, preview.generation == generation,
+              expectedEpoch == dialogueObservationEpoch,
+              projects(confidential: false).contains(where: {
+                  $0.id == preview.projectID && $0.revision == expectedProjectRevision
+              }) else { session.invalidateCreate(); throw EngineeringCreateIssue.stale }
+        do {
+            return try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+                guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else {
+                    throw EngineeringCreateIssue.stale
+                }
+                return try session.commitCreate(previewID: preview.id, scopeID: preview.scopeID,
+                    projectID: preview.projectID, profileID: navigationIdentity, generation: generation,
+                    name: name, text: text, ownerConfirmed: true)
+            }
+        } catch {
+            session.invalidateCreate()
+            throw error
+        }
+    }
+
     private func persist(_ candidate: Replica, committingModelBudget: Bool = false) throws {
         var copy = candidate
         // Some sync paths carry a replica copy across awaits. Never let
