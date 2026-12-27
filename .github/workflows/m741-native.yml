@@ -1,0 +1,28 @@
+name: MAIN M7.4.1 linked project audit
+on:
+  push:
+    branches: [dot/m741-linked-project-native]
+permissions:
+  contents: read
+jobs:
+  macos-audit:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 019ec780a9cf1b338aa1642c2deb5d8d6ab41a89
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pinned candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "019ec780a9cf1b338aa1642c2deb5d8d6ab41a89"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 27.2"
+          swift --version
+      - name: Privacy checks
+        run: python3 -B scripts/check_privacy.py
+      - name: Typed action, natural chat and provider regressions
+        run: scripts/test.sh --no-parallel --filter 'AgentChatCommandTests|AgentLoopTests|AgentChatTests|NaturalAgentCreationTests|OpenRouterPacketTests|OpenRouterClientTests|DailyGeminiSendTests|AgentRemotePlanProposalTests'
