@@ -27,7 +27,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.15")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.16")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()

@@ -33,6 +33,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         let binding = current.client + "\u{0}" + current.subject
         return SHA256.hash(data: Data(binding.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+    package var reviewedModelIdentity: String { selectedModel?.slug ?? "" }
     package var capabilities: Capabilities {
         let problem: Failure?
         if !loggedIn { problem = .expired }

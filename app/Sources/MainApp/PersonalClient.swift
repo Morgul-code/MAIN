@@ -170,6 +170,7 @@ struct LocalTaskNavigation {
     var canSubmit: Bool {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
+        if chat.reviewedContextDraft != nil { return chat.canSend && !confidential && !inLab && chat.attachments.isEmpty }
         if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
         if AgentRemoteChatCommand.matches(chat.draft) || AgentImageChatCommand.matches(chat.draft) || usesAgentChat(chat.draft) || AgentServiceWriteIngress.matchesCompletion(chat.draft) || AgentServiceReadRequest.parse(chat.draft) != nil || AppCapabilitiesQuery.match(chat.draft) != nil || AttentionDigest.matches(chat.draft) || AgentProjectReadIntent.matches(chat.draft) || AgentProjectReadIntent.matchesFile(chat.draft) || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
@@ -213,6 +214,16 @@ struct LocalTaskNavigation {
 
     func submit() {
         guard canSubmit else { return }
+        // A reviewed handoff is one plain message, never an action, agent
+        // command, fresh memory search, automatic route, or extraction.
+        if chat.reviewedContextDraft != nil {
+            if mode == .gemini {
+                do { let prepared = try chat.prepareGemini(); try chat.approveGemini(prepared) }
+                catch { chat.discardReviewedContext(); actionMessage = Failure.safe(error).message; return }
+            }
+            sendQuestion(.empty)
+            return
+        }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if chat.attachments.isEmpty, AttentionDigest.matches(question) {
@@ -774,6 +785,7 @@ struct LocalTaskNavigation {
     }
 
     func extractProposal() {
+        guard chat.reviewedContextDraft == nil else { return }
         guard !AgentRemoteChatCommand.matches(chat.draft), !AgentImageChatCommand.matches(chat.draft), !usesAgentChat(chat.draft), !AgentServiceWriteIngress.matchesCompletion(chat.draft), !localTaskWriteStatus(chat.draft), localTaskFollowupRequest(chat.draft) == nil, !SimpleTaskCommand.matches(chat.draft) else {
             actionMessage = "Это локальная команда MAIN; используй обычную отправку."; return
         }
@@ -847,7 +859,11 @@ struct LocalTaskNavigation {
 
     private func sendQuestion(_ context: PersonalContext) {
         let session = chat.conversationID, selected = chat.provider, space = workspace
-        guard let request = chat.send(personal: context), let sentID = chat.exchanges.last?.id else { return }
+        let reviewed = chat.reviewedContextDraft != nil
+        guard let request = chat.send(personal: context), let sentID = chat.exchanges.last?.id else {
+            if reviewed { chat.discardReviewedContext(); actionMessage = "Контекст устарел или доступ изменился. Ничего не отправлено. Подготовьте его заново." }
+            return
+        }
         Task {
             await request.value
             guard chat.conversationID == session, chat.provider === selected,
@@ -864,7 +880,7 @@ struct LocalTaskNavigation {
                 return
             }
             if completed.state == .complete, let space, workspace === space {
-                if mode != .demo && !completed.localOperation && completed.attachments.isEmpty {
+                if mode != .demo && !completed.localOperation && completed.attachments.isEmpty && completed.contextCount == 0 {
                     do {
                         if try space.autoRemember(completed.prompt, confidential: confidential) {
                             chat.markAutomaticallyRemembered(sentID)

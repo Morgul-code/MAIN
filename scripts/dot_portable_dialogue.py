@@ -67,7 +67,8 @@ import FoundationNetworking
 }
 ''')
         shutil.copyfile(TESTS/'DotCompoundDialogueTests.swift', work/'tests/DotCompoundDialogueTests.swift')
-        subprocess.run(['swift','test','--jobs','3','--filter','DotCompoundDialogueTests',*sys.argv[1:]], cwd=work, check=True)
+        shutil.copyfile(TESTS/'ReviewedContextHandoffTests.swift', work/'tests/ReviewedContextHandoffTests.swift')
+        subprocess.run(['swift','test','--jobs','3','--filter','DotCompoundDialogueTests|ReviewedContextHandoffTests',*sys.argv[1:]], cwd=work, check=True)
 
 if __name__ == '__main__':
     main()

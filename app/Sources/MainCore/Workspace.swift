@@ -1357,6 +1357,36 @@ private struct Replica: Codable {
                             grants: grants, connected: connected, now: Date())
     }
 
+    /// Read-only, exact-text handoff candidates. No account API or model
+    /// request; ordinary data must already have the exact destination grant.
+    package func reviewedContextCandidates(scope: ReviewedContextScope, query: String,
+                                            confidential: Bool, now: Date = Date()) -> [ReviewedContextCandidate] {
+        guard !confidential, !networked, !busy, approval == nil,
+              scope.profile == navigationIdentity else { return [] }
+        return ReviewedContextHandoff.candidates(records: records, owner: keys.owner,
+            queued: Set(queue.map { $0.operation.target }), grants: grants, connected: connected,
+            scope: scope, query: query, now: now)
+    }
+
+    package func prepareReviewedContext(scope: ReviewedContextScope, query: String,
+            selected: [ReviewedContextCandidate], summary: String, question: String,
+            confidential: Bool, now: Date = Date()) throws -> ReviewedContextPreview {
+        guard !confidential, !networked, !busy, approval == nil, scope.profile == navigationIdentity else {
+            throw ReviewedContextError.unavailable
+        }
+        return try ReviewedContextHandoff.prepare(scope: scope, query: query, selected: selected,
+            visible: reviewedContextCandidates(scope: scope, query: query, confidential: confidential, now: now),
+            summary: summary, question: question, generation: generation, now: now)
+    }
+
+    package func validatesReviewedContext(_ preview: ReviewedContextPreview, scope: ReviewedContextScope,
+            confidential: Bool, now: Date = Date()) -> Bool {
+        guard !confidential, !networked, !busy, approval == nil, scope.profile == navigationIdentity else { return false }
+        return ReviewedContextHandoff.stillValid(preview, scope: scope,
+            visible: reviewedContextCandidates(scope: scope, query: preview.query, confidential: confidential, now: now),
+            generation: generation, now: now)
+    }
+
     /// Confirmed local records for conversational tools. No cloud audience
     /// is needed to show the owner's data on their own Mac. Completed tasks
     /// may be reopened, but never include an unconfirmed pending version.
