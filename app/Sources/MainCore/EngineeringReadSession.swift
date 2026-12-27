@@ -654,3 +654,41 @@ private struct EngineeringReadWalker {
         root = nil
     }
 }
+
+extension EngineeringReadSession {
+    /// M8 has a separate, explicit grant for the entire displayed Python
+    /// selection. Do not silently expand that selection during a run.
+    func engineeringSnapshot(projectID: UUID, scopeID: UUID, ownerConfirmed: Bool,
+                             exactCopy: Bool = false, matching screened: [String:String]? = nil) throws -> [String: String] {
+        guard ownerConfirmed, let root, let index, index.projectID == projectID,
+              index.scopeID == scopeID, !index.truncated else { throw EngineeringReadIssue.denied }
+        let stamp = try freshCreateRoot(root)
+        var current = EngineeringReadWalker(device: root.device)
+        try current.scan(root.descriptor)
+        let entries = index.entries.filter { $0.relativePath.hasSuffix(".py") }
+        guard !current.truncated, current.omitted == index.omitted,
+              !exactCopy || (current.omitted == 0 && current.entries.count == entries.count),
+              current.entries.map(\.relativePath).sorted() == index.entries.map(\.relativePath),
+              (1...32).contains(entries.count), entries.reduce(0, { $0 + $1.byteCount }) <= 96 * 1024
+        else { throw EngineeringReadIssue.changed }
+        var result = [String:String]()
+        for entry in entries {
+            guard let identity = identities[entry.id], identity.mode & 0o7111 == 0,
+                  let parts = EngineeringReadPolicy.relativeComponents(entry.relativePath),
+                  entry.byteCount <= 12 * 1024 else { throw EngineeringReadIssue.unsafePath }
+            let bytes = try read(root: root, components: parts, expected: identity)
+            if let screened {
+                // A fresh byte-for-byte match allows reuse of the screened
+                // string. Unmatched bytes never enter the index or model.
+                guard let text = screened[entry.relativePath], Data(text.utf8) == bytes
+                else { throw EngineeringReadIssue.changed }
+                result[entry.relativePath] = text
+            } else {
+                result[entry.relativePath] = try EngineeringReadPolicy.validateText(bytes)
+            }
+        }
+        guard screened == nil || result.count == screened?.count,
+              try freshCreateRoot(root) == stamp else { throw EngineeringReadIssue.changed }
+        return result
+    }
+}
