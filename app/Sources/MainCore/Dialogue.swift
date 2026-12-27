@@ -103,6 +103,9 @@ package typealias Emit = @MainActor (String) -> Void
 // The caller owns the task. Cancellation propagates to sleep, URLSession and the response stream.
 @MainActor package protocol AIProvider: AnyObject {
     var capabilities: Capabilities { get }
+    /// Optional volatile revision of provider request controls. A different
+    /// configuration cannot reuse an already staged dispatch/review.
+    var configurationRevision: UUID? { get }
     /// A stable provider model identifier, not a localised display name.
     var reviewedModelIdentity: String { get }
     /// Optional per-credential/session isolation for a new external provider.
@@ -114,6 +117,7 @@ package typealias Emit = @MainActor (String) -> Void
 }
 
 package extension AIProvider {
+    var configurationRevision: UUID? { nil }
     var reviewedModelIdentity: String { capabilities.model }
     var isolatedSessionID: UUID? { nil }
     var isolatedArchiveAudience: String? { nil }
@@ -277,7 +281,8 @@ enum Persona {
         guard c.mode.isCloud, c.ready, let session,
               c.mode != .cloud || registration != nil else { return nil }
         return .init(profile: profile, conversation: conversationID, provider: ObjectIdentifier(provider),
-                     mode: c.mode, model: provider.reviewedModelIdentity, audience: registration, session: session)
+                     mode: c.mode, model: provider.reviewedModelIdentity, audience: registration, session: session,
+                     configurationRevision: provider.configurationRevision)
     }
 
     /// The caller's owner-reviewed closure checks the live Workspace and
@@ -802,6 +807,7 @@ enum Persona {
             }
         }
         let owner = registration, currentSession = session
+        let currentConfiguration = provider.configurationRevision
         guard provider.capabilities.mode != .cloud || owner != nil else { return nil }
         let priorCount = exchanges.count
         exchanges.removeAll { ($0.registration != nil || $0.session != nil) && ($0.registration != owner || $0.session != currentSession) }
@@ -848,7 +854,7 @@ enum Persona {
             do {
                 try Task.checkCancellation()
                 guard Self.providerRegistration(provider) == owner, Self.providerSession(provider) == currentSession,
-                      personal.permits(provider) else {
+                      personal.permits(provider), provider.configurationRevision == currentConfiguration else {
                     throw Failure.identity
                 }
                 // Provider and record grants may change during the task

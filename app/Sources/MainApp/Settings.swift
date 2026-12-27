@@ -364,6 +364,9 @@ struct ProviderSettings: View {
                             })) {
                                 ForEach(plan.models, id: \.slug) { item in Text(item.display_name).tag(item.slug) }
                             }
+                            ModelReasoningControl(main: main, compact: false)
+                            Text("Уровень применяется к обычному чату до смены модели или обновления каталога. Высокие уровни расходуют больше лимита плана; явный режим ограничен 16 384 выходными токенами, включая размышления. Плата дополнительно не включается MAIN.")
+                                .font(.caption).foregroundStyle(Theme.secondary)
                         }
                         HStack {
                             Button(plan.models.isEmpty ? "Загрузить модели" : "Обновить модели") {

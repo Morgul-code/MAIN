@@ -227,6 +227,7 @@ struct Content: View {
                 .disabled(main.locked || main.confidential)
                 .accessibilityLabel("Выбрать модель").accessibilityValue(status.model)
                 .help("Выбрать модель · " + status.model)
+            ModelReasoningControl(main: main, compact: true)
             Menu {
                 Button("Копировать весь чат") { copyText(chat.transcript) }
                     .disabled(main.locked || chat.exchanges.isEmpty)
