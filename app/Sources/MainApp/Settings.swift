@@ -26,7 +26,7 @@ struct ProviderSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Настройки").font(.title2.bold())
-                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.12")
+                    Text("MAIN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") · M6.13")
                         .font(.caption).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -85,7 +85,27 @@ struct ProviderSettings: View {
             case .openrouter:
                 OpenRouterSettingsView(provider: main.openRouter, vault: main.openRouterVault,
                                        onSessionChanged: main.openRouterSessionChanged,
-                                       allowSessionChanges: !main.chat.hasDraft)
+                                       allowSessionChanges: (!main.openRouter.hasKey && main.chat.exchanges.allSatisfy({ $0.localOperation })) ||
+                                           (!main.chat.hasDraft && main.chat.exchanges.isEmpty &&
+                                           !(main.workspace.map { main.chat.hasOpenRouterTemporaryChats(profile: $0.navigationIdentity) } ?? false)),
+                                       workspace: main.workspace,
+                                       selectModel: { id in
+                    guard let space = main.workspace, !main.locked, !main.confidential, !main.inLab else { throw Failure.denied }
+                    let result = try main.chat.switchOpenRouterModel(to: id, profile: space.navigationIdentity,
+                        confidential: false, archived: main.archive, select: { try main.openRouter.choose(id) })
+                    if !result.blocked {
+                        main.voice.stop(); main.voice.clearPreview()
+                        main.localTaskNavigation = nil; main.conversation = Conversation()
+                        space.search.clear()
+                    }
+                    return result.notice
+                }, onInitialCredential: {
+                    // There was no active provider session; retain the
+                    // unsent draft and any local-only display rows.
+                    main.voice.stop(); main.voice.clearPreview()
+                    main.localTaskNavigation = nil; main.conversation = Conversation()
+                    main.workspace?.search.clear()
+                })
                     .disabled(main.locked || main.confidential || main.inLab)
             }
             if !main.inLab && !main.confidential && main.mode != .demo {

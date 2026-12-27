@@ -64,6 +64,7 @@ struct ObservationDashboardView: View {
                         attention(page)
                         pending(page)
                     }
+                    DomainObservationsSection(space: space, confidential: confidential)
                     futureSources
                 } else {
                     if issue == nil { ProgressView("Открываем локальный журнал…") }
@@ -308,7 +309,7 @@ struct ObservationDashboardView: View {
             }
             Text("Gmail и Календарь: откройте соответствующий сервис, разрешите чтение выбранного подключения и обработайте уже загруженный кэш в блоке «Локальное наблюдение». Здесь проверяются только локальные настройки; актуальность подключения не подтверждается.")
                 .font(.caption).foregroundStyle(Theme.secondary)
-            Text("Todoist, GitHub, университет, macOS, мобильное устройство, финансы, тренировки и диалоги: пока выключены.")
+            Text("GitHub: ручной обзор публичного репозитория в отдельном экране, без фоновых обращений. Todoist, прямой доступ к LMS, macOS, мобильное устройство, финансовые сервисы, внешние фитнес-сервисы и диалоги: пока выключены.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             Text("Нет записи экрана, клавиатуры или микрофона. Нет автоматических уведомлений и действий.").font(.caption)
         }
@@ -323,6 +324,9 @@ struct ObservationDashboardView: View {
         case .scheduleConflict: "Пересечение блоков"
         case .repeatedProblem: "Повторяющаяся проблема"
         case .interpretation: "Нужна интерпретация"
+        case .localGradeBelowThreshold: "Локальный расчёт ниже заданного порога"
+        case .trainingDiaryGap: "Давно нет записи в доступном дневнике"
+        case .goalReviewDue: "Наступил срок пересмотра цели"
         }
     }
     private func acknowledge(_ ids: Set<UUID>, page: LocalObservationPage) {

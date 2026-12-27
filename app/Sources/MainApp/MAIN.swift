@@ -158,7 +158,7 @@ import MainDomain
         let now = Date()
         let temporary = id.map { target in chat.temporaryChats(profile: profile, now: now).contains { $0.id == target } } ?? false
         if let id, !temporary {
-            guard chat.provider.capabilities.ready, archive.contains(where: { $0.id == id }) else {
+            guard chat.provider.capabilities.ready, archive.contains(where: { $0.id == id && $0.canResume(with: chat) }) else {
                 actionMessage = "Этот чат недоступен или срок временного хранения истёк."
                 return
             }
@@ -527,7 +527,15 @@ import MainDomain
     private func restoreOpenRouterIfSaved() {
         guard mode == .openrouter, !inLab, !confidential, !openRouter.hasKey else { return }
         do {
-            if let key = try openRouterVault.load() { try openRouter.configure(key: key) }
+            if let key = try openRouterVault.load() {
+                try openRouter.configure(key: key)
+                do {
+                    try workspace?.attachOpenRouterSavedPreference(key: key, to: openRouter, confidential: false)
+                } catch {
+                    openRouter.requireExplicitModelSelection()
+                    notice = "Сохранённый выбор модели не восстановлен. Выбери бесплатную модель после проверки."
+                }
+            }
         } catch { notice = "Не удалось восстановить ключ OpenRouter. Открой настройки." }
     }
 

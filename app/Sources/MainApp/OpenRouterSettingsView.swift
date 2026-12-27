@@ -10,6 +10,9 @@ import MainCore
     let vault: OpenRouterKeychain
     let onSessionChanged: @MainActor () -> Void
     var allowSessionChanges = true
+    var workspace: Workspace? = nil
+    var selectModel: (@MainActor (String) throws -> String?)? = nil
+    var onInitialCredential: (@MainActor () -> Void)? = nil
     @State private var key = ""
     @State private var notice: String?
     @State private var refreshTask: Task<Void, Never>?
@@ -28,12 +31,13 @@ import MainCore
     }
 
     private var statusText: String {
+        if provider.needsExplicitModelSelection { return "Выберите бесплатную модель" }
         if provider.selectedModelUnavailable { return "Выбранная модель недоступна" }
         if provider.catalogNeedsRefresh { return "Каталог устарел — обновите список" }
         if provider.connected { return "Подключение проверено" }
         return provider.hasKey ? "Ключ введён, подключение не подтверждено" : "Нет ключа в текущем сеансе"
     }
-    private var staleOrMissing: Bool { provider.catalogNeedsRefresh || provider.selectedModelUnavailable }
+    private var staleOrMissing: Bool { provider.catalogNeedsRefresh || provider.selectedModelUnavailable || provider.needsExplicitModelSelection }
 
     var body: some View {
         // Local repaint only: elapsed freshness becomes visible even when the
@@ -60,10 +64,10 @@ import MainCore
                 Button("Загрузить сохранённый") { load() }
                 Button("Удалить локальный ключ…", role: .destructive) { removeConfirmation = true }
             }.font(.caption).disabled(!allowSessionChanges)
-            Text("Ключ хранится только в отдельной Связке ключей этого профиля. При смене ключа или модели диалог сбрасывается.")
+            Text("Ключ хранится только в отдельной Связке ключей этого профиля. Смена ключа завершает текущий сеанс; проверенные модели имеют отдельные временные чаты.")
                 .font(.caption).foregroundStyle(Theme.secondary)
             if !allowSessionChanges {
-                Text("Черновик сохранён. Можно обновить каталог и квоту; для смены ключа или модели сначала отправьте, скопируйте или очистите черновик.")
+                Text("Можно обновить каталог и сменить модель с сохранением черновика. Перед сменой ключа завершите или сохраните открытые и временные чаты.")
                     .font(.caption).foregroundStyle(Theme.warning)
             }
             Button(provider.connected ? "Обновить каталог и квоту" : "Проверить подключение, каталог и квоту") {
@@ -75,33 +79,53 @@ import MainCore
                 Text("Каталог проверен: " + checked.formatted(date: .abbreviated, time: .standard))
                     .font(.caption).foregroundStyle(Theme.secondary)
             }
-            if provider.selectedModelUnavailable {
+            if provider.needsExplicitModelSelection {
+                Text("Сохранённый выбор не подтверждён для этого ключа. Обновите каталог и выберите бесплатную модель вручную.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+            } else if provider.selectedModelUnavailable {
                 Text("Модель удалена из бесплатного каталога или больше не подтверждена как бесплатная. MAIN не отправит запрос, пока вы не выберете модель вручную.")
                     .font(.caption).foregroundStyle(Theme.warning)
             }
 
+            if provider.hasKey, !provider.selectedModelID.isEmpty, provider.models.isEmpty {
+                Text("Выбрана локально: " + provider.selectedModelID + " · ожидает проверки каталога")
+                    .font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled)
+            }
             if !provider.models.isEmpty {
                 TextField("Поиск по бесплатному каталогу", text: $modelFilter)
                     .textFieldStyle(.roundedBorder)
                 Picker("Модель", selection: Binding(
                     get: { provider.selectedModelID },
                     set: { id in
-                        guard allowSessionChanges else { return }
                         do {
                             let old = provider.selectedModelID
-                            try provider.choose(id)
-                            if old != provider.selectedModelID { onSessionChanged() }
-                            notice = "Выбрана бесплатная модель."
-                        } catch { notice = "Модель недоступна в проверенном бесплатном каталоге." }
+                            var navigationNotice: String?
+                            if let selectModel {
+                                navigationNotice = try selectModel(id)
+                            } else {
+                                guard allowSessionChanges else { return }
+                                try provider.choose(id)
+                                if old != provider.selectedModelID { onSessionChanged() }
+                            }
+                            guard provider.selectedModelID == id else {
+                                notice = navigationNotice ?? "Модель не изменена: сохраните текущий чат."; return
+                            }
+                            do {
+                                let saved = try workspace?.rememberOpenRouterModel(from: provider, confidential: false) == true
+                                notice = navigationNotice ?? (saved ? "Модель сохранена для этого ключа на Mac." : "Модель выбрана только в текущем сеансе.")
+                            } catch { notice = "Модель выбрана. Не удалось сохранить выбор на Mac." }
+                        } catch { notice = "Модель не изменена. Проверьте бесплатный каталог и сохранность текущего чата." }
                     }
                 )) {
                     if !visibleModels.contains(where: { $0.id == provider.selectedModelID }) {
-                        Text(provider.selectedModelID + " · не подтверждена").tag(provider.selectedModelID)
+                        Text(provider.selectedModelID.isEmpty ? "Выберите бесплатную модель" : provider.selectedModelID + " · не подтверждена").tag(provider.selectedModelID)
                     }
                     ForEach(visibleModels) { model in
                         Text(model.name + " · " + model.id).tag(model.id)
                     }
-                }.disabled(!allowSessionChanges || !provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
+                }.disabled((selectModel == nil && !allowSessionChanges) || !provider.connected || provider.catalogNeedsRefresh || visibleModels.isEmpty)
+                Text("Черновики разных моделей хранятся отдельно до 15 минут; при возврате к модели открывается её последний временный чат.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
                 if let model = provider.models.first(where: { $0.id == provider.selectedModelID }) {
                     Text("Контекст: " + (model.contextLength > 0 ? String(model.contextLength) + " токенов" : "не указан") +
                         " · инструменты: " + (model.supportsTools ? "указаны в каталоге" : "не подтверждены"))
@@ -123,6 +147,10 @@ import MainCore
                 Text("Учтённые токены: вход \(provider.usage.promptTokens), ответ \(provider.usage.completionTokens), всего \(provider.usage.totalTokens)")
                 Text("Запросы без сведений об использовании: \(provider.usage.unknownUsageRequests)")
                 Text("Известная стоимость по данным API: $\(NSDecimalNumber(decimal: provider.usage.reportedCostUSD).stringValue)")
+                if let report = provider.lastContextReport {
+                    Text("Последний контекст: пар \(report.includedPairs)/\(report.suppliedPairs), опущено \(report.omittedPairs) · оценка входа \(report.estimatedInputTokens) · резерв ответа \(report.reservedOutputTokens)")
+                    Text("Оценка до отправки, окно модели: \(report.catalogContextLimit).").foregroundStyle(Theme.secondary)
+                }
                 Text("Это известные данные API, а не гарантия фактического счёта или остатка квоты.")
                     .foregroundStyle(Theme.secondary)
             }.font(.caption)
@@ -222,20 +250,27 @@ import MainCore
     private func configure(save: Bool) {
         guard allowSessionChanges, !running, OpenRouterKeychain.isValidKey(key) else { return }
         let entered = key
+        let first = !provider.hasKey
         do {
             try provider.configure(key: entered)
             key = ""
-            onSessionChanged()
             if save {
                 do {
                     try vault.save(entered)
-                    notice = "Ключ сохранён только на этом Mac. Проверьте подключение."
+                    do {
+                        try workspace?.attachOpenRouterSavedPreference(key: entered, to: provider, confidential: false)
+                        notice = "Ключ сохранён только на этом Mac. Проверьте каталог."
+                    } catch {
+                        provider.requireExplicitModelSelection()
+                        notice = "Ключ сохранён, но выбор модели не восстановлен. Выберите бесплатную модель после проверки."
+                    }
                 } catch {
                     notice = "Ключ принят только в текущем сеансе. Не удалось обновить сохранённый ключ."
                 }
             } else {
                 notice = "Ключ принят только в текущем сеансе. Сохранённая копия не менялась."
             }
+            credentialChanged(initial: first)
         } catch {
             notice = "Не удалось принять ключ. Проверьте формат."
         }
@@ -243,14 +278,21 @@ import MainCore
 
     private func load() {
         guard allowSessionChanges, !running else { return }
+        let first = !provider.hasKey
         do {
             guard let saved = try vault.load() else {
                 notice = "Нет сохранённого ключа для этого профиля."; return
             }
             try provider.configure(key: saved)
             key = ""
-            onSessionChanged()
-            notice = "Ключ загружен из Связки. Проверьте подключение."
+            do {
+                try workspace?.attachOpenRouterSavedPreference(key: saved, to: provider, confidential: false)
+                notice = "Ключ загружен. Сохранённый выбор требует проверки бесплатного каталога."
+            } catch {
+                provider.requireExplicitModelSelection()
+                notice = "Ключ загружен, но сохранённый выбор не восстановлен. Выберите бесплатную модель после проверки."
+            }
+            credentialChanged(initial: first)
         } catch {
             notice = "Не удалось загрузить сохранённый ключ. Проверьте доступ к Связке ключей."
         }
@@ -258,15 +300,26 @@ import MainCore
 
     private func erase() {
         guard allowSessionChanges, !running else { return }
+        let first = !provider.hasKey
         key = ""
         provider.clear()
-        onSessionChanged()
+        credentialChanged(initial: first)
         do {
             try vault.erase()
-            notice = "Ключ удалён из сеанса и Связки этого профиля."
+            do {
+                try workspace?.clearOpenRouterModelPreference(confidential: false)
+                notice = "Ключ и сохранённый выбор удалены из этого профиля."
+            } catch {
+                notice = "Ключ удалён. Недоступный выбор не удалось очистить; для нового ключа потребуется выбор вручную."
+            }
         } catch {
             notice = "Ключ очищен в сеансе, но удаление из Связки не подтверждено. Повторите удаление."
         }
+    }
+
+    private func credentialChanged(initial: Bool) {
+        if initial, let onInitialCredential { onInitialCredential() }
+        else { onSessionChanged() }
     }
 
     private func refresh() {
@@ -278,8 +331,12 @@ import MainCore
             do {
                 try await provider.refreshCatalog()
                 guard !Task.isCancelled, provider.sessionID == session else { return }
-                notice = provider.selectedModelUnavailable ? "Каталог обновлён. Выбранная модель недоступна; диалог сохранён." : provider.connected ? "Подключение, квота и бесплатный каталог проверены." :
+                notice = provider.selectedModelUnavailable ? "Каталог обновлён. Выберите доступную бесплатную модель; диалог сохранён." : provider.connected ? "Подключение, квота и бесплатный каталог проверены." :
                     "Подключение не подтверждено."
+                if provider.capabilities.ready {
+                    do { _ = try workspace?.rememberOpenRouterModel(from: provider, confidential: false) }
+                    catch { notice = "Каталог проверен, но выбор не удалось сохранить на Mac." }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 notice = "Проверка не завершилась. Автоматического платного повтора нет."

@@ -2,6 +2,7 @@ import Foundation
 
 package enum AttentionReason: String, Codable, CaseIterable, Sendable {
     case urgent, deadlineNear, overdue, important, goal, scheduleConflict, repeatedProblem, interpretation
+    case localGradeBelowThreshold, trainingDiaryGap, goalReviewDue
 }
 package enum AttentionLevel: Int, Codable, Sendable { case routine, digest, review, urgent }
 
@@ -41,6 +42,10 @@ package struct AttentionEngine: Sendable {
             if row.priority == .important { out.insert(.important) }
             if row.relatedGoal { out.insert(.goal) }
             if row.needsInterpretation { out.insert(.interpretation) }
+            if row.kind == .courseThresholdRisk { out.insert(.localGradeBelowThreshold) }
+            if row.kind == .trainingDiaryGap { out.insert(.trainingDiaryGap) }
+            if row.kind == .goalReview, let due = row.dueAt, due <= now { out.insert(.goalReviewDue) }
+
             if let due = row.dueAt {
                 if due <= now { out.insert(.overdue) }
                 else if due.timeIntervalSince(now) <= 86_400 { out.insert(.deadlineNear) }
@@ -100,7 +105,8 @@ package struct AttentionEngine: Sendable {
             }
             let level: AttentionLevel
             if why.contains(.urgent) || why.contains(.overdue) || why.contains(.scheduleConflict) { level = .urgent }
-            else if why.contains(.deadlineNear) || why.contains(.repeatedProblem) || why.contains(.interpretation) { level = .review }
+            else if why.contains(.deadlineNear) || why.contains(.repeatedProblem) || why.contains(.interpretation) ||
+                why.contains(.localGradeBelowThreshold) || why.contains(.trainingDiaryGap) { level = .review }
             else if !why.isEmpty { level = .digest }
             else { level = .routine }
             // Deadlines/conflicts are deterministic; don't pay for a model.
