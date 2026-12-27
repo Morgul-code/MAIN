@@ -69,7 +69,8 @@ import Testing
         await #expect(throws: EngineeringIssue.denied) { try await host.run(stale, valid: valid) }
         try await fixture.run(host, valid: valid)
         #expect(host.state?.status == .verified && host.state?.runs.map(\.exitCode) == [0,1,0,0])
-        #expect(try fixture.originalMatches() && reviewer.totals.requests == 0)
+        let originalUnchanged = try fixture.originalMatches()
+        #expect(originalUnchanged && reviewer.totals.requests == 0)
         let review = try #require(host.patchReview)
         #expect(review.files == [fixture.source] && review.patch.contains("return a * b"))
         let bad = EngineeringAgentCoordinator.PatchReview(jobID: review.jobID, files: review.files,
@@ -81,7 +82,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: output.path))
         #expect(throws: EngineeringIssue.denied) { try host.export(review, ownerConfirmed: false, valid: valid) }
         try host.export(review, ownerConfirmed: true, valid: valid)
-        #expect(host.exportedFile == output && (try Data(contentsOf: output)) == Data(review.patch.utf8))
+        let publishedBytes = try Data(contentsOf: output)
+        #expect(host.exportedFile == output && publishedBytes == Data(review.patch.utf8))
         #expect(throws: EngineeringIssue.denied) { try host.export(review, ownerConfirmed: true, valid: valid) }
         #expect(try fixture.originalMatches())
     }
@@ -118,7 +120,7 @@ import Testing
         let original = try #require(host.state)
         try host.close()
         var bytes = Array(fixture.secret.utf8)
-        defer { bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        defer { bytes.withUnsafeMutableBytes { _ = $0.initializeMemory(as: UInt8.self, repeating: 0) } }
         let key = try bytes.withUnsafeBytes { try EngineeringJournalKey.derive($0, jobID: original.id) }
         do {
             let journal = try EngineeringJournal(id: original.id, key: key, create: false)
