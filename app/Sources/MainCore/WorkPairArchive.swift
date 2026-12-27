@@ -40,12 +40,7 @@ package struct WorkPairArchive: Codable, Equatable, Sendable {
                 bytes <= WorkPairArchive.sessionBytes && (!draft.isEmpty || !rows.isEmpty)
         }
         static func validRouterID(_ id: String) -> Bool {
-            (1...250).contains(id.utf8.count) && id.contains("/") &&
-                (id == "openrouter/free" || id.hasSuffix(":free")) &&
-                id.utf8.allSatisfy {
-                    (65...90).contains($0) || (97...122).contains($0) ||
-                    (48...57).contains($0) || [45, 46, 47, 58, 95].contains($0)
-                }
+            Dialogue.validOpenRouterArchiveModelID(id)
         }
     }
 

@@ -15,6 +15,14 @@ package struct OpenRouterModel: Identifiable, Equatable, Sendable {
     package let supportsTools: Bool
 }
 
+/// Encrypted Workspace preference, never authentication or a live free
+/// catalog guarantee. The proof is domain-separated and profile-scoped.
+struct OpenRouterModelPreference: Codable, Equatable, Sendable {
+    let modelID: String
+    let proof: Data
+    var valid: Bool { proof.count == 32 && OpenRouterProvider.freeModelIDShape(modelID) }
+}
+
 package struct OpenRouterUsage: Equatable, Sendable {
     package fileprivate(set) var requests = 0
     package fileprivate(set) var completed = 0
@@ -147,6 +155,8 @@ package struct OpenRouterToolDefinition: Sendable {
     private let http: any Transport
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private var key: String?
+    @ObservationIgnored private(set) var savedPreferenceScope: UUID?
+    @ObservationIgnored private(set) var savedPreferenceProof: Data?
     private var catalogDate: Date?
     @ObservationIgnored private var budgetAuthority: (any ModelBudgetAuthority)?
     @ObservationIgnored private var budgetContour: IntelligenceContour = .personal
@@ -261,6 +271,7 @@ package struct OpenRouterToolDefinition: Sendable {
     }
     package var catalogNeedsRefresh: Bool { connected && !catalogFresh }
     package var selectedModelUnavailable: Bool { connected && catalogFresh && !models.contains { $0.id == selectedModelID } }
+    package var needsExplicitModelSelection: Bool { hasKey && selectedModelID.isEmpty }
     package var quotaSnapshotOutdated: Bool {
         guard let quota = keyQuota else { return true }
         let age = clock().timeIntervalSince(quota.checkedAt)
@@ -285,18 +296,22 @@ package struct OpenRouterToolDefinition: Sendable {
     package func configure(key: String) throws {
         guard !busy else { throw Failure.busy }
         guard Self.isValidKey(key) else { throw Failure.input }
+        let previousKey = self.key
+        let previousSelection = selectedModelID
         self.key = key
+        savedPreferenceScope = nil; savedPreferenceProof = nil
         sessionID = UUID()
         connected = false
         catalogDate = nil
         models = []
-        selectedModelID = Self.freeRouter
+        selectedModelID = previousKey == nil ? Self.freeRouter : previousKey == key ? previousSelection : ""
         usage = .init()
         keyQuota = nil; metadataPhase = nil; metadataHTTPStatus = nil
         lastIssue = nil
     }
     package func clear() {
         key = nil
+        savedPreferenceScope = nil; savedPreferenceProof = nil
         sessionID = nil
         connected = false
         catalogDate = nil
@@ -306,6 +321,43 @@ package struct OpenRouterToolDefinition: Sendable {
         keyQuota = nil; metadataPhase = nil; metadataHTTPStatus = nil
         lastIssue = nil
     }
+    /// Only after the caller has actually read/saved the credential in the
+    /// profile vault. Attaches a proof to this exact configured key/session.
+    /// The catalog remains empty and no network request is performed.
+    func attachSavedPreference(key: String, proof: Data, scope: UUID,
+                               stored: OpenRouterModelPreference?) throws {
+        guard !busy, hasKey, self.key == key, !connected, models.isEmpty,
+              usage.requests == 0, proof.count == 32 else { throw Failure.identity }
+        savedPreferenceScope = scope
+        savedPreferenceProof = proof
+        if let stored {
+            if stored.valid, stored.proof == proof, Self.safeText(stored.modelID, key: key) {
+                selectedModelID = stored.modelID
+            } else {
+                selectedModelID = ""
+                lastIssue = "OpenRouter: сохранённая модель относится к другому ключу или не подтверждена. Выберите бесплатную модель."
+            }
+        }
+    }
+
+    /// Safe failure if encrypted preference was unavailable. Owner must
+    /// explicitly select a verified free route, rather than silently route.
+    package func requireExplicitModelSelection() {
+        guard hasKey, !busy, !connected, models.isEmpty else { return }
+        savedPreferenceScope = nil; savedPreferenceProof = nil
+        selectedModelID = ""
+        lastIssue = "OpenRouter: не удалось восстановить выбор. Выберите бесплатную модель."
+    }
+
+    nonisolated static func freeModelIDShape(_ id: String) -> Bool {
+        (1...250).contains(id.utf8.count) && id.contains("/") &&
+            (id == "openrouter/free" || id.hasSuffix(":free")) &&
+            id.utf8.allSatisfy {
+                (65...90).contains($0) || (97...122).contains($0) ||
+                (48...57).contains($0) || [45, 46, 95, 47, 58].contains($0)
+            }
+    }
+
     package func choose(_ id: String) throws {
         guard !busy else { throw Failure.busy }
         guard connected, catalogFresh, models.contains(where: { $0.id == id }) else { throw Failure.unsupported }
@@ -433,7 +485,8 @@ package struct OpenRouterToolDefinition: Sendable {
             connected = true
             // Preserve explicit selection even when the provider removes it
             // or changes pricing. Owner must select another verified model.
-            lastIssue = selectedModelUnavailable ? "OpenRouter: выбранная модель больше не подтверждена как бесплатная. Выберите другую вручную." : nil
+            lastIssue = needsExplicitModelSelection ? "OpenRouter: выберите бесплатную модель вручную." :
+                selectedModelUnavailable ? "OpenRouter: выбранная модель больше не подтверждена как бесплатная. Выберите другую вручную." : nil
         } catch {
             if sessionID == session {
                 models = []

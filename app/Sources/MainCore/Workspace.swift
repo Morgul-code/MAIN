@@ -53,6 +53,7 @@ private struct Replica: Codable {
     var workPairArchive: WorkPairArchive?
     var localModel: String?
     var geminiModel: String?
+    var openRouterModelPreference: OpenRouterModelPreference?
     var geminiLoadSavedKey: Bool?
     // Legacy 0.x preference retained for decoding older profiles, not used by the composer.
     var geminiPreviewEverySend: Bool?
@@ -495,6 +496,41 @@ private struct Replica: Codable {
         guard !busy else { throw DomainError.pending }
         var copy = replica
         copy.preferred = mode.rawValue
+        try persist(copy)
+    }
+
+    /// Must be called after explicit Keychain save/load and provider.configure.
+    /// Only the proof is attached; no key or model query is persisted here.
+    package func attachOpenRouterSavedPreference(key: String, to provider: OpenRouterProvider,
+                                                 confidential: Bool) throws {
+        guard !confidential, !networked, !busy, approval == nil,
+              OpenRouterProvider.isValidKey(key) else { throw DomainError.forbidden }
+        let proof = WorkPairCredentialProof.makeOpenRouterPreference(key,
+            scopedKey: keys.scoped("openrouter.main-model-selection.v1"))
+        try provider.attachSavedPreference(key: key, proof: proof, scope: navigationIdentity,
+                                          stored: replica.openRouterModelPreference)
+    }
+
+    /// Session-only keys do not alter the previous saved-key preference.
+    /// A fresh verified model is required before any persistent selection.
+    @discardableResult package func rememberOpenRouterModel(from provider: OpenRouterProvider,
+                                                            confidential: Bool) throws -> Bool {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        guard let proof = provider.savedPreferenceProof, let scope = provider.savedPreferenceScope else { return false }
+        let model = OpenRouterModelPreference(modelID: provider.selectedModelID, proof: proof)
+        guard scope == navigationIdentity, provider.capabilities.ready, model.valid else { throw DomainError.forbidden }
+        if replica.openRouterModelPreference == model { return true }
+        var copy = replica
+        copy.openRouterModelPreference = model
+        try persist(copy)
+        return true
+    }
+
+    package func clearOpenRouterModelPreference(confidential: Bool) throws {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        guard replica.openRouterModelPreference != nil else { return }
+        var copy = replica
+        copy.openRouterModelPreference = nil
         try persist(copy)
     }
 
@@ -1869,7 +1905,7 @@ private struct Replica: Codable {
         var copy = replica
         let all = (copy.history ?? []).filter { $0.expires > now }
         let existing = all.first { $0.id == chat.conversationID }
-        if let existing, !history(for: chat, confidential: confidential, now: now).contains(where: { $0.id == existing.id }) {
+        if let existing, !history(for: chat, confidential: confidential, now: now).contains(where: { $0.id == existing.id && $0.canResume(with: chat) }) {
             throw DomainError.forbidden
         }
         var entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID,

@@ -74,6 +74,38 @@ import Testing
             "data: [DONE]"
         ]
     }
+    @Test func savedModelSelectionRestoresWithoutNetworkAndRequiresFreshCatalog() async throws {
+        let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
+        let proof = Data(repeating: 8, count: 32), scope = UUID()
+        let stored = OpenRouterModelPreference(modelID: chosen, proof: proof)
+        try provider.configure(key: key)
+        #expect(throws: Failure.identity) {
+            try provider.attachSavedPreference(key: "another-fixture-key", proof: proof, scope: scope, stored: stored)
+        }
+        try provider.attachSavedPreference(key: key, proof: proof, scope: scope, stored: stored)
+        #expect(provider.selectedModelID == chosen && provider.savedPreferenceScope == scope)
+        #expect(!provider.capabilities.ready && mock.requests.isEmpty)
+        try mock.enqueue(["data": [:]])
+        try mock.enqueue(["data": [entry("openrouter/free")]])
+        try await provider.refreshCatalog()
+        #expect(provider.selectedModelID == chosen && provider.selectedModelUnavailable && !provider.capabilities.ready)
+        #expect(mock.requests.count == 2 && provider.usage.requests == 0)
+        try provider.choose("openrouter/free")
+        #expect(provider.capabilities.ready)
+        try provider.configure(key: "another-fixture-key")
+        #expect(provider.needsExplicitModelSelection && provider.savedPreferenceProof == nil && !provider.capabilities.ready)
+        try provider.attachSavedPreference(key: "another-fixture-key", proof: Data(repeating: 9, count: 32), scope: UUID(), stored: stored)
+        try mock.enqueue(["data": [:]])
+        try mock.enqueue(["data": [entry("openrouter/free"),entry(chosen)]])
+        try await provider.refreshCatalog()
+        #expect(provider.needsExplicitModelSelection && !provider.capabilities.ready && provider.selectedModelID.isEmpty)
+        #expect(mock.requests.count == 4 && provider.usage.requests == 0)
+        try provider.choose(chosen)
+        #expect(provider.capabilities.ready && !provider.needsExplicitModelSelection)
+        provider.clear()
+        #expect(provider.savedPreferenceScope == nil && provider.savedPreferenceProof == nil && !provider.hasKey)
+    }
+
     @Test func keyQuotaUsesOnlyTypedProviderSnapshotWithoutInferenceOrBudget() async throws {
         let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
         let budget = OpenRouterBudgetFixture()
