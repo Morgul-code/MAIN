@@ -131,7 +131,7 @@ import Observation
 
     package func proposeAgentOrderedPlan(_ goal: String, valid: @escaping @MainActor () -> Bool) async throws -> String {
         guard valid(), let input = AgentMissionModelContract.input(goal: goal, context: []) else { throw Failure.denied }
-        return try await structuredCandidate(input, instructions: AgentOrderedPlan.modelInstructions,
+        return try await structuredCandidate(input, instructions: AgentOrderedPlan.modelInstructions + AgentOrderedPlan.linkedProjectInstruction(goal),
                                              schema: AgentOrderedPlan.modelSchema, module: .planning,
                                              maxTokens: 900, valid: valid)
     }

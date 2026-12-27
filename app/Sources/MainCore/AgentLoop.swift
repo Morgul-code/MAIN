@@ -773,6 +773,18 @@ package struct AgentLoopEnvironment {
 /// No implicit consent, model inference, connector or shell.
 package struct AgentOrderedPlan: Sendable {
     package let actions: [AgentLoopAction]
+    package let linkedProjectTitle: String?
+    private init(actions: [AgentLoopAction], linkedProjectTitle: String? = nil) {
+        self.actions = actions; self.linkedProjectTitle = linkedProjectTitle
+    }
+    package static func requiresLinkedProjectSteps(_ goal: String) -> Bool {
+        let project = goal.range(of: #"(?i)^\s*(?:(?:мэйн|майн|main|пожалуйста)[, ]+|можешь[ ]+)*(?:создай|добавь|заведи|организуй)\s+(?:(?:мне|новый)\s+){0,2}проект\b"#, options: .regularExpression) != nil
+        let breakdown = goal.range(of: #"(?i)\b(?:и|затем|потом)\s+(?:(?:разбей|распланируй|распиши|составь|придумай|предложи)\b[^\n]{0,160}\b(?:задач\w*|шаг\w*|план)|(?:создай|добавь|запиши)\s+(?:мне\s+)?(?:(?:в него|к нему|для него)\s+)?(?:несколько\s+|список\s+|набор\s+)?задач(?:и)?\b)"#, options: .regularExpression) != nil
+        return project && breakdown
+    }
+    package static func linkedProjectInstruction(_ goal: String) -> String {
+        requiresLinkedProjectSteps(goal) ? "\nЗапрошен новый проект с его собственными шагами. Первым действием обязательно create_project; далее только add_project_step с тем же точным названием проекта. Отдельные create_task запрещены для этой цели." : ""
+    }
     package static func matches(_ goal: String) -> Bool {
         goal.lowercased().hasPrefix("пакет:") || goal.lowercased() == "продолжить пакет"
     }
@@ -912,6 +924,18 @@ package struct AgentOrderedPlan: Sendable {
         guard offset == bytes.count, (2...6).contains(actions.count) else { throw AgentLoopIssue.invalidAction }
         _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: Set(actions.map(\.tool)),
                                  maxSteps: actions.count, orderedActions: actions)
+        if requiresLinkedProjectSteps(goal) {
+            guard case .createProject(let title) = actions[0], actions.dropFirst().allSatisfy({
+                if case .addProjectStep(let linked, _) = $0 { return linked == title }
+                return false
+            }) else { throw AgentLoopIssue.invalidAction }
+            let quoted = try NSRegularExpression(pattern: #"(?i)\bпроект\s+(?:«([^«»\n]{2,80})»|"([^"\n]{2,80})")"#)
+            if let match = quoted.firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)),
+               let range = [1, 2].compactMap({ Range(match.range(at: $0), in: goal) }).first {
+                guard title == String(goal[range]) else { throw AgentLoopIssue.invalidAction }
+            }
+            return .init(actions: actions, linkedProjectTitle: title)
+        }
         return .init(actions: actions)
     }
 

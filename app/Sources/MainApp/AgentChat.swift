@@ -14,6 +14,8 @@ struct AgentOrderedCheckpoint {
     let fromModel: Bool
     let fromCloud: Bool
     let cloudName: String?
+    let linkedProjectTitle: String?
+    let linkedProjectID: UUID?
     let registration: String?
     let authorizationSession: UUID?
     let goal: String
@@ -120,7 +122,7 @@ extension Client {
             return
         }
         chat.draft = ""
-        let description = AgentOrderedPlan.remotePacketInstructions +
+        let description = AgentOrderedPlan.remotePacketInstructions + AgentOrderedPlan.linkedProjectInstruction(preview.goal) +
             "\nВызови main_plan ровно один раз; передай массив JSON как строку plan_json. Не вызывай иных инструментов."
         let tool = OpenRouterToolDefinition(name: "main_plan", description: description, parameters: AgentOrderedPlan.remotePacketSchema)
         agentChatStatus = preview.providerName + " · одно предложение пакета"
@@ -156,7 +158,8 @@ extension Client {
                 startAgentChat(command, preparedPlan: proposed, preparedByCloud: true, preparedCloudName: preview.providerName)
             } catch {
                 guard current() else { return }
-                chat.localReply(command.goal, preview.providerName + " не подготовил допустимый пакет. Ничего не записано; автоматического повтора и подмены модели нет. " + Failure.safe(error).message)
+                let linkedHint = AgentOrderedPlan.requiresLinkedProjectSteps(preview.goal) ? " Для нового проекта принимается только один проект и его собственные шаги, не отдельные задачи." : ""
+                chat.localReply(command.goal, preview.providerName + " не подготовил допустимый пакет. Ничего не записано; автоматического повтора нет. Подмены модели нет. " + Failure.safe(error).message + linkedHint)
             }
         }
     }
@@ -206,7 +209,8 @@ extension Client {
                 startAgentChat(command, preparedPlan: proposed)
             } catch {
                 guard current() else { return }
-                chat.localReply(command.goal, "Локальная модель не подготовила допустимый пакет из 2–6 шагов. Ничего не записано, облако не использовалось. Уточни цель или составь точный пакет вручную.")
+                let linkedHint = AgentOrderedPlan.requiresLinkedProjectSteps(goal) ? " Для нового проекта нужны его собственные шаги, а не отдельные задачи." : ""
+                chat.localReply(command.goal, "Локальная модель не подготовила допустимый пакет из 2–6 шагов. Ничего не записано, облако не использовалось. Уточни цель или составь точный пакет вручную." + linkedHint)
             }
         }
     }
@@ -285,6 +289,8 @@ extension Client {
         var plannedByModel = preparedPlan != nil && preparedByModel
         var plannedByCloud = preparedByCloud
         var cloudName = preparedCloudName
+        var linkedProjectTitle = preparedPlan?.linkedProjectTitle
+        var boundProjectID: UUID?
         if resume {
             guard let checkpoint = agentOrderedCheckpoint, checkpoint.expires > Date(),
                   checkpoint.profile == profile, checkpoint.dialogue == chatID,
@@ -302,6 +308,8 @@ extension Client {
             plannedByModel = checkpoint.fromModel
             plannedByCloud = checkpoint.fromCloud
             cloudName = checkpoint.cloudName
+            linkedProjectTitle = checkpoint.linkedProjectTitle
+            boundProjectID = checkpoint.linkedProjectID
         } else if let preparedPlan {
             ordered = preparedPlan.actions
         } else if isOrdered {
@@ -317,6 +325,7 @@ extension Client {
         agentOrderedCheckpoint = nil
         if isOrdered { agentChatContinuation = nil }
         let orderedActions = ordered, orderedSource = orderedGoal, completedBefore = previouslyCompleted, orderedFromModel = plannedByModel, orderedFromCloud = plannedByCloud, orderedCloudName = cloudName ?? "OpenRouter"
+        let linkedTitle = linkedProjectTitle, initialLinkedID = boundProjectID
         let selectedSession = chat.session, selectedModelID = chat.provider.reviewedModelIdentity, selectedRegistration = packetRegistration(), orderedStartingGeneration = space.generation, selectedAuthorizationSession = orderedFromCloud ? packetAuthorizationSession() : nil
 
         let previousGoal = orderedActions == nil && followsAgentChat(ownerGoal) ? agentChatContinuation?.sourceGoal : nil
@@ -464,6 +473,7 @@ extension Client {
             let planningDay = Date()
             var existing: (AgentLoopKey, Workspace.AgentExistingReview)?
             var mutatedTaskIDs = Set<UUID>()
+            var linkedID = initialLinkedID
             var existingIssue: String?
             var expectedOrderedGeneration = orderedStartingGeneration
             let adapter = AgentServiceReadAdapter(main: self, space: space, agentChat: true)
@@ -567,7 +577,13 @@ extension Client {
                 case .completeTask, .renameTask, .addProjectStep, .completeProjectStep, .setTaskPriority, .setTaskDeadline:
                     guard (writeLocal || (exactEdit && [.setTaskPriority, .setTaskDeadline].contains(step.action.tool))), let action = existingAction(step.action) else { return .denied }
                     let snapshot = try space.resolveAgentExistingAction(action, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
-                    let choices = snapshot.resolution.candidates.filter { $0.selection.target != .task || !mutatedTaskIDs.contains($0.id) }
+                    let choices = snapshot.resolution.candidates.filter { candidate in
+                        if linkedTitle != nil {
+                            guard case .addProjectStep = step.action, let linkedID else { return false }
+                            return candidate.selection.target == .project && candidate.id == linkedID
+                        }
+                        return candidate.selection.target != .task || !mutatedTaskIDs.contains(candidate.id)
+                    }
                     guard choices.contains(where: { $0.status == .selectable }) else {
                         let reason = choices.compactMap { $0.status.explanation }.first ?? snapshot.resolution.explanation
                         existingIssue = reason
@@ -684,6 +700,7 @@ extension Client {
                         return .committed(.init(key: step.key, tool: step.action.tool, target: receipt.target, operation: receipt.operation, title: title))
                     case .projectStep(let projectID, let revision, let stepID, let actual):
                         guard case .addProjectStep(_, let intended) = step.action, intended == actual,
+                              linkedTitle == nil || projectID == linkedID,
                               space.projects(confidential: false).contains(where: { $0.id == projectID && $0.revision == revision && $0.steps.contains(where: { $0.id == stepID && $0.title == actual }) }) else { return .uncertain }
                         expectedOrderedGeneration = space.generation
                         return .committed(.init(key: step.key, tool: .addProjectStep, target: stepID, operation: stepID, title: title))
@@ -709,6 +726,10 @@ extension Client {
                         guard outcome.projectCreated, let id = outcome.projectID,
                               space.projects(confidential: false).contains(where: { $0.id == id && $0.title == title })
                         else { return .uncertain }
+                        if let linkedTitle {
+                            guard title == linkedTitle, linkedID == nil else { return .uncertain }
+                            linkedID = id
+                        }
                         expectedOrderedGeneration = space.generation
                         return .committed(.init(key: step.key, tool: .createProject, target: id, operation: nil, title: title))
                     }
@@ -735,7 +756,7 @@ extension Client {
             chat.localReply(ownerGoal, "Локальный агент · " + (orderedActions != nil ? (orderedFromModel ? (orderedFromCloud ? "пакет с предложением " + orderedCloudName : "пакет с локальным планом модели") : "точный пакет без модели") : exactEdit ? "точная команда без модели" : selected.title) + "\n\n" + reply + totalNotice + packetNotice +
                             finalBoundary)
             if let suffix, let exchange = chat.exchanges.last?.id {
-                agentOrderedCheckpoint = .init(remaining: suffix, fromModel: orderedFromModel, fromCloud: orderedFromCloud, cloudName: orderedFromCloud ? orderedCloudName : nil, registration: selectedRegistration, authorizationSession: selectedAuthorizationSession, goal: orderedSource,
+                agentOrderedCheckpoint = .init(remaining: suffix, fromModel: orderedFromModel, fromCloud: orderedFromCloud, cloudName: orderedFromCloud ? orderedCloudName : nil, linkedProjectTitle: linkedTitle, linkedProjectID: linkedID, registration: selectedRegistration, authorizationSession: selectedAuthorizationSession, goal: orderedSource,
                     completed: completedBefore + result.receipts.count, profile: profile, dialogue: chatID,
                     provider: selectedChat, session: selectedSession, model: selectedModelID, generation: space.generation,
                     grants: startingGrants, lastExchange: exchange, expires: Date().addingTimeInterval(900))

@@ -60,7 +60,7 @@ private actor NaturalAgentOfflineServer: ServerConnection {
         return space
     }
     private func modelResult() throws -> String {
-        let plan = #"[{"tool":"create_project","title":"Синтетическая керамика"},{"tool":"create_task","title":"Синтетический эскиз"}]"#
+        let plan = #"[{"tool":"create_project","title":"Синтетическая керамика"},{"tool":"add_project_step","title":"Синтетическая керамика","value":"Синтетический эскиз"}]"#
         return String(decoding: try JSONEncoder().encode(["plan_json": plan]), as: UTF8.self)
     }
 
@@ -77,6 +77,44 @@ private actor NaturalAgentOfflineServer: ServerConnection {
         main.agentChatReview.resolve(true, expected: second.key)
         await work.value
         #expect(main.agentChatTask == nil)
+    }
+
+    private func reviewLinked(_ main: Client, space: Workspace, resume: Bool) async throws {
+        try await wait { main.agentChatReview.pending != nil }
+        let first = try #require(main.agentChatReview.pending)
+        #expect(first.action == .createProject(title: "Синтетическая керамика"))
+        let work = try #require(main.agentChatTask)
+        defer { work.cancel(); main.agentChatReview.resolve(false); main.agentExistingReview.resolve(nil) }
+        main.agentChatReview.resolve(true, expected: first.key)
+        try await wait { main.agentExistingReview.step != nil }
+        let step = try #require(main.agentExistingReview.step)
+        #expect(step.action == .addProjectStep(projectTitle: "Синтетическая керамика", stepTitle: "Синтетический эскиз"))
+        let project = try #require(space.projects(confidential: false).first { $0.title == "Синтетическая керамика" })
+        #expect(main.agentExistingReview.candidates.map(\.id) == [project.id])
+        #expect(project.steps.isEmpty)
+        if resume {
+            main.agentExistingReview.resolve(nil, expected: step.key)
+            await work.value
+            #expect(main.agentOrderedCheckpoint?.linkedProjectID == project.id)
+            main.chat.draft = "Автопилот: продолжить пакет"
+            main.submit()
+            let next = try #require(main.agentChatTask)
+            defer { next.cancel(); main.agentExistingReview.resolve(nil) }
+            try await wait { main.agentExistingReview.step != nil }
+            let pending = try #require(main.agentExistingReview.step)
+            let selected = try #require(main.agentExistingReview.candidates.first)
+            #expect(selected.id == project.id && pending.action == step.action)
+            main.agentExistingReview.resolve(selected.selection, expected: pending.key)
+            await next.value
+        } else {
+            let selected = try #require(main.agentExistingReview.candidates.first)
+            main.agentExistingReview.resolve(selected.selection, expected: step.key)
+            await work.value
+        }
+        let created = try #require(space.projects(confidential: false).first { $0.id == project.id })
+        #expect(created.steps.count == 1 && created.steps.first?.title == "Синтетический эскиз")
+        #expect(main.agentOrderedCheckpoint == nil && main.agentChatTask == nil)
+        #expect(main.chat.exchanges.last?.answer.contains("Всего подтверждено в пакете: 2") == true)
     }
 
     @Test func exactNaturalProjectAndTaskStayLocalEvenWithoutCloudConsent() async throws {
@@ -130,13 +168,12 @@ private actor NaturalAgentOfflineServer: ServerConnection {
         let preview = try #require(main.agentOrderedRemotePreview)
         main.approveRemoteOrderedPacket(preview)
         defer { main.agentChatTask?.cancel(); main.agentChatReview.resolve(false) }
-        try await reviewTwo(main)
-        #expect(http.requests.count == 1 && space.records.count == 2)
+        try await reviewLinked(main, space: space, resume: true)
+        #expect(http.requests.count == 1 && space.records.count == 1)
         let body = try #require(http.requests.first?.httpBody)
         let payload = String(decoding: body, as: UTF8.self)
         #expect(!payload.contains(hidden.text) && payload.contains("plan_json"))
         #expect(main.chat.exchanges.last?.answer.contains("Gemini получил только отдельно подтверждённую цель") == true)
-        #expect(space.records.contains { $0.current?.isTask == true && $0.current?.source.contains("предложение модели") == true })
     }
 
     @Test func ordinaryChatGPTProjectPlanUsesRegisteredProviderAndRejectsStaleCatalog() async throws {
@@ -160,8 +197,8 @@ private actor NaturalAgentOfflineServer: ServerConnection {
         let preview = try #require(main.agentOrderedRemotePreview)
         main.approveRemoteOrderedPacket(preview)
         defer { main.agentChatTask?.cancel(); main.agentChatReview.resolve(false) }
-        try await reviewTwo(main)
-        #expect(http.requests.count == 3 && space.records.count == 1)
+        try await reviewLinked(main, space: space, resume: false)
+        #expect(http.requests.count == 3 && space.records.isEmpty)
         let data = try #require(http.requests.last?.httpBody)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let expected = String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)
@@ -170,5 +207,25 @@ private actor NaturalAgentOfflineServer: ServerConnection {
         let format = (json["text"] as? [String:Any])?["format"] as? [String:Any]
         #expect(format?["strict"] as? Bool == true)
         #expect(main.chat.exchanges.last?.answer.contains("ChatGPT получил только отдельно подтверждённую цель") == true)
+    }
+    @Test func unlinkedProposalIsRejectedBeforeAnyWriteOrReview() async throws {
+        let http = NaturalGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: http))
+        let main = Client(gemini: provider)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-natural-unlinked-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, root: root)
+        try provider.configure(key: "fixture-" + UUID().uuidString); provider.allowFree(true); main.chat.reset(to: provider)
+        let wrong = #"[{"tool":"create_project","title":"Синтетическая керамика"},{"tool":"create_task","title":"Синтетический эскиз"}]"#
+        http.resultText = String(decoding: try JSONEncoder().encode(["plan_json": wrong]), as: UTF8.self)
+        main.chat.draft = "Создай проект Синтетическая керамика и разбей его на задачи"
+        main.submit()
+        let preview = try #require(main.agentOrderedRemotePreview)
+        main.approveRemoteOrderedPacket(preview)
+        let work = try #require(main.agentChatTask)
+        defer { work.cancel(); main.agentChatReview.resolve(false); main.agentExistingReview.resolve(nil) }
+        await work.value
+        #expect(http.requests.count == 1 && main.agentChatTask == nil && main.agentChatReview.pending == nil)
+        #expect(main.agentExistingReview.step == nil && space.records.isEmpty && space.projects(confidential: false).isEmpty)
+        #expect(main.chat.exchanges.last?.answer.contains("не отдельные задачи") == true)
     }
 }

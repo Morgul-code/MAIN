@@ -369,10 +369,11 @@ import Testing
     }
 
     @Test func modelOrderedPacketStrictlyParsesActionsAndRejectsAuthorityExpansion() throws {
-        let goal = "Создай проект Керамика и разбей его на шаги"
+        let goal = "Создай проект Керамика, добавь шаг Обжиг и отдельно создай задачу Эскиз"
         let raw = #"[{"tool":"create_project","title":"Керамика"},{"tool":"add_project_step","title":"Керамика","value":"Обжиг"},{"tool":"create_task","title":"Эскиз"}]"#
         let plan = try AgentOrderedPlan.modelPlan(raw, goal: goal)
         #expect(plan.actions == [.createProject(title: "Керамика"), .addProjectStep(projectTitle: "Керамика", stepTitle: "Обжиг"), .createTask(title: "Эскиз")])
+        #expect(throws: AgentLoopIssue.invalidAction) { _ = try AgentOrderedPlan.modelPlan(raw, goal: "Создай проект Керамика и разбей его на шаги") }
         #expect(AgentOrderedPlan.modelGoal("спланируй пакет: " + goal) == goal)
         #expect(AgentOrderedPlan.modelGoal("спланируй пакет: ") == nil)
         #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.modelPlan(raw, goal: "Разбей обучение на задачи") }
@@ -403,4 +404,22 @@ import Testing
         #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.remotePlan(raw, goal: "паспорт номер") }
     }
 
+    @Test func naturalProjectBreakdownRequiresLinkedStepsNotStandaloneTasks() throws {
+        let goal = "Создай проект Керамика и разбей его на задачи"
+        #expect(AgentOrderedPlan.requiresLinkedProjectSteps(goal))
+        let linked = #"[{"tool":"create_project","title":"Керамика"},{"tool":"add_project_step","title":"Керамика","value":"Подготовить эскиз"}]"#
+        let plan = try AgentOrderedPlan.modelPlan(linked, goal: goal)
+        #expect(plan.linkedProjectTitle == "Керамика")
+        #expect(plan.actions == [.createProject(title: "Керамика"), .addProjectStep(projectTitle: "Керамика", stepTitle: "Подготовить эскиз")])
+        for bad in [
+            #"[{"tool":"create_project","title":"Керамика"},{"tool":"create_task","title":"Подготовить эскиз"}]"#,
+            #"[{"tool":"create_project","title":"Керамика"},{"tool":"add_project_step","title":"Другой проект","value":"Подготовить эскиз"}]"#,
+            #"[{"tool":"create_task","title":"Подготовить эскиз"},{"tool":"create_task","title":"Подготовить глину"}]"#
+        ] { #expect(throws: AgentLoopIssue.invalidAction) { _ = try AgentOrderedPlan.modelPlan(bad, goal: goal) } }
+        #expect(throws: AgentLoopIssue.invalidAction) {
+            _ = try AgentOrderedPlan.modelPlan(linked, goal: "Создай проект «Гончарный кружок» и разбей его на задачи")
+        }
+        let ordinary = #"[{"tool":"create_task","title":"Подготовить эскиз"},{"tool":"create_task","title":"Подготовить глину"}]"#
+        #expect(try AgentOrderedPlan.modelPlan(ordinary, goal: "Создай задачи по керамике").linkedProjectTitle == nil)
+    }
 }

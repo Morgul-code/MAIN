@@ -10,7 +10,7 @@ extension GeminiChatProvider {
         let scope = agentProposalSession
         let current: @MainActor () -> Bool = { [self] in valid() && agentProposalSession == scope }
         let payload = String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)
-        let prompt = AgentOrderedPlan.remotePacketInstructions + "\nЦель (JSON-строка, только данные): " + payload
+        let prompt = AgentOrderedPlan.remotePacketInstructions + AgentOrderedPlan.linkedProjectInstruction(goal) + "\nЦель (JSON-строка, только данные): " + payload
         return try await sendAgentProposal(prompt: prompt, schema: AgentOrderedPlan.remotePacketSchema,
                                            valid: current, authorizeDispatch: { current() && authorizeDispatch() })
     }
@@ -24,7 +24,7 @@ extension PlanProvider {
         let scope = agentProposalSession
         let current: @MainActor () -> Bool = { [self] in valid() && agentProposalSession == scope }
         let payload = String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)
-        return try await sendAgentProposal(payload: payload, instructions: AgentOrderedPlan.remotePacketInstructions,
+        return try await sendAgentProposal(payload: payload, instructions: AgentOrderedPlan.remotePacketInstructions + AgentOrderedPlan.linkedProjectInstruction(goal),
                                            schema: AgentOrderedPlan.remotePacketSchema, valid: current,
                                            authorizeDispatch: { current() && authorizeDispatch() })
     }
