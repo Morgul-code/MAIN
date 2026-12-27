@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m7-ux-native]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Exact candidate
+        run: git checkout --detach 682da499968f13558f932e432da6da23238a9fa3
       - name: Toolchain
         id: toolchain
         run: |
@@ -39,6 +41,13 @@ jobs:
       - name: Synthetic app restart check
         if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
         run: scripts/check_restart.sh
+      - name: Native UX module screenshot and navigation smoke
+        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          MAIN.app/Contents/MacOS/MAIN --ux-audit --modules
+          find artifacts/m5 -name 'modules-*.png' -print
+          test "$(find artifacts/m5 -name 'modules-*.png' | wc -l | tr -d ' ')" = 24
       - name: Synthetic M4.2 attachment and archive smoke
         if: ${{ github.ref_name == 'dot/m3-m4-integration' && !cancelled() && steps.candidate_build.outcome == 'success' }}
         timeout-minutes: 3
