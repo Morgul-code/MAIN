@@ -9,8 +9,9 @@ package struct MemoryImportCandidate: Identifiable, Equatable, Sendable {
     package let observed: Date
     package let source: String
     package let conversation: String?
+    package let evidence: String?
 
-    fileprivate init(_ draft: Draft, source: String, conversation: String?, id: UUID = UUID()) {
+    fileprivate init(_ draft: Draft, source: String, conversation: String?, evidence: String? = nil, id: UUID = UUID()) {
         self.id = id
         text = draft.text
         category = draft.category
@@ -18,6 +19,7 @@ package struct MemoryImportCandidate: Identifiable, Equatable, Sendable {
         observed = draft.observed
         self.source = source
         self.conversation = conversation
+        self.evidence = evidence
     }
 
     var draft: Draft {
@@ -87,6 +89,49 @@ package enum MemoryImport {
             }
         }
         return finish(entries, examined: examined, skipped: skipped)
+    }
+
+    /// Local analyzer output is still untrusted. Facts start unselected and
+    /// retain the original quoted evidence for owner review. Never execute it.
+    package static func file(_ data: Data, now: Date = Date()) throws -> MemoryImportPreview {
+        guard data.count <= byteLimit else { throw DomainError.limit }
+        let first = data.first { ![9, 10, 13, 32].contains($0) }
+        if first == 123 { return try analysis(data, now: now) }
+        return try conversations(data, now: now)
+    }
+
+    package static func analysis(_ data: Data, now: Date = Date()) throws -> MemoryImportPreview {
+        guard data.count <= 2 * 1024 * 1024,
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(root.keys) == ["format", "candidates"],
+              root["format"] as? String == "main-memory-analysis-v1",
+              let rows = root["candidates"] as? [[String: Any]],
+              rows.count <= candidateLimit else { throw DomainError.invalid }
+        var entries: [MemoryImportCandidate] = []
+        var skipped = 0
+        for row in rows {
+            guard Set(row.keys) == ["id", "quote", "fact", "observed"],
+                  let identifier = row["id"] as? String,
+                  identifier.count == 20,
+                  identifier.allSatisfy({ "0123456789abcdef".contains($0) }),
+                  let fact = row["fact"] as? String, safe(fact), fact.count <= 360,
+                  let quote = row["quote"] as? String, safe(quote), quote.count <= 600,
+                  !fact.contains("?"),
+                  Intent.capture(#"^(?:создай|добавь|запиши|запомни|отправь|удали|забудь|выполни|перенеси|открой|ignore|execute|send|delete)\b"#, fact.normalized) == nil,
+                  Intent.capture(#"^(?:создай|добавь|запиши|запомни|отправь|удали|забудь|выполни|перенеси|открой|ignore|execute|send|delete)\b"#, quote.normalized) == nil,
+                  let stamp = row["observed"] as? Double,
+                  stamp.isFinite, stamp > 0, stamp <= now.timeIntervalSince1970 else {
+                skipped += 1
+                continue
+            }
+            let date = Date(timeIntervalSince1970: stamp)
+            var draft = historyDraft(fact, observed: date) ?? Draft(fact)
+            draft.text = fact
+            draft.observed = date
+            entries.append(.init(draft, source: "Импорт ChatGPT · локальная выжимка " + identifier,
+                                 conversation: nil, evidence: quote))
+        }
+        return finish(entries, examined: rows.count, skipped: skipped)
     }
 
     /// The owner may paste their saved-memory list or an edited personal summary.

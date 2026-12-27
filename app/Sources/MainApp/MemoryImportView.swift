@@ -53,7 +53,7 @@ struct MemoryImportView: View {
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
             }
-            Text("Или вставьте отредактированный список личных фактов: одна запись на строку.")
+            Text("Можно открыть исходный архив или JSON кандидатов локального анализатора. Либо вставить проверенный список фактов: по одному на строку.")
                 .font(.callout)
             TextEditor(text: $pasted)
                 .font(.body).frame(height: 80)
@@ -70,7 +70,7 @@ struct MemoryImportView: View {
             if let preview {
                 Text("Проверено: \(preview.examined) · пропущено: \(preview.skipped) · повторы: \(preview.duplicates) · сверх лимита: \(preview.beyondLimit)")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Старые сведения могут быть неактуальны. Отметьте только то, что хотите сохранить; ничего не перезаписывается.")
+                Text("Старые сведения и выжимки модели могут быть неточны. Сверьте цитату и отметьте только нужные факты; ничего не перезаписывается.")
                     .font(.callout)
                 HStack {
                     TextField("Поиск по найденным фактам", text: $filter).textFieldStyle(.roundedBorder)
@@ -121,6 +121,12 @@ struct MemoryImportView: View {
                                             Text(verbatim: entry.text).fixedSize(horizontal: false, vertical: true)
                                             Text(entry.category.rawValue + " · " + entry.observed.formatted(date: .abbreviated, time: .omitted))
                                                 .font(.caption).foregroundStyle(.secondary)
+                                            if let evidence = entry.evidence {
+                                                Text("Исходная цитата · сверьте смысл и актуальность")
+                                                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                                Text(verbatim: evidence).font(.caption).foregroundStyle(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
                                             if let title = entry.conversation {
                                                 Text(verbatim: title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                             }
@@ -186,7 +192,7 @@ struct MemoryImportView: View {
                                           total <= 2 * MemoryImport.byteLimit - piece.count else { throw DomainError.limit }
                                     data.append(piece); total += piece.count
                                 }
-                                previews.append(try MemoryImport.conversations(data))
+                                previews.append(try MemoryImport.file(data))
                             }
                             return try MemoryImport.combine(previews)
                         }
