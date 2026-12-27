@@ -608,7 +608,7 @@ private struct Replica: Codable {
         generation += 1
     }
 
-    package enum AgentChatReadScope: Equatable, Sendable { case today, tasks, projects, project(String) }
+    package enum AgentChatReadScope: Equatable, Sendable { case today, tasks, projects, project(String), projectFile(AgentProjectReadIntent.FileSelection) }
 
     /// The agent sees a limited, version-bound local projection, instead of
     /// unrestricted dayBrief or project files. A separate opt-in covers titles
@@ -646,6 +646,15 @@ private struct Replica: Codable {
                 return description + detail + (state.isEmpty ? "" : " · " + state)
             }
             lines.insert("Подтверждённые доступные задачи: " + String(eligible.count) + "; показано " + String(lines.count) + ". Не полный список всех задач.", at: 0)
+        case .projectFile(let selection):
+            guard agentLoopProjectRead else { throw DomainError.forbidden }
+            if let scoped = AgentProjectReadIntent.fileProjection(selection, projects: projects(confidential: false)) {
+                lines = scoped
+                eligibleCount = 1
+            } else {
+                lines = ["Точная импортированная копия или указанная страница недоступна."]
+                eligibleCount = 0
+            }
         case .project(let title):
             guard agentLoopProjectRead else { throw DomainError.forbidden }
             let available = projects(confidential: false)

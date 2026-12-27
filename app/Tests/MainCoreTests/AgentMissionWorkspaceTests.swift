@@ -126,8 +126,15 @@ import Testing
         #expect(try ws.agentChatRead(.project("Fixture"), confidential: false).eligibleCount == 0)
         #expect(ws.isAgentChatReadCurrent(scoped, confidential: false))
         #expect(throws: DomainError.forbidden) { _ = try ws.agentChatRead(.project("Fixture Alpha"), confidential: true) }
+        let current = try #require(ws.projects(confidential: false).first(where: { $0.id == id }))
+        try ws.editProject(id, revision: current.revision, edit: .addFile(try ProjectTextCopy(name: "README.md", text: "Synthetic body")), chat: Dialogue(LocalProvider()), confidential: false)
+        let selection = try #require(AgentProjectReadIntent.file("Покажи файл «README.md» проекта «Fixture Alpha»"))
+        let file = try ws.agentChatRead(.projectFile(selection), confidential: false)
+        #expect(file.lines.joined().contains("Synthetic body"))
+        #expect(ws.isAgentChatReadCurrent(file, confidential: false))
         try ws.setAgentLoopProjectRead(false)
         #expect(!ws.isAgentChatReadCurrent(scoped, confidential: false))
+        #expect(!ws.isAgentChatReadCurrent(file, confidential: false))
     }
 
     @Test func standingOptInCreatesProjectAndTasksTogetherWithoutAllowingOtherOperations() throws {
