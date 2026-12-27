@@ -329,3 +329,23 @@ extension LocalObservationHost {
         return events
     }
 }
+
+extension LocalObservationHost {
+    package var manualActivityScope: ObservationScope {
+        .init(source: .macActivity, id: Self.opaque("manual-activity/owner-selected/v1", key: identityKey))
+    }
+
+    package func manualActivityEvent(_ digest: WorkActivityDigest, session: UUID, capturedAt: Date) throws -> ObservationEvent {
+        guard digest.valid, ObservationEvent.validDate(capturedAt) else { throw ObservationIssue.invalid }
+        let scope = manualActivityScope
+        let subject = Self.opaque("manual-activity-subject/" + session.uuidString, key: identityKey)
+        let eventID = Self.opaque("manual-activity-digest/" + session.uuidString, key: identityKey)
+        return .init(id: eventID, scope: scope, subject: subject, kind: .activity,
+                     observedAt: capturedAt, activityDigest: digest)
+    }
+}
+
+package struct SavedManualActivityDigest: Equatable, Sendable {
+    package let digest: WorkActivityDigest
+    package let capturedAt: Date
+}

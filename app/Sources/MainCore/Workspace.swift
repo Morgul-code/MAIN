@@ -1609,6 +1609,45 @@ private struct Replica: Codable {
         try await host.service.acknowledge(ids)
     }
 
+    /// Manual work-category timer only. No OS observer, app activation
+    /// metadata or content. The explicit Save button is the only persistence
+    /// authority; the last saved aggregate replaces the previous aggregate.
+    package func manualActivityAllowed(confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil && grants.memory &&
+            !grants.blockedContext.contains(.routine)
+    }
+
+    package func savedManualActivity(confidential: Bool) async throws -> SavedManualActivityDigest? {
+        guard manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let journal = await host.service.snapshot()
+        guard generation == version, !Task.isCancelled,
+              manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        guard let entry = journal.entries.first(where: { $0.event.scope == host.manualActivityScope }),
+              let digest = entry.event.activityDigest, digest.valid else { return nil }
+        return .init(digest: digest, capturedAt: entry.event.observedAt)
+    }
+
+    package func saveManualActivity(_ digest: WorkActivityDigest, session: UUID, capturedAt: Date,
+                                    confidential: Bool, now: Date = Date()) async throws {
+        guard manualActivityAllowed(confidential: confidential), capturedAt <= now, digest.valid,
+              ObservationEvent.validDate(now) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let grant = try await host.service.enableCache(scope: host.manualActivityScope, kinds: [.activity])
+        guard generation == version, !Task.isCancelled,
+              manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        let event = try host.manualActivityEvent(digest, session: session, capturedAt: capturedAt)
+        _ = try await host.service.replaceCacheSnapshot([event], grant: grant, now: now)
+        guard generation == version, !Task.isCancelled,
+              manualActivityAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+    }
+
+    package func clearManualActivity(confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: .macActivity)
+    }
+
     /// Snapshot bound to this live Workspace, permission state and generation.
     /// No source-navigation capability or external mail is persisted.
     package struct MorningBriefingPage: Sendable {

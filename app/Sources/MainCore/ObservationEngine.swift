@@ -47,20 +47,27 @@ package struct ObservationEvent: Codable, Equatable, Identifiable, Sendable {
     package let endsAt: Date?
     package let relatedGoal: Bool
     package let needsInterpretation: Bool
+    package let activityDigest: WorkActivityDigest?
     package init(id: UUID, scope: ObservationScope, subject: UUID, kind: ObservationKind,
                  observedAt: Date, priority: ObservationPriority = .routine,
                  dueAt: Date? = nil, startsAt: Date? = nil, endsAt: Date? = nil,
-                 relatedGoal: Bool = false, needsInterpretation: Bool = false) {
+                 relatedGoal: Bool = false, needsInterpretation: Bool = false,
+                 activityDigest: WorkActivityDigest? = nil) {
         schemaVersion = 1; self.id = id; self.scope = scope; self.subject = subject
         self.kind = kind; self.observedAt = observedAt; self.priority = priority
         self.dueAt = dueAt; self.startsAt = startsAt; self.endsAt = endsAt
         self.relatedGoal = relatedGoal; self.needsInterpretation = needsInterpretation
+        self.activityDigest = activityDigest
     }
     package var valid: Bool {
         guard schemaVersion == 1, Self.validDate(observedAt),
               [dueAt, startsAt, endsAt].compactMap({ $0 }).allSatisfy(Self.validDate),
               dueAt == nil || [.deadline, .taskChanged, .courseDeadline, .goalReview, .goalStepDeadline].contains(kind),
               (startsAt == nil) == (endsAt == nil) else { return false }
+        if scope.source == .macActivity {
+            guard kind == .activity, activityDigest?.valid == true, priority == .routine, dueAt == nil,
+                  !relatedGoal, !needsInterpretation else { return false }
+        } else if activityDigest != nil { return false }
         if kind == .appointment {
             guard let start = startsAt, let end = endsAt, end > start else { return false }
         } else if startsAt != nil { return false }
@@ -183,7 +190,7 @@ package actor ObservationService {
     /// One explicitly owner-approved connection per cache source. Replacing
     /// the binding removes its previous scope and all retained metadata.
     @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
-        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
         if let current = journal.grants.first(where: { $0.scope == scope && $0.allowedKinds == kinds }) { return current }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == scope.source }
@@ -197,7 +204,7 @@ package actor ObservationService {
         return grant
     }
     package func disableCache(source: ObservationSource) throws {
-        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals].contains(source) else { throw ObservationIssue.invalid }
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(source) else { throw ObservationIssue.invalid }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == source }
         next.grants.removeAll { $0.scope.source == source }
@@ -282,7 +289,7 @@ package actor ObservationService {
     /// its first-seen timestamp and ACK even after the cache is fetched again.
     package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
         try Task.checkCancellation()
-        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals].contains(grant.scope.source),
+        guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(grant.scope.source),
               journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit,
               Set(events.map(\.id)).count == events.count,
@@ -297,7 +304,7 @@ package actor ObservationService {
                 let normalized = ObservationEvent(id: event.id, scope: event.scope, subject: event.subject,
                     kind: event.kind, observedAt: prior.event.observedAt, priority: event.priority,
                     dueAt: event.dueAt, startsAt: event.startsAt, endsAt: event.endsAt,
-                    relatedGoal: event.relatedGoal, needsInterpretation: event.needsInterpretation)
+                    relatedGoal: event.relatedGoal, needsInterpretation: event.needsInterpretation, activityDigest: event.activityDigest)
                 guard prior.event == normalized, prior.event.observedAt <= event.observedAt else { throw ObservationIssue.duplicateConflict }
                 next.entries.append(prior); duplicates += 1
             } else {
