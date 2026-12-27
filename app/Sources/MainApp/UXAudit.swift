@@ -45,6 +45,18 @@ import MainDomain
         }
     }
 
+    private final class ExaSearchFixture: PublicWebSearchTransport {
+        var requests = 0
+        func fetch(_ request: URLRequest) async throws -> PublicWebSearchReply {
+            requests += 1
+            guard request.url?.absoluteString == "https://api.exa.ai/search",
+                  request.value(forHTTPHeaderField: "x-api-key") == "fixture-exa-search-key-not-live",
+                  request.value(forHTTPHeaderField: "Authorization") == nil,
+                  request.value(forHTTPHeaderField: "X-Tavily-Access-Mode") == nil else { throw Failure.denied }
+            return .init(status: 200, body: Data(#"{"results":[{"title":"Synthetic · James Webb","url":"https://science.nasa.gov/mission/webb/","highlights":["Synthetic cached Exa result for visual audit only; source content was not fetched."]}],"costDollars":{"total":0.004}}"#.utf8))
+        }
+    }
+
     // The audit never creates a microphone capture session.
     private final class SilentInput: DictationInput {
         func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {
@@ -171,6 +183,36 @@ import MainDomain
                     .disclosureGroupStyle(FullWidthDisclosureStyle()))
                 try await shot("web-search-draft")
                 print("PASS public web search UI: one synthetic reviewed request, sources selected, draft only, no model call")
+            }
+            if CommandLine.arguments.contains("--public-web-search-exa") {
+                client.openLibrary(.integrations)
+                try await shot("exa-search-service")
+                let fixture = ExaSearchFixture()
+                let controller = PublicWebSearchController(main: client, space: space, transport: fixture)
+                controller.mode = .exaStarterKey
+                let search = PublicWebSearchView(controller: controller)
+                window.contentView = NSHostingView(rootView: search.preferredColorScheme(.dark).tint(Theme.accent))
+                window.setContentSize(NSSize(width: 660, height: 540))
+                controller.query = "NASA Webb overview"
+                try await shot("exa-search-opt-in")
+                controller.confirmedFree = true
+                let key = try PublicWebSearchCredential(key: "fixture-exa-search-key-not-live", mode: .exaStarterKey, confirmedFreeNoPayment: true)
+                controller.prepare(authorizedCredential: key)
+                guard fixture.requests == 0, controller.preview != nil, client.chat.draft.isEmpty else { throw Failure.input }
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                try await shot("exa-search-confirm")
+                await controller.perform(ownerConfirmedExactQuery: true)
+                guard fixture.requests == 1, controller.result?.sources.count == 1,
+                      controller.result?.service == .exa, controller.result?.reportedMicroDollars == 4000,
+                      controller.selected.isEmpty, client.chat.draft.isEmpty, client.chat.exchanges.isEmpty else { throw Failure.input }
+                controller.selectAll()
+                try await shot("exa-search-result")
+                guard try controller.stageInComposer(), client.chat.draft.contains("Synthetic cached Exa result"),
+                      client.chat.exchanges.isEmpty, fixture.requests == 1 else { throw Failure.input }
+                window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent)
+                    .disclosureGroupStyle(FullWidthDisclosureStyle()))
+                try await shot("exa-search-draft")
+                print("PASS Exa Lite UI: one synthetic reviewed request, cached source and cost estimate, draft only, no model call")
             }
             if CommandLine.arguments.contains("--themes") {
                 window.setContentSize(NSSize(width: 1040, height: 720))

@@ -592,7 +592,7 @@ private struct Replica: Codable {
         publicWebSearchApproval = nil
         guard !confidential, !networked, !busy, approval == nil, !publicWebSearchRunning
         else { throw PublicWebSearchIssue.unavailable }
-        guard (mode == .keyless) == (credential == nil) else { throw PublicWebSearchIssue.credential }
+        try PublicWebSearchProvider.validate(mode: mode, credential: credential)
         let usage = try publicWebSearchUsage(confidential: confidential, now: now)
         guard !usage.billingBlocked else { throw PublicWebSearchIssue.billingBlocked }
         guard usage.nextAllowed == nil else { throw PublicWebSearchIssue.quota }
@@ -634,19 +634,19 @@ private struct Replica: Codable {
             guard isCurrent() else { throw PublicWebSearchIssue.stale }
             let reply = try await transport.fetch(request)
             result = try PublicWebSearchProvider.parse(reply, query: preview.query, requestID: preview.id,
-                                                        fetchedAt: Date(), credential: credential)
+                                                        fetchedAt: Date(), credential: credential, mode: preview.mode)
         } catch {
             let issue = (error as? PublicWebSearchIssue) ?? (Task.isCancelled ? .cancelled : .offline)
             try finishPublicWebSearch(id: preview.id, credits: nil, issue: issue)
             throw issue
         }
-        try finishPublicWebSearch(id: preview.id, credits: result.reportedCredits, issue: nil)
+        try finishPublicWebSearch(id: preview.id, credits: result.reportedCredits, microDollars: result.reportedMicroDollars, issue: nil)
         if Task.isCancelled { throw PublicWebSearchIssue.cancelled }
         guard isCurrent(), !busy, approval == nil else { throw PublicWebSearchIssue.stale }
         return result
     }
 
-    private func finishPublicWebSearch(id: UUID, credits: Int?, issue: PublicWebSearchIssue?) throws {
+    private func finishPublicWebSearch(id: UUID, credits: Int?, microDollars: Int? = nil, issue: PublicWebSearchIssue?) throws {
         // Settlement must survive a different instance's permitted profile
         // change. Merge ONLY this already-reserved ticket into latest disk;
         // never adopt a stale replica, or let its writes undo the billing latch.
@@ -656,7 +656,7 @@ private struct Replica: Codable {
             var latest = try cipher.open(Replica.self, disk, context: keys.owner.uuidString)
             guard latest.format == 1, latest.canonical.owner == keys.owner, latest.personal.owner == keys.owner,
                   var ledger = latest.publicWebSearchLedger else { throw PublicWebSearchIssue.stale }
-            try ledger.settle(id: id, credits: credits, issue: issue, now: Date())
+            try ledger.settle(id: id, credits: credits, microDollars: microDollars, issue: issue, now: Date())
             latest.publicWebSearchLedger = ledger
             if wasCurrent {
                 try writeReplicaLocked(latest)
