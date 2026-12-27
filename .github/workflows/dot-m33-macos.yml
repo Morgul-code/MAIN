@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m7-appearance-native]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Exact candidate
+        run: git checkout --detach 0592c81efda3c6bf454f69827ec949b25850bcf2
       - name: Toolchain
         id: toolchain
         run: |
@@ -39,6 +41,26 @@ jobs:
       - name: Synthetic app restart check
         if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
         run: scripts/check_restart.sh
+      - name: Portable palette contrast (exact Swift source)
+        run: python3 -B scripts/dot_portable_theme.py
+      - name: Native palette screenshot and draft continuity smoke
+        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          MAIN.app/Contents/MacOS/MAIN --ux-audit --themes --modules
+          find artifacts/m5 -name 'palette-*.png' -print
+          test "$(find artifacts/m5 -name 'palette-*.png' | wc -l | tr -d ' ')" = 8
+          test "$(find artifacts/m5 -name 'modules-*.png' | wc -l | tr -d ' ')" = 24
+      - name: Upload synthetic appearance screenshots
+        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: main-m7-synthetic-visuals
+          path: |
+            artifacts/m5/palette-*.png
+            artifacts/m5/modules-*.png
+          if-no-files-found: warn
+          retention-days: 3
       - name: Synthetic M4.2 attachment and archive smoke
         if: ${{ github.ref_name == 'dot/m3-m4-integration' && !cancelled() && steps.candidate_build.outcome == 'success' }}
         timeout-minutes: 3
