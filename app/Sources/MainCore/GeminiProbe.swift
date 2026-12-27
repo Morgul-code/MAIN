@@ -163,6 +163,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         let modelVersion: String?
         let usageMetadata: Usage?
     }
+    package let telemetry = ModelUsageTelemetry(provider: .gemini)
     private let http: any Transport
     private let makeProxyTransport: @MainActor (UInt16) throws -> any Transport
     private var loopbackTransport: (any Transport)?
@@ -200,13 +201,15 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
     }
 
     fileprivate func sendPrompt(model: Model, prompt: String, key: String, confirmedFree: Bool, maxOutput: Int = 512,
-                               responseSchema: [String: any Sendable]? = nil, files: [Attachment] = []) async throws -> Result {
+                               responseSchema: [String: any Sendable]? = nil, files: [Attachment] = [],
+                               module: ModelUsageModule = .other) async throws -> Result {
         guard confirmedFree else { throw Issue.consent }
         guard Self.isValidKey(key) else { throw Issue.invalidKey }
         guard [512, 2048].contains(maxOutput), prompt.utf8.count <= 32_000, !prompt.contains(key) else { throw Issue.invalidInput }
         guard !busy else { throw Issue.busy }
         busy = true
-        defer { busy = false }
+        var ticket: UUID?, sample = ModelUsageSample(), status: ModelUsageCompletion = .failed
+        defer { telemetry.finish(ticket, completion: status, sample: sample); busy = false }
         do {
             try Task.checkCancellation()
             // Fixed HTTPS origin and allowlist. HTTP uses ephemeral TLS-verified
@@ -239,7 +242,9 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
             ])
             // Select exactly one transport. There is intentionally no retry or
             // non-proxy fallback if an explicitly chosen route fails.
+            ticket = telemetry.begin(module)
             let response = try await (loopbackTransport ?? http).fetch(request)
+            if response.status == 200 { sample = .gemini(response.body) }
             try Task.checkCancellation()
             switch response.status {
             case 200: break
@@ -261,11 +266,17 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
                   answer.utf8.count <= 32_000, !answer.contains(key) else { throw Issue.invalidResponse }
             let tokens = decoded.usageMetadata?.totalTokenCount
             guard tokens.map({ (0...100_000).contains($0) }) ?? true else { throw Issue.invalidResponse }
+            status = .completed
             return Result(model: model, text: answer, tokens: tokens)
-        } catch let error as Issue { throw error }
-        catch is CancellationError { throw Issue.cancelled }
-        catch let error as URLError { throw error.code == .cancelled ? Issue.cancelled : Issue.offline }
-        catch { throw Issue.invalidResponse }
+        } catch let error as Issue {
+            if error == .cancelled { status = .cancelled }
+            throw error
+        } catch is CancellationError {
+            status = .cancelled; throw Issue.cancelled
+        } catch let error as URLError {
+            if error.code == .cancelled { status = .cancelled }
+            throw error.code == .cancelled ? Issue.cancelled : Issue.offline
+        } catch { throw Issue.invalidResponse }
     }
 }
 
@@ -369,7 +380,8 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         }
         busy = true
         defer { busy = false }
-        let result = try await probe.sendPrompt(model: draft.model, prompt: draft.prompt, key: key, confirmedFree: true)
+        let result = try await probe.sendPrompt(model: draft.model, prompt: draft.prompt, key: key, confirmedFree: true,
+            module: draft.mode == .memory ? .memory : draft.mode == .plan ? .planning : .chat)
         guard !Task.isCancelled, draft.revision == revision else { throw GeminiProbe.Issue.cancelled }
         let turn = try makeTurn(draft: draft, result: result)
         guard !turn.response.contains(key) else { throw GeminiProbe.Issue.invalidResponse }
@@ -442,6 +454,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
 /// context, tool calls, remote action extraction or automatic billing/fallback.
 @Observable @MainActor package final class GeminiChatProvider: AIProvider {
     private let probe: GeminiProbe
+    package var telemetry: ModelUsageTelemetry { probe.telemetry }
     @ObservationIgnored private var credential = ""
     package private(set) var hasKey = false
     package private(set) var confirmed = false
@@ -555,7 +568,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         defer { busy = false }
         do {
             let result = try await probe.sendPrompt(model: selected, prompt: request.prompt, key: secret,
-                confirmedFree: true, responseSchema: request.schema)
+                confirmedFree: true, responseSchema: request.schema, module: .planning)
             try Task.checkCancellation()
             guard currentID == sessionID, selected == model, confirmed else { throw Failure.cancelled }
             usage = result.tokens
@@ -588,7 +601,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         defer { busy = false }
         do {
             let result = try await probe.sendPrompt(model: selected, prompt: prompt, key: secret,
-                confirmedFree: true, maxOutput: 2048, responseSchema: AgentMissionModelContract.schema)
+                confirmedFree: true, maxOutput: 2048, responseSchema: AgentMissionModelContract.schema, module: .planning)
             try Task.checkCancellation()
             guard currentID == sessionID, selected == model, confirmed else { throw Failure.cancelled }
             usage = result.tokens
@@ -621,7 +634,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         defer { busy = false }
         do {
             let result = try await probe.sendPrompt(model: selected, prompt: prompt, key: secret,
-                confirmedFree: true, responseSchema: schema)
+                confirmedFree: true, responseSchema: schema, module: .planning)
             try Task.checkCancellation()
             guard currentID == sessionID, selected == model, confirmed, valid() else { throw Failure.cancelled }
             usage = result.tokens
@@ -649,7 +662,7 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         busy = true
         defer { busy = false }
         do {
-            let result = try await probe.sendPrompt(model: selected, prompt: prompt, key: secret, confirmedFree: true, maxOutput: 2048, files: prepared.files)
+            let result = try await probe.sendPrompt(model: selected, prompt: prompt, key: secret, confirmedFree: true, maxOutput: 2048, files: prepared.files, module: .chat)
             try Task.checkCancellation()
             guard currentID == sessionID, selected == model, confirmed else { throw Failure.cancelled }
             usage = result.tokens

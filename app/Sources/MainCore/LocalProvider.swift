@@ -32,6 +32,7 @@ import Observation
             }
         }
     }
+    package let telemetry = ModelUsageTelemetry(provider: .ollama)
     package private(set) var model: Model = .compact
     package private(set) var installed: Set<Model> = []
     package private(set) var catalogReachable = false
@@ -112,12 +113,12 @@ import Observation
     }
 
     func candidate(_ source: String) async throws -> String {
-        try await structuredCandidate(source, instructions: CandidateReader.instructions, schema: CandidateReader.schema(for: source))
+        try await structuredCandidate(source, instructions: CandidateReader.instructions, schema: CandidateReader.schema(for: source), module: .memory)
     }
 
     package func proposeAction(_ request: ActionRequest) async throws -> String {
         guard request.kind != .clarify, ActionRequest.classify(request.source) == request else { throw Failure.denied }
-        return try await structuredCandidate(request.source, instructions: request.instructions, schema: request.schema)
+        return try await structuredCandidate(request.source, instructions: request.instructions, schema: request.schema, module: .planning)
     }
 
     package func proposeAgentMission(_ goal: String, context: [String] = [],
@@ -125,24 +126,24 @@ import Observation
                                      authorizeDispatch: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         guard valid(), let input = AgentMissionModelContract.input(goal: goal, context: context) else { throw Failure.denied }
         return try await structuredCandidate(input, instructions: AgentMissionModelContract.instructions,
-                                             schema: AgentMissionModelContract.schema, maxTokens: 640, valid: valid, authorizeDispatch: authorizeDispatch)
+                                             schema: AgentMissionModelContract.schema, module: .planning, maxTokens: 640, valid: valid, authorizeDispatch: authorizeDispatch)
     }
 
     package func proposeAgentMemoryQuery(_ goal: String, valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         guard valid(), let source = AgentMemoryTool.proposalInput(goal: goal) else { throw Failure.denied }
         return try await structuredCandidate(source, instructions: AgentMemoryTool.proposalInstructions,
-                                             schema: AgentMemoryTool.proposalSchema, maxTokens: 160, valid: valid)
+                                             schema: AgentMemoryTool.proposalSchema, module: .memory, maxTokens: 160, valid: valid)
     }
 
     package func proposeAgentLoop(_ input: AgentLoopModelInput, valid: @escaping @MainActor () -> Bool,
                                   authorizeDispatch: @escaping @MainActor () -> Bool) async throws -> String {
         guard valid(), input.payload.utf8.count <= 14_000 else { throw Failure.denied }
-        return try await structuredCandidate(input.payload, instructions: input.instructions, schema: input.schema,
+        return try await structuredCandidate(input.payload, instructions: input.instructions, schema: input.schema, module: .planning,
                                              maxTokens: 760, valid: valid, authorizeDispatch: authorizeDispatch)
     }
 
     private func structuredCandidate(_ source: String, instructions: String, schema: [String: any Sendable],
-                                     maxTokens: Int = 320, valid: @escaping @MainActor () -> Bool = { true },
+                                     module: ModelUsageModule = .other, maxTokens: Int = 320, valid: @escaping @MainActor () -> Bool = { true },
                                      authorizeDispatch: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         let selected = try await verifiedModel()
         guard valid() else { throw Failure.denied }
@@ -156,14 +157,24 @@ import Observation
         ], options: .sortedKeys)
         try Task.checkCancellation()
         guard valid(), authorizeDispatch() else { throw Failure.denied }
-        let response = try await http.fetch(req)
-        try Task.checkCancellation()
-        guard selected == model else { throw CancellationError() }
-        guard valid() else { throw Failure.denied }
-        let chunk = try JSONDecoder().decode(Chunk.self, from: response.checked())
-        guard chunk.done == true, chunk.done_reason == "stop", chunk.error == nil,
-              let text = chunk.message?.content else { throw Failure.interrupted }
-        return text
+        let ticket = telemetry.begin(module)
+        var sample = ModelUsageSample(), status: ModelUsageCompletion = .failed
+        defer { telemetry.finish(ticket, completion: status, sample: sample) }
+        do {
+            let response = try await http.fetch(req)
+            if response.status == 200 { sample = .ollama(response.body) }
+            try Task.checkCancellation()
+            guard selected == model else { throw CancellationError() }
+            guard valid() else { throw Failure.denied }
+            let chunk = try JSONDecoder().decode(Chunk.self, from: response.checked())
+            guard chunk.done == true, chunk.done_reason == "stop", chunk.error == nil,
+                  let text = chunk.message?.content else { throw Failure.interrupted }
+            status = .completed
+            return text
+        } catch {
+            if Task.isCancelled || Failure.safe(error) == .cancelled { status = .cancelled }
+            throw error
+        }
     }
 
     package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
@@ -178,16 +189,23 @@ import Observation
             "options": ["temperature": 0.2, "num_ctx": 4096, "num_predict": 512,
                         "repeat_last_n": 128, "repeat_penalty": 1.12]
         ])
+        let ticket = telemetry.begin(.chat)
+        var sample = ModelUsageSample(), status: ModelUsageCompletion = .failed
+        defer { telemetry.finish(ticket, completion: status, sample: sample) }
         do {
             try await http.lines(req) { line in
                 guard selected == self.model else { throw CancellationError() }
-                let chunk = try JSONDecoder().decode(Chunk.self, from: Data(line.utf8))
+                let bytes = Data(line.utf8)
+                let chunk = try JSONDecoder().decode(Chunk.self, from: bytes)
+                if chunk.done == true { sample = .ollama(bytes) }
                 guard chunk.error == nil, let done = chunk.done else { throw Failure.provider }
                 if let text = chunk.message?.content, !text.isEmpty { emit(text) }
                 if done && chunk.done_reason != "stop" { throw Failure.interrupted }
                 return done
             }
+            status = .completed
         } catch {
+            if Task.isCancelled || Failure.safe(error) == .cancelled { status = .cancelled }
             if Task.isCancelled { throw CancellationError() }
             if error is URLError { issue = .localMissing; throw Failure.localMissing }
             throw Failure.safe(error)

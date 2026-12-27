@@ -22,6 +22,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     package private(set) var selectedModel: PlanModel?
     package private(set) var showWelcome = false
     package private(set) var usage: Int?
+    package let telemetry = ModelUsageTelemetry(provider: .chatGPTPlan)
     package var registrations: [Int] { Array(accounts.registrations.indices) }
     package var selected: Int? { accounts.selected }
     package var loggedIn: Bool { accounts.current?.login != nil }
@@ -292,14 +293,14 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     func extract(_ source: String, emit: @escaping Emit) async throws {
         let prompt = CandidateReader.instructions
         try await generate([.init(role: .user, content: prompt), .init(role: .user, content: source)],
-                           instructions: prompt, emit: emit)
+                           instructions: prompt, module: .memory, emit: emit)
     }
 
     package func proposeAction(_ request: ActionRequest) async throws -> String {
         guard request.kind != .clarify, ActionRequest.classify(request.source) == request else { throw Failure.denied }
         var result = ""
         var oversized = false
-        try await generate([.init(role: .user, content: request.source)], instructions: request.instructions) { text in
+        try await generate([.init(role: .user, content: request.source)], instructions: request.instructions, module: .planning) { text in
             if result.utf8.count + text.utf8.count > 8192 { oversized = true }
             else if !oversized { result += text }
         }
@@ -314,7 +315,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         let session = sessionID, model = selectedModel
         var output = ""
         var oversized = false
-        try await generate([.init(role: .user, content: source)], instructions: AgentMissionModelContract.instructions) { text in
+        try await generate([.init(role: .user, content: source)], instructions: AgentMissionModelContract.instructions, module: .planning) { text in
             if output.utf8.count + text.utf8.count > 8192 { oversized = true }
             else if !oversized { output += text }
         }
@@ -331,7 +332,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         var output = ""
         var oversized = false
         try await generate([.init(role: .user, content: payload)],
-                           instructions: instructions, responseSchema: schema,
+                           instructions: instructions, responseSchema: schema, module: .planning,
                            valid: valid, authorizeDispatch: authorizeDispatch) { text in
             if output.utf8.count + text.utf8.count > 2048 { oversized = true }
             else if !oversized { output += text }
@@ -343,6 +344,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
 
     private func generate(_ messages: [Turn], instructions: String,
                           responseSchema: [String: any Sendable]? = nil,
+                          module: ModelUsageModule = .chat,
                           valid: @escaping @MainActor () -> Bool = { true },
                           authorizeDispatch: @escaping @MainActor () -> Bool = { true },
                           emit: @escaping Emit) async throws {
@@ -351,7 +353,8 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         guard let model = selectedModel else { throw Failure.unsupported }
         busy = true
         usage = nil
-        defer { busy = false }
+        var ticket: UUID?, sample = ModelUsageSample(), status: ModelUsageCompletion = .failed
+        defer { telemetry.finish(ticket, completion: status, sample: sample); busy = false }
         do {
             guard valid() else { throw Failure.denied }
             var req = try await request("/responses")
@@ -376,11 +379,16 @@ package struct PlanModel: Decodable, Equatable, Sendable {
             try Task.checkCancellation()
             guard valid(), authorizeDispatch() else { throw Failure.denied }
             try audit?.consume(body: body, audience: audience)
+            ticket = telemetry.begin(module)
             try await http.lines(req) { line in
                 guard line.hasPrefix("data:") else { return false }
                 let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                guard let event = try? JSONDecoder().decode(Event.self, from: Data(data.utf8)) else {
+                let bytes = Data(data.utf8)
+                guard let event = try? JSONDecoder().decode(Event.self, from: bytes) else {
                     throw Failure.interrupted
+                }
+                if ["response.completed", "response.incomplete", "response.failed", "error"].contains(event.type) {
+                    sample = .chatGPTPlan(bytes)
                 }
                 switch event.type {
                 case "response.refusal.delta" where responseSchema != nil:
@@ -397,7 +405,9 @@ package struct PlanModel: Decodable, Equatable, Sendable {
                 }
                 return false
             }
+            status = .completed
         } catch {
+            if Task.isCancelled || Failure.safe(error) == .cancelled { status = .cancelled }
             if Failure.safe(error) == .quota { paused = true }
             throw Failure.safe(error)
         }
