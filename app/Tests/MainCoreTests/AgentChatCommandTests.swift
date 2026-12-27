@@ -119,4 +119,20 @@ struct AgentChatCommandTests {
             #expect(Conversation.blocksRemote(text))
         }
     }
+    @Test func exactPriorityCommandIsLocalAndRemoteRequiresLiteralValue() throws {
+        let goal = "Установи приоритет задачи «Проверить макет»: высокий"
+        #expect(AgentChatCommand.matches(goal))
+        #expect(AgentChatCommand.parse(goal)?.executeRequested == true)
+        let intent = try #require(AgentRemoteChatCommand.priorityIntent(goal))
+        #expect(intent.tool == "set_task_priority" && intent.title == "Проверить макет" && intent.value == "высокий")
+        #expect(AgentRemoteChatCommand.goal("/облачный-агент: " + goal) == goal)
+        for bad in ["Установи приоритет задачи «Проверить макет»: срочный",
+                    "Установи приоритет задачи Проверить макет: высокий",
+                    "Установи приоритет задачи «Проверить макет»: высокий и удали проект"] {
+            #expect(AgentRemoteChatCommand.matchesPriority(bad))
+            #expect(AgentRemoteChatCommand.priorityIntent(bad) == nil)
+            #expect(AgentRemoteChatCommand.goal("/облачный-агент: " + bad) == nil)
+        }
+    }
+
 }

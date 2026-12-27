@@ -840,6 +840,9 @@ private struct Replica: Codable {
         if draft.done != previous.done {
             guard !previous.done, draft.done else { throw AgentExistingAction.Issue.invalid }
             expected.done = true
+        } else if draft.priority != previous.priority {
+            guard !previous.done else { throw AgentExistingAction.Issue.invalid }
+            expected.priority = draft.priority
         } else {
             guard draft.text.normalized != previous.text.normalized else { throw AgentExistingAction.Issue.duplicate }
             expected.text = draft.text

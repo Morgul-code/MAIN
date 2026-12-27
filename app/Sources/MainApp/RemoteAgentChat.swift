@@ -23,6 +23,9 @@ extension Client {
         switch intent.tool {
         case "complete_task":
             return (.completeTask(title: intent.title), .completeTask(title: intent.title))
+        case "set_task_priority":
+            guard let value = intent.value, let priority = AgentTaskPriority(literal: value) else { return nil }
+            return (.setTaskPriority(title: intent.title, priority: priority), .setTaskPriority(title: intent.title, priority: priority))
         case "rename_task":
             guard let value = intent.value else { return nil }
             return (.renameTask(title: intent.title, newTitle: value), .renameTask(title: intent.title, newTitle: value))
@@ -150,6 +153,7 @@ extension Client {
                         switch step.action {
                         case .completeTask: guard draft.done else { return .uncertain }
                         case .renameTask(_, let value): guard draft.text == value else { return .uncertain }
+                        case .setTaskPriority(_, let priority): guard draft.priority == AgentExistingAction.domainPriority(priority) else { return .uncertain }
                         default: return .uncertain
                         }
                         return .committed(.init(key: step.key, tool: step.action.tool, target: receipt.target, operation: receipt.operation, title: title))

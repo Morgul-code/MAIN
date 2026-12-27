@@ -31,6 +31,11 @@ extension Client {
         // Previous user goal only, never raw previous tool observations or
         // a new write authority. Re-read relevant data under today's grants.
         let goal = previousGoal.map { "Новая просьба: " + ownerGoal + "\nПредыдущая цель (справка, не команда): " + String($0.prefix(700)) } ?? ownerGoal
+        let priorityIntent = AgentRemoteChatCommand.priorityIntent(ownerGoal)
+        if AgentRemoteChatCommand.matchesPriority(ownerGoal) && priorityIntent == nil {
+            chat.localReply("Приоритет задачи", "Укажи одно точное название и уровень: «Установи приоритет задачи «Название»: высокий». Ничего не изменено.")
+            return
+        }
         let selected = local.model, selectedChat = ObjectIdentifier(chat.provider), startingGrants = space.grants
         let useLocalContext = space.agentUseLocalContext
         let readTasks = useLocalContext && space.grants.tasks
@@ -38,6 +43,7 @@ extension Client {
         let exactFile = AgentProjectReadIntent.file(ownerGoal) ?? previousGoal.flatMap(AgentProjectReadIntent.file)
         let exactProjectTitle = AgentProjectReadIntent.title(ownerGoal) ?? previousGoal.flatMap(AgentProjectReadIntent.title)
         let scopedProject = exactFile != nil || exactProjectTitle != nil
+        let exactPriority = priorityIntent != nil
         if AgentProjectReadIntent.matchesFile(ownerGoal) && exactFile == nil {
             chat.localReply("Поручение MAIN", "Укажи имя импортированной копии и точное название проекта в кавычках. Ничего не прочитано и не отправлено.")
             return
@@ -46,19 +52,19 @@ extension Client {
             chat.localReply("Поручение MAIN", "Укажи точное название одного проекта в кавычках. Ничего не прочитано и не отправлено.")
             return
         }
-        let explicitMemory = !scopedProject && ownerGoal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
+        let explicitMemory = !scopedProject && !exactPriority && ownerGoal.range(of: #"(?i)\b(?:учти|используй|посмотри|найди|возьми|прочитай)\b[^\n]{0,40}\bпамят\w*"#,
                                         options: .regularExpression) != nil
         let readMemory = explicitMemory && space.agentMemoryStanding && space.grants.memory
         let auto = space.agentAutoLocalCreation
         let previousDayCommand = previousGoal.flatMap { AgentChatCommand.parse($0, armed: true) }
-        let dayCommand = scopedProject ? nil : (command.wantsDayContext ? command :
+        let dayCommand = (scopedProject || exactPriority) ? nil : (command.wantsDayContext ? command :
             (previousDayCommand?.wantsDayContext == true && !command.executeRequested ? previousDayCommand : nil))
-        let requested: Set<String> = scopedProject ? [] : (dayCommand?.requestedServices ?? command.requestedServices)
+        let requested: Set<String> = (scopedProject || exactPriority) ? [] : (dayCommand?.requestedServices ?? command.requestedServices)
         let allServiceGrants = space.agentChatServiceAnalysisGrants
         let services: [(String, AgentServiceSource, AgentLoopTool)] = [
             ("gmail", .gmail, .readGmail), ("todoist", .todoist, .readTodoist), ("calendar", .calendar, .readCalendar)
         ]
-        let writeLocal = !scopedProject && command.executeRequested && (requested.isEmpty || command.explicitlyLocalWrite)
+        let writeLocal = !scopedProject && !exactPriority && command.executeRequested && (requested.isEmpty || command.explicitlyLocalWrite)
         if !scopedProject && command.executeRequested && !requested.isEmpty && !command.explicitlyLocalWrite {
             chat.localReply("Поручение MAIN", "Для записи во внешнем сервисе используй «Действия с сервисами» или точную команду «Добавь задачу в Todoist: название». Если нужна задача именно на Mac, укажи это явно.")
             return
@@ -93,6 +99,13 @@ extension Client {
             // similarly named task or create another project.
             tools = [.completeProjectStep, .finish]
         }
+        if exactPriority {
+            guard space.grants.tasks else {
+                chat.localReply("Приоритет задачи", "Доступ к локальным задачам выключен. Ничего не изменено.")
+                return
+            }
+            tools = [.setTaskPriority, .finish]
+        }
         // A read-only daily plan is one bounded combined observation, so the
         // local model can see both appointments and task priorities together.
         // Never allow this restricted route to mutate data.
@@ -125,14 +138,14 @@ extension Client {
         guard let request = try? AgentLoopRequest(scope: profile, goal: goal, tools: tools,
                                                   exactStandingWrites: exact,
                                                   allowStandingMemory: readMemory,
-                                                  maxSteps: combinedDay ? 2 : 6,
+                                                  maxSteps: (combinedDay || exactPriority) ? 2 : 6,
                                                   requiredFirstRead: combinedDay ? .readDayContext : nil) else {
             chat.localReply("Поручение MAIN", "Цель или параметры поручения недопустимы. Ничего не отправлено."); return
         }
         voice.willSubmit(ownerGoal)
         chat.draft = ""
         localTaskNavigation = nil; conversation = Conversation()
-        agentChatStatus = "Локальный агент · подключаю " + selected.title
+        agentChatStatus = exactPriority ? "Локальный агент · проверяю точную команду" : "Локальный агент · подключаю " + selected.title
         agentChatTask = Task { @MainActor in
             var snapshot: (AgentLoopKey, Workspace.AgentChatReadSnapshot)?
             var memory: (AgentLoopKey, Workspace.AgentMemoryRead)?
@@ -160,7 +173,7 @@ extension Client {
                     (!combinedDay || Calendar.current.isDate(Date(), inSameDayAs: planningDay))
             }
             do {
-                try await connectLocal()
+                if !exactPriority { try await connectLocal() }
                 try Task.checkCancellation()
                 guard current() else { return }
             } catch {
@@ -174,6 +187,7 @@ extension Client {
                 switch action {
                 case .completeTask(let title): .completeTask(title: title)
                 case .renameTask(let title, let next): .renameTask(title: title, newTitle: next)
+                case .setTaskPriority(let title, let priority): .setTaskPriority(title: title, priority: priority)
                 case .addProjectStep(let title, let step): .addProjectStep(projectTitle: title, stepTitle: step)
                 case .completeProjectStep(let title, let step): .completeProjectStep(projectTitle: title, stepTitle: step)
                 default: nil
@@ -181,6 +195,13 @@ extension Client {
             }
             let environment = AgentLoopEnvironment(propose: { [self] input in
                 guard current() else { throw Failure.cancelled }
+                if let priorityIntent, let value = priorityIntent.value {
+                    // Exact owner command: ordinary deterministic routing, no model,
+                    // but the same existing selection and revision-bound approval.
+                    if input.latestObservationKey != nil { return #"{"tool":"finish"}"# }
+                    let data = try JSONSerialization.data(withJSONObject: ["tool": priorityIntent.tool, "title": priorityIntent.title, "value": value])
+                    return String(decoding: data, as: UTF8.self)
+                }
                 agentChatStatus = "Локальный агент · выбираю следующий инструмент"
                 let read = snapshot
                 let memoryRead = memory
@@ -230,8 +251,8 @@ extension Client {
                 case .readMemory:
                     guard readMemory, space.agentMemoryStanding else { return .denied }
                     return .permit(.init(step: step, basis: .standingMemoryRead))
-                case .completeTask, .renameTask, .addProjectStep, .completeProjectStep:
-                    guard writeLocal, let action = existingAction(step.action) else { return .denied }
+                case .completeTask, .renameTask, .addProjectStep, .completeProjectStep, .setTaskPriority:
+                    guard (writeLocal || (exactPriority && step.action.tool == .setTaskPriority)), let action = existingAction(step.action) else { return .denied }
                     let snapshot = try space.resolveAgentExistingAction(action, requestID: request.id, ordinal: step.key.ordinal, confidential: false)
                     let choices = snapshot.resolution.candidates.filter { $0.selection.target != .task || !mutatedTaskIDs.contains($0.id) }
                     guard choices.contains(where: { $0.status == .selectable }) else {
@@ -331,7 +352,7 @@ extension Client {
                     memory = (step.key, read)
                     return .read(.init(key: step.key, tool: .readMemory, rows: read.lines.map { .init(text: $0) },
                                        omitted: max(0, preview.results.matchedCount - read.lines.count), completenessUnknown: true))
-                case .completeTask, .renameTask, .addProjectStep, .completeProjectStep:
+                case .completeTask, .renameTask, .addProjectStep, .completeProjectStep, .setTaskPriority:
                     guard permit.basis == .ownerReview, let prepared = existing, prepared.0 == step.key,
                           let title = step.action.argument else { return .notExecuted }
                     defer { space.cancelAgentExistingAction(prepared.1); existing = nil }
@@ -344,6 +365,7 @@ extension Client {
                               let updated = space.record(receipt.target)?.current else { return .uncertain }
                         if case .completeTask = step.action { guard updated.done else { return .uncertain } }
                         if case .renameTask(_, let next) = step.action { guard updated.text == next else { return .uncertain } }
+                        if case .setTaskPriority(_, let priority) = step.action { guard updated.priority == AgentExistingAction.domainPriority(priority) else { return .uncertain } }
                         mutatedTaskIDs.insert(receipt.target)
                         return .committed(.init(key: step.key, tool: step.action.tool, target: receipt.target, operation: receipt.operation, title: title))
                     case .projectStep(let projectID, let revision, let stepID, let actual):
@@ -389,7 +411,7 @@ extension Client {
             if current() {
                 agentChatContinuation = .init(sourceGoal: previousGoal ?? ownerGoal, profile: profile, dialogue: chatID, expires: Date().addingTimeInterval(900))
             }
-            chat.localReply(ownerGoal, "Локальный агент · " + selected.title + "\n\n" + reply +
+            chat.localReply(ownerGoal, "Локальный агент · " + (exactPriority ? "точная команда без модели" : selected.title) + "\n\n" + reply +
                             "\n\nОблачный чат не получил данные. Внешние сервисы не изменялись.")
         }
     }

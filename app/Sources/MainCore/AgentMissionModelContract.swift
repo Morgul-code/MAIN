@@ -1,5 +1,10 @@
 import Foundation
 
+/// Model-facing priority vocabulary is static; no model may invent a new level.
+package enum AgentTaskPriority: String, CaseIterable, Sendable {
+    case low = "низкий", normal = "обычный", high = "высокий"
+    package init?(literal: String) { self.init(rawValue: literal.lowercased()) }
+}
 /// Pure model-facing contract: a bounded list of potential task titles.
 package enum AgentMissionModelContract {
     package static let maximum = 6

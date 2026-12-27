@@ -6,6 +6,7 @@ import MainDomain
 package enum AgentExistingAction: Hashable, Sendable {
     case completeTask(title: String)
     case renameTask(title: String, newTitle: String)
+    case setTaskPriority(title: String, priority: AgentTaskPriority)
     case addProjectStep(projectTitle: String, stepTitle: String)
     case completeProjectStep(projectTitle: String, stepTitle: String)
 
@@ -22,16 +23,17 @@ package enum AgentExistingAction: Hashable, Sendable {
     }
 
     package var target: Target {
-        switch self { case .completeTask, .renameTask: .task; case .addProjectStep, .completeProjectStep: .project }
+        switch self { case .completeTask, .renameTask, .setTaskPriority: .task; case .addProjectStep, .completeProjectStep: .project }
     }
     package var title: String {
         switch self {
-        case .completeTask(let title), .renameTask(let title, _), .addProjectStep(let title, _), .completeProjectStep(let title, _): title
+        case .completeTask(let title), .renameTask(let title, _), .setTaskPriority(let title, _), .addProjectStep(let title, _), .completeProjectStep(let title, _): title
         }
     }
     package var newValue: String? {
         switch self {
         case .completeTask: nil
+        case .setTaskPriority(_, let priority): priority.rawValue
         case .renameTask(_, let value), .addProjectStep(_, let value), .completeProjectStep(_, let value): value
         }
     }
@@ -39,6 +41,7 @@ package enum AgentExistingAction: Hashable, Sendable {
         switch self {
         case .completeTask: "Завершить задачу"
         case .renameTask: "Переименовать задачу"
+        case .setTaskPriority: "Изменить приоритет задачи"
         case .addProjectStep: "Добавить шаг проекта"
         case .completeProjectStep: "Завершить шаг проекта"
         }
@@ -58,6 +61,10 @@ package enum AgentExistingAction: Hashable, Sendable {
                           options: .regularExpression) == nil
         else { return false }
         return true
+    }
+
+    package static func domainPriority(_ value: AgentTaskPriority) -> Priority {
+        switch value { case .low: .low; case .normal: .normal; case .high: .high }
     }
 
     package var valid: Bool {
@@ -146,7 +153,7 @@ package enum AgentExistingAction: Hashable, Sendable {
               Set(projects.map(\.id)).count == projects.count else { return unavailable() }
         var candidates: [Candidate] = []
         switch self {
-        case .completeTask, .renameTask:
+        case .completeTask, .renameTask, .setTaskPriority:
             for row in tasks {
                 guard let draft = row.current, draft.isTask, matches(draft.text),
                       draft.observed <= now, row.updated <= now,
@@ -159,12 +166,14 @@ package enum AgentExistingAction: Hashable, Sendable {
                     switch self {
                     case .completeTask: status = draft.done ? .alreadyDone : .selectable
                     case .renameTask(_, let renamed): status = renamed.normalized == draft.text.normalized ? .noChange : .selectable
+                    case .setTaskPriority(_, let priority):
+                        status = draft.done ? .alreadyDone : draft.priority == Self.domainPriority(priority) ? .noChange : .selectable
                     default: status = .blocked
                     }
                 }
                 let formatter = DateFormatter(); formatter.locale = Locale(identifier: "ru_RU")
                 formatter.timeZone = Schedule.calendar.timeZone; formatter.dateFormat = "dd.MM.yyyy HH:mm"
-                let details = [draft.done ? "Выполнена" : "Открыта", draft.category.rawValue,
+                let details = [draft.done ? "Выполнена" : "Открыта", draft.category.rawValue, "Приоритет: " + draft.priority.rawValue,
                                draft.due.map { "Срок: " + formatter.string(from: $0) + " МСК" } ?? "Без срока",
                                "Изменена: " + formatter.string(from: row.updated) + " МСК"].joined(separator: " · ")
                 candidates.append(.init(selection: .init(id: row.id, revision: row.revision, target: .task),
@@ -214,6 +223,9 @@ package enum AgentExistingAction: Hashable, Sendable {
         case .renameTask(_, let title):
             guard title.normalized != draft.text.normalized else { throw Issue.duplicate }
             draft.text = title
+        case .setTaskPriority(_, let priority):
+            guard !draft.done, draft.priority != Self.domainPriority(priority) else { throw Issue.duplicate }
+            draft.priority = Self.domainPriority(priority)
         default: throw Issue.invalid
         }
         try draft.validate()

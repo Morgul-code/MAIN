@@ -207,4 +207,20 @@ import Testing
         }
         #expect(http.sent.count == 2)
     }
+    @Test func remotePriorityMustEchoOwnerLiteralBeforeLocalReview() async throws {
+        let http = RemoteProposalHTTP(), p = try provider(http)
+        let goal = "Установи приоритет задачи «Проверить макет»: высокий"
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal, route: .remoteProposalOnly,
+                                           tools: [.setTaskPriority, .finish], remoteGoalReviewed: true)
+        let preview = try p.prepareAgentLoop(request)
+        http.output = #"{"tool":"set_task_priority","title":"Проверить макет","value":"низкий"}"#
+        await #expect(throws: Failure.denied) {
+            _ = try await p.proposeAgentLoop(preview, valid: { true }, authorizeDispatch: { true })
+        }
+        let second = try p.prepareAgentLoop(request)
+        http.output = #"{"tool":"set_task_priority","title":"Проверить макет","value":"высокий"}"#
+        let raw = try await p.proposeAgentLoop(second, valid: { true }, authorizeDispatch: { true })
+        #expect(try AgentLoopContract.parse(raw, request: request) == .setTaskPriority(title: "Проверить макет", priority: .high))
+    }
+
 }

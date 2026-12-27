@@ -156,4 +156,23 @@ struct AgentExistingActionTests {
             _ = try same.taskMutation(source, selected: .init(id: source.id, revision: source.revision, target: .task))
         }
     }
+    @Test func priorityEditsOnlyOneExistingOpenDeviceTask() throws {
+        var draft = task("Проверить синтетический образец")
+        draft.due = now.addingTimeInterval(3600)
+        draft.booking = Booking(35)
+        let source = try row(draft)
+        let action = AgentExistingAction.setTaskPriority(title: draft.text, priority: .high)
+        let result = resolve(action, rows: [source])
+        let target = try #require(result.candidates.first)
+        #expect(target.status == .selectable)
+        var expected = draft
+        expected.priority = .high
+        #expect(try action.taskMutation(source, selected: target.selection).data == expected)
+        let same = try row(expected)
+        #expect(resolve(action, rows: [same]).candidates.first?.status == .noChange)
+        let closed = try row(task(draft.text, done: true))
+        #expect(resolve(action, rows: [closed]).candidates.first?.status == .alreadyDone)
+        #expect(resolve(action, rows: [source], blocked: [source.id]).candidates.first?.status == .blocked)
+    }
+
 }

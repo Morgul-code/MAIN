@@ -51,7 +51,7 @@ package struct AgentChatCommand: Equatable, Sendable {
     package static func matches(_ text: String) -> Bool {
         text.range(of: explicit, options: .regularExpression) != nil ||
         text.range(of: natural, options: .regularExpression) != nil ||
-        text.range(of: completeProjectStep, options: .regularExpression) != nil
+        text.range(of: completeProjectStep, options: .regularExpression) != nil || AgentRemoteChatCommand.matchesPriority(text)
     }
 
     package static func parse(_ text: String, armed: Bool = false) -> Self? {
@@ -64,7 +64,7 @@ package struct AgentChatCommand: Equatable, Sendable {
               !goal.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else { return nil }
         // Explicit create verbs alone are not blanket consent. The loop
         // separately checks literal exact owner action + stored write opt-in.
-        let execute = goal.range(of: #"(?i)\b(?:создай|добавь|запиши|выполни|заверши|переименуй|отметь|закрой)\b"#, options: .regularExpression) != nil
+        let execute = AgentRemoteChatCommand.matchesPriority(goal) || goal.range(of: #"(?i)\b(?:создай|добавь|запиши|выполни|заверши|переименуй|отметь|закрой)\b"#, options: .regularExpression) != nil
         return .init(goal: goal, executeRequested: execute)
     }
 }
@@ -82,8 +82,11 @@ package enum AgentRemoteChatCommand {
     package static func matchesCompletion(_ goal: String) -> Bool {
         goal.range(of: #"(?i)^\s*(?:заверши|закрой|отметь выполненной)\b"#, options: .regularExpression) != nil
     }
+    package static func matchesPriority(_ goal: String) -> Bool {
+        goal.range(of: #"(?i)^\s*(?:установи|поменяй|измени)\s+приоритет\s+задачи\b"#, options: .regularExpression) != nil
+    }
     package static func matchesExisting(_ goal: String) -> Bool {
-        matchesCompletion(goal) || goal.range(of: #"(?i)^\s*(?:переименуй\b|добавь\s+шаг\b|отметь\s+выполненным\b)"#, options: .regularExpression) != nil
+        matchesCompletion(goal) || matchesPriority(goal) || goal.range(of: #"(?i)^\s*(?:переименуй\b|добавь\s+шаг\b|отметь\s+выполненным\b)"#, options: .regularExpression) != nil
     }
 
     private static func literal(_ raw: String, limit: Int = 180) -> String? {
@@ -116,7 +119,14 @@ package enum AgentRemoteChatCommand {
         guard let fields = captures(goal, pattern), fields.count == 1 else { return nil }
         return literal(fields[0])
     }
+    package static func priorityIntent(_ goal: String) -> ExistingIntent? {
+        let pattern = #"(?i)^\s*(?:установи|поменяй|измени)\s+приоритет\s+задачи\s+"# + quoted + #"\s*(?::|на)\s*(низкий|обычный|высокий)$"#
+        guard let fields = captures(goal, pattern), fields.count == 2,
+              let title = literal(fields[0]), AgentTaskPriority(literal: fields[1]) != nil else { return nil }
+        return .init(tool: "set_task_priority", title: title, value: fields[1])
+    }
     package static func existingIntent(_ goal: String) -> ExistingIntent? {
+        if let priority = priorityIntent(goal) { return priority }
         if let title = completionTitle(goal) {
             return .init(tool: "complete_task", title: title, value: nil)
         }
