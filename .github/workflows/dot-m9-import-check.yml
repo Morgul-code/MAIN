@@ -1,0 +1,34 @@
+name: MAIN memory import candidate
+on:
+  push:
+    branches: [dot/m9-import-memory-ci]
+permissions:
+  contents: read
+jobs:
+  macos-import:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 11b876763d5973a4e6961be8ffd700d377672cca
+          persist-credentials: false
+      - name: Confirm exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "11b876763d5973a4e6961be8ffd700d377672cca"
+          xcodebuild -version
+          swift --version
+      - name: Python offline checks
+        run: python3 -B scripts/test_chatgpt_memory_analysis.py
+      - name: Privacy checks
+        run: python3 -B scripts/check_privacy.py
+      - name: Native memory import tests
+        run: scripts/test.sh --no-parallel --filter MemoryImportTests
+      - name: Release build and restart
+        run: |
+          scripts/build.sh
+          codesign --verify --deep --strict MAIN.app
+          scripts/check_restart.sh
