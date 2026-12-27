@@ -11,6 +11,7 @@ struct ObservationCachePanel: View {
     let confidential: Bool
 
     @State private var page: ObservationCachePage?
+    @State private var pageKey: Key?
     @State private var working = false
     @State private var error: String?
     @State private var report: String?
@@ -42,7 +43,7 @@ struct ObservationCachePanel: View {
                 } else if !permitted {
                     Text("Сначала разрешите чтение именно этого подключения в «Сервисы агента». Наблюдение не запрашивает доступ или данные самостоятельно.")
                         .font(.caption).foregroundStyle(Theme.warning)
-                } else if let page {
+                } else if let page, pageKey == key {
                     if page.status.health == .disabled {
                         Button("Разрешить наблюдать этот кэш") {
                             run { guard let binding else { throw ObservationIssue.denied }
@@ -70,31 +71,12 @@ struct ObservationCachePanel: View {
                         if page.cacheFresh {
                             Text("Непросмотрено: \(page.pending.count) · сигналов: \(page.attention.groups.filter { $0.level != .routine }.count)")
                                 .font(.caption.weight(.medium))
-                            if page.attention.groups.contains(where: { $0.reasons.contains(.scheduleConflict) }) {
-                                Label("Конфликт времени в видимой части кэша", systemImage: "calendar.badge.exclamationmark")
-                                    .font(.caption).foregroundStyle(Theme.warning)
-                            }
-                            if page.attention.groups.contains(where: { $0.reasons.contains(.important) }) {
-                                Label("Есть важные непросмотренные события", systemImage: "exclamationmark.circle")
-                                    .font(.caption).foregroundStyle(Theme.signal)
-                            }
-                            if page.attention.groups.contains(where: { $0.reasons.contains(.overdue) }) {
-                                Label("Среди видимых задач есть прошедшие заданные сроки", systemImage: "exclamationmark.circle")
-                                    .font(.caption).foregroundStyle(Theme.warning)
-                            }
-                            if page.attention.groups.contains(where: { $0.reasons.contains(.deadlineNear) }) {
-                                Label("Есть заданные сроки в ближайшие 24 часа", systemImage: "clock")
-                                    .font(.caption).foregroundStyle(Theme.signal)
-                            }
-                            if !page.pending.isEmpty {
-                                Button("Отметить видимые события просмотренными") {
-                                    run {
-                                        guard let cache, let binding else { throw ObservationIssue.denied }
-                                        try await space.acknowledgeObservationCache(Set(page.pending.map { $0.event.id }),
-                                            page: page, binding: binding, cache: cache, confidential: confidential)
-                                        try await reload()
-                                    }
-                                }.buttonStyle(.bordered)
+                            AttentionInboxView(status: page.status, entries: page.entries, assessment: page.attention, disabled: working) { ids in
+                                run {
+                                    guard let cache, let binding else { throw ObservationIssue.denied }
+                                    try await space.acknowledgeObservationCache(ids, page: page, binding: binding, cache: cache, confidential: confidential)
+                                    try await reload()
+                                }
                             }
                         }
                     }
@@ -112,10 +94,10 @@ struct ObservationCachePanel: View {
         } label: { Label("Локальное наблюдение · без сети", systemImage: "waveform.path.ecg").font(.caption.weight(.medium)) }
         .task(id: key) {
             cancelAction()
-            page = nil; report = nil; error = nil
+            page = nil; pageKey = nil; report = nil; error = nil
             try? await reload()
         }
-        .onDisappear { cancelAction(); page = nil }
+        .onDisappear { cancelAction(); page = nil; pageKey = nil }
     }
 
     @MainActor private func reload() async throws {
@@ -123,7 +105,7 @@ struct ObservationCachePanel: View {
         guard permitted, let binding else { page = nil; return }
         let value = try await space.observationCachePage(source, binding: binding, cache: cache, confidential: confidential)
         guard key == version, !Task.isCancelled else { return }
-        page = value
+        page = value; pageKey = version
     }
 
     @MainActor private func run(_ action: @escaping @MainActor () async throws -> Void) {
