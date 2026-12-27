@@ -31,8 +31,15 @@ package struct LocalObservationHost: Sendable {
             guard let task = record.current, task.isTask, task.active else { continue }
             let subject = Self.opaque("subject/" + record.id.uuidString, key: identityKey)
             func id(_ kind: ObservationKind) -> UUID {
-                Self.opaque("event/" + record.id.uuidString + "/" + String(record.revision) +
-                    "/" + kind.rawValue, key: identityKey)
+                // An unchanged task deserves a new attention signal when a
+                // deadline enters the deterministic 24-hour/overdue band.
+                let band: String
+                if kind == .taskChanged, let due = task.due {
+                    let distance = due.timeIntervalSince(now)
+                    band = distance <= 0 ? "/overdue" : distance <= 86_400 ? "/near" : ""
+                } else { band = "" }
+                return Self.opaque("event/" + record.id.uuidString + "/" + String(record.revision) +
+                    "/" + kind.rawValue + band, key: identityKey)
             }
             guard record.updated <= now else { throw ObservationIssue.invalid }
             let event = ObservationEvent(id: id(.taskChanged), scope: scope, subject: subject,

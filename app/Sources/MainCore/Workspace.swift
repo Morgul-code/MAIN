@@ -1275,7 +1275,7 @@ private struct Replica: Codable {
         return active + done
     }
 
-    /// Manual observation dashboard; no connector, model or scheduling calls.
+    /// Local observation dashboard; no connector, model or scheduler dependency.
     package var localObservationAvailable: Bool { !networked && !busy && approval == nil && grants.tasks }
 
     private func observationHost() throws -> LocalObservationHost {
@@ -1334,9 +1334,12 @@ private struct Replica: Codable {
         let journal = await host.service.snapshot()
         guard let grant = journal.grants.first(where: { $0.scope == host.scope }),
               localObservationAvailable, generation == version, !Task.isCancelled else { throw ObservationIssue.denied }
-        // Only this explicit refresh reads and journals the live snapshot.
+        // Called by explicit manual refresh or the owner-authorized
+        // foreground-only scheduler. No model or connector is accessed.
         let events = try host.project(operationalRecords(confidential: false, now: now), now: now)
+        try Task.checkCancellation()
         let result = try await host.service.replaceLocalTasks(events, grant: grant, now: now)
+        try Task.checkCancellation()
         guard generation == version, localObservationAvailable else { throw ObservationIssue.staleGrant }
         return result
     }
