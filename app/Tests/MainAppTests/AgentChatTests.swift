@@ -207,4 +207,139 @@ private actor AgentChatOfflineServer: ServerConnection {
         #expect(transport.payloads.isEmpty && main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 1") == true)
     }
 
+    @Test func orderedPacketStopsAndResumesOnlyRemainingLocalWrites() async throws {
+        let transport = AgentChatFixtureTransport([])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-packet-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        try space.setAgentPreferences(autoCreate: true, localContext: false)
+        main.chat.draft = "Автопилот: пакет:\nзадача: Синтетический эскиз\nпроект: Синтетическая керамика\nшаг: Синтетическая керамика → Синтетический обжиг"
+        #expect(main.canSubmit)
+        main.submit()
+        let work = try #require(main.agentChatTask)
+        defer { work.cancel(); main.agentChatReview.resolve(false) }
+        for _ in 0..<100 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let first = try #require(main.agentChatReview.pending)
+        #expect(first.action == .createTask(title: "Синтетический эскиз"))
+        #expect(space.records.isEmpty && space.projects(confidential: false).isEmpty)
+        main.agentChatReview.resolve(true, expected: first.key)
+        for _ in 0..<100 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let second = try #require(main.agentChatReview.pending)
+        #expect(second.action == .createProject(title: "Синтетическая керамика"))
+        #expect(space.records.count == 1 && space.projects(confidential: false).isEmpty)
+        main.agentChatReview.resolve(false, expected: second.key)
+        await work.value
+        #expect(main.agentOrderedCheckpoint?.remaining == [.createProject(title: "Синтетическая керамика"), .addProjectStep(projectTitle: "Синтетическая керамика", stepTitle: "Синтетический обжиг")])
+        #expect(main.chat.exchanges.last?.answer.contains("Подтверждённых изменений: 1") == true)
+        main.chat.draft = "Автопилот: продолжить пакет"
+        main.submit()
+        let resumed = try #require(main.agentChatTask)
+        defer { resumed.cancel(); main.agentChatReview.resolve(false); main.agentExistingReview.resolve(nil) }
+        for _ in 0..<100 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let pending = try #require(main.agentChatReview.pending)
+        #expect(pending.action == second.action && pending.key.run != second.key.run)
+        main.agentChatReview.resolve(true, expected: pending.key)
+        for _ in 0..<100 where main.agentExistingReview.step == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let step = try #require(main.agentExistingReview.step)
+        #expect(step.action == .addProjectStep(projectTitle: "Синтетическая керамика", stepTitle: "Синтетический обжиг"))
+        let selection = try #require(main.agentExistingReview.candidates.first(where: { $0.status == .selectable }))
+        main.agentExistingReview.resolve(selection.selection, expected: step.key)
+        await resumed.value
+        #expect(main.agentOrderedCheckpoint == nil && space.records.count == 1)
+        #expect(space.projects(confidential: false).contains { $0.title == "Синтетическая керамика" && $0.steps.contains { $0.title == "Синтетический обжиг" } })
+        #expect(transport.payloads.isEmpty && main.chat.exchanges.last?.answer.contains("Все шаги утверждённого пакета выполнены") == true)
+        main.chat.draft = "Автопилот: продолжить пакет"
+        main.submit()
+        #expect(main.agentChatTask == nil && space.records.count == 1)
+    }
+
+    @Test func modelPacketPlansOnceWithoutPrivateContextThenReviewsEachWrite() async throws {
+        let transport = AgentChatFixtureTransport([
+            #"[{"tool":"create_task","title":"Синтетический эскиз"},{"tool":"create_task","title":"Синтетический обжиг"}]"#
+        ])
+        let main = Client(local: local(transport))
+        let root = URL.temporaryDirectory.appendingPathComponent("main-model-packet-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        var hidden = Draft("Синтетические приватные заметки", kind: .fact)
+        hidden.sensitivity = .device; hidden.localContext = true
+        _ = try await space.confirm(space.propose(.init(.remember, data: hidden)))
+        try space.setAgentPreferences(autoCreate: true, localContext: true)
+        main.chat.draft = "Автопилот: спланируй пакет: Разбей изготовление керамики на задачи"
+        main.submit()
+        defer { main.agentChatTask?.cancel(); main.agentChatReview.resolve(false) }
+        for _ in 0..<150 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let first = try #require(main.agentChatReview.pending)
+        let work = try #require(main.agentChatTask)
+        #expect(transport.payloads.count == 1 && space.records.count == 1)
+        let payload = try #require(transport.payloads.first)
+        #expect(!payload.contains(hidden.text))
+        let json = try #require(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        let messages = try #require(json["messages"] as? [[String: String]])
+        #expect(messages.last?["content"] == "Разбей изготовление керамики на задачи")
+        #expect(main.chat.exchanges.last?.answer.contains("Локальная модель предложила") == true)
+        main.agentChatReview.resolve(true, expected: first.key)
+        for _ in 0..<100 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let second = try #require(main.agentChatReview.pending)
+        #expect(second.action == .createTask(title: "Синтетический обжиг"))
+        main.agentChatReview.resolve(false, expected: second.key)
+        await work.value
+        #expect(main.agentOrderedCheckpoint?.fromModel == true && space.records.count == 2)
+        main.chat.draft = "Автопилот: продолжить пакет"
+        main.submit()
+        let resumed = try #require(main.agentChatTask)
+        defer { resumed.cancel(); main.agentChatReview.resolve(false) }
+        for _ in 0..<100 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let remaining = try #require(main.agentChatReview.pending)
+        #expect(remaining.action == second.action && remaining.key.run != second.key.run)
+        main.agentChatReview.resolve(true, expected: remaining.key)
+        await resumed.value
+        #expect(transport.payloads.count == 1 && space.records.count == 3)
+        #expect(space.records.filter { $0.current?.isTask == true }.allSatisfy {
+            $0.current?.source.contains("предложение модели") == true && $0.current?.sensitivity == .device
+        })
+        #expect(main.chat.exchanges.last?.answer.contains("Всего подтверждено в пакете: 2") == true)
+    }
+
+    @Test func orderedResumeRejectsSameModelRekeyAndWorkspaceRevisionDrift() async throws {
+        let transport = AgentChatFixtureTransport([])
+        let cloud = OpenRouterProvider(http: transport)
+        let key = "fixture-" + UUID().uuidString
+        try cloud.configure(key: key)
+        let main = Client(local: local(transport), openRouter: cloud)
+        let root = URL.temporaryDirectory.appendingPathComponent("main-packet-stale-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let space = try fixture(main, directory: root)
+        main.chat.reset(to: cloud)
+        func stopBeforeWrite() async throws {
+            main.chat.draft = "Автопилот: пакет:\nзадача: Синтетический эскиз\nзадача: Синтетическая керамика"
+            main.submit()
+            let work = try #require(main.agentChatTask)
+            defer { work.cancel(); main.agentChatReview.resolve(false) }
+            for _ in 0..<100 where main.agentChatReview.pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+            let step = try #require(main.agentChatReview.pending)
+            main.agentChatReview.resolve(false, expected: step.key)
+            await work.value
+            #expect(main.agentOrderedCheckpoint != nil)
+        }
+        try await stopBeforeWrite()
+        let model = cloud.capabilities.model
+        let firstSession = cloud.sessionID
+        // Reconfiguring the identical key rotates the UUID while keeping
+        // the exact selected model slug, without a network request.
+        try cloud.configure(key: key)
+        #expect(cloud.capabilities.model == model && cloud.sessionID != firstSession)
+        main.chat.draft = "Автопилот: продолжить пакет"
+        main.submit()
+        #expect(main.agentChatTask == nil && main.agentOrderedCheckpoint == nil && space.records.isEmpty)
+        try await stopBeforeWrite()
+        var another = Draft("Синтетическая новая запись", kind: .task); another.sensitivity = .device
+        _ = try await space.confirm(space.propose(.init(.createTask, data: another)))
+        main.chat.draft = "Автопилот: продолжить пакет"
+        main.submit()
+        #expect(main.agentOrderedCheckpoint == nil && main.agentChatTask == nil && space.records.count == 1)
+        #expect(transport.payloads.isEmpty)
+    }
+
 }

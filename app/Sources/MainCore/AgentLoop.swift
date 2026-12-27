@@ -114,6 +114,7 @@ package struct AgentLoopRequest: Identifiable, Sendable {
     package let allowStandingMemory: Bool
     package let requiredFirstRead: AgentLoopTool?
     package let maxSteps: Int
+    package let orderedActions: [AgentLoopAction]?
 
     package init(id: UUID = UUID(), scope: UUID, goal: String,
                  route: AgentLoopRoute = .local,
@@ -121,7 +122,7 @@ package struct AgentLoopRequest: Identifiable, Sendable {
                  exactStandingWrites: Set<AgentLoopAction> = [],
                  allowMemory: Bool = false, allowStandingMemory: Bool = false,
                  remoteGoalReviewed: Bool = false, maxSteps: Int = 6,
-                 requiredFirstRead: AgentLoopTool? = nil) throws {
+                 requiredFirstRead: AgentLoopTool? = nil, orderedActions: [AgentLoopAction]? = nil) throws {
         guard AgentLoopContract.safeText(goal, max: 1_200, bytes: 8_000, allowNewlines: true),
               (3...1_200).contains(goal.count), (1...6).contains(maxSteps),
               exactStandingWrites.count <= 6 else { throw AgentLoopIssue.invalidGoal }
@@ -148,6 +149,14 @@ package struct AgentLoopRequest: Identifiable, Sendable {
         self.tools = allowed.union([.finish]); self.exactStandingWrites = exactStandingWrites
         self.allowStandingMemory = allowStandingMemory
         self.maxSteps = route == .local ? maxSteps : 1
+        self.orderedActions = orderedActions
+        if let orderedActions {
+            guard route == .local, requiredFirstRead == nil, !allowMemory, !allowStandingMemory,
+                  exactStandingWrites.isEmpty, (1...6).contains(orderedActions.count), orderedActions.count == maxSteps,
+                  Set(orderedActions.map(\.deduplicationKey)).count == orderedActions.count,
+                  orderedActions.allSatisfy({ $0.tool.writes && AgentLoopContract.valid($0, request: self) })
+            else { throw AgentLoopIssue.invalidAction }
+        }
         guard exactStandingWrites.allSatisfy({ $0.tool.creates && allowed.contains($0.tool) &&
             AgentLoopContract.valid($0, request: self) }) else { throw AgentLoopIssue.invalidAction }
     }
@@ -390,7 +399,7 @@ package struct AgentLoopOutcome: Sendable {
         }
         if receipts.isEmpty { lines.append("Подтверждённых изменений: 0.") }
         else { lines.append("Подтверждённых изменений: \(receipts.count).") }
-        lines.append(end.label)
+        lines.append(request.orderedActions != nil && end == .finished ? "Все шаги утверждённого пакета выполнены." : end.label)
         if let modelAdvice {
             lines.append("Комментарий модели (рекомендация, не подтверждение выполнения):\n" + modelAdvice)
         }
@@ -680,19 +689,25 @@ package struct AgentLoopEnvironment {
 
         for ordinal in 1...request.maxSteps {
             if let end = interrupted() { return outcome(end) }
-            let input: AgentLoopModelInput
-            do { input = try AgentLoopContract.input(request, observations: observations) }
-            catch { return outcome(.limit) }
-            let raw: String
-            if ordinal == 1, request.requiredFirstRead == .readDayContext {
-                raw = #"{"tool":"read_day_context"}"#
+            let action: AgentLoopAction
+            if let ordered = request.orderedActions {
+                action = ordered[ordinal - 1]
             } else {
-                calls += 1
-                do { raw = try await environment.propose(input) }
-                catch { return outcome(interrupted() ?? (error is CancellationError ? .cancelled : .modelFailure)) }
+                let input: AgentLoopModelInput
+                do { input = try AgentLoopContract.input(request, observations: observations) }
+                catch { return outcome(.limit) }
+                let raw: String
+                if ordinal == 1, request.requiredFirstRead == .readDayContext {
+                    raw = #"{"tool":"read_day_context"}"#
+                } else {
+                    calls += 1
+                    do { raw = try await environment.propose(input) }
+                    catch { return outcome(interrupted() ?? (error is CancellationError ? .cancelled : .modelFailure)) }
+                }
+                if let end = interrupted() { return outcome(end) }
+                guard let parsed = try? AgentLoopContract.parse(raw, request: request) else { return outcome(.malformed) }
+                action = parsed
             }
-            if let end = interrupted() { return outcome(end) }
-            guard let action = try? AgentLoopContract.parse(raw, request: request) else { return outcome(.malformed) }
             if case .finish(let answer) = action { modelAdvice = answer; return outcome(.finished) }
             guard seen.insert(action.deduplicationKey).inserted else { return outcome(.repeatedAction) }
             let step = AgentLoopStep(key: .init(run: request.id, ordinal: ordinal), scope: request.scope,
@@ -750,6 +765,148 @@ package struct AgentLoopEnvironment {
             }
             if request.route == .remoteProposalOnly { return outcome(.remoteProposalComplete) }
         }
-        return outcome(.limit)
+        return outcome(request.orderedActions != nil ? .finished : .limit)
+    }
+}
+
+/// Explicit owner-authored workflow. Each line is a separate, exact proposal.
+/// No implicit consent, model inference, connector or shell.
+package struct AgentOrderedPlan: Sendable {
+    package let actions: [AgentLoopAction]
+    package static func matches(_ goal: String) -> Bool {
+        goal.lowercased().hasPrefix("пакет:") || goal.lowercased() == "продолжить пакет"
+    }
+    package static func parse(_ goal: String) throws -> Self {
+        let lines = goal.split(separator: "\n", omittingEmptySubsequences: false).map { String($0).trimmingCharacters(in: .whitespaces) }
+        guard lines.first?.lowercased() == "пакет:", (3...7).contains(lines.count) else { throw AgentLoopIssue.invalidGoal }
+        var actions: [AgentLoopAction] = []
+        for line in lines.dropFirst() {
+            let pieces = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pieces.count == 2 else { throw AgentLoopIssue.invalidAction }
+            let name = pieces[0].lowercased(), value = pieces[1].trimmingCharacters(in: .whitespaces)
+            switch name {
+            case "задача": actions.append(.createTask(title: value))
+            case "проект": actions.append(.createProject(title: value))
+            case "шаг":
+                let pair = value.components(separatedBy: " → ")
+                guard pair.count == 2 else { throw AgentLoopIssue.invalidAction }
+                actions.append(.addProjectStep(projectTitle: pair[0], stepTitle: pair[1]))
+            default: throw AgentLoopIssue.invalidAction
+            }
+        }
+        let tools = Set(actions.map(\.tool))
+        _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: tools, maxSteps: actions.count, orderedActions: actions)
+        return .init(actions: actions)
+    }
+    package static let modelInstructions = """
+        Ты локальный планировщик MAIN. Разбей цель владельца на 2–6 небольших проверяемых локальных действий.
+        Верни только JSON-массив объектов {"tool":"create_task","title":"…"}.
+        Только если владелец явно просит создать новый проект, можно предложить {"tool":"create_project","title":"…"},
+        затем {"tool":"add_project_step","title":"Точное название только что предложенного проекта","value":"Название шага"}.
+        Не предлагай чтение или изменение существующих записей, удаление, сроки, внешние действия, команды shell.
+        Это только предложение: каждый шаг отдельно подтверждается человеком, никаких выполненных действий не утверждай.
+        """
+    package static var modelSchema: [String: any Sendable] {
+        let properties: [String: any Sendable] = [
+            "tool": ["type": "string", "enum": ["create_task", "create_project", "add_project_step"]] as [String: any Sendable],
+            "title": ["type": "string", "maxLength": 180] as [String: any Sendable],
+            "value": ["type": "string", "maxLength": 180] as [String: any Sendable]]
+        return ["type": "array", "minItems": 2, "maxItems": 6,
+                "items": ["type": "object", "properties": properties, "required": ["tool", "title"], "additionalProperties": false] as [String: any Sendable]]
+    }
+    package static func modelGoal(_ goal: String) -> String? {
+        let prefix = "спланируй пакет:"
+        guard goal.lowercased().hasPrefix(prefix) else { return nil }
+        let value = String(goal.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...1200).contains(value.count), AgentLoopContract.safeText(value, max: 1200, bytes: 8000, allowNewlines: true) else { return nil }
+        return value
+    }
+
+    package static func remoteModelGoal(_ goal: String) -> String? {
+        let prefix = "облачный пакет:"
+        guard goal.lowercased().hasPrefix(prefix) else { return nil }
+        let value = String(goal.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 4000, AgentMissionModelContract.remoteInput(value) == value else { return nil }
+        return value
+    }
+
+    /// The existing one-tool OpenRouter contract is deliberately flat. The
+    /// value is a bounded JSON string, not an array of executable tool calls.
+    package static func remotePlan(_ raw: String, goal: String) throws -> Self {
+        guard AgentMissionModelContract.remoteInput(goal) == goal,
+              raw.utf8.count <= 2048, let fields = AgentLoopContract.strictObject(raw),
+              Set(fields.keys) == ["plan_json"], let plan = fields["plan_json"],
+              plan.utf8.count <= 1500, plan.count <= 1200 else { throw AgentLoopIssue.invalidAction }
+        return try modelPlan(plan, goal: goal)
+    }
+
+    /// Accept strict JSON objects with exact fields. Reject malformed or
+    /// duplicate-key output as a whole; never re-feed it to the agent.
+    package static func modelPlan(_ raw: String, goal: String) throws -> Self {
+        guard raw.utf8.count <= 8192, AgentLoopContract.safeText(goal, max: 1200, bytes: 8000, allowNewlines: true) else { throw AgentLoopIssue.invalidGoal }
+        let bytes = Array(raw.utf8); var offset = 0
+        func skip() { while offset < bytes.count && [9, 10, 13, 32].contains(bytes[offset]) { offset += 1 } }
+        skip(); guard offset < bytes.count, bytes[offset] == 91 else { throw AgentLoopIssue.invalidAction }; offset += 1
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal, tools: [.createTask, .createProject, .addProjectStep])
+        let explicitProject = goal.range(of: #"(?i)\b(?:создай|создать|добавь|заведи|организуй)\s+(?:новый\s+|мне\s+)?проект\b"#, options: .regularExpression) != nil
+        var actions: [AgentLoopAction] = [], project: String?
+        while true {
+            skip(); guard offset < bytes.count, bytes[offset] == 123, actions.count < 6 else { throw AgentLoopIssue.invalidAction }
+            let start = offset; offset += 1; var quoted = false
+            while offset < bytes.count {
+                if quoted && bytes[offset] == 92 { offset += 2; continue }
+                if bytes[offset] == 34 { quoted.toggle() }
+                else if !quoted && bytes[offset] == 125 { break }
+                else if !quoted && [123, 91, 93].contains(bytes[offset]) { throw AgentLoopIssue.invalidAction }
+                offset += 1
+            }
+            guard offset < bytes.count, !quoted, bytes[offset] == 125 else { throw AgentLoopIssue.invalidAction }
+            offset += 1
+            let action = try AgentLoopContract.parse(String(decoding: bytes[start..<offset], as: UTF8.self), request: request)
+            switch action {
+            case .createTask: break
+            case .createProject(let title):
+                guard explicitProject, project == nil else { throw AgentLoopIssue.invalidAction }
+                project = title
+            case .addProjectStep(let title, _):
+                guard title == project else { throw AgentLoopIssue.invalidAction }
+            default: throw AgentLoopIssue.invalidAction
+            }
+            actions.append(action)
+            skip(); guard offset < bytes.count else { throw AgentLoopIssue.invalidAction }
+            if bytes[offset] == 93 { offset += 1; skip(); break }
+            guard bytes[offset] == 44 else { throw AgentLoopIssue.invalidAction }; offset += 1
+        }
+        guard offset == bytes.count, (2...6).contains(actions.count) else { throw AgentLoopIssue.invalidAction }
+        _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: Set(actions.map(\.tool)),
+                                 maxSteps: actions.count, orderedActions: actions)
+        return .init(actions: actions)
+    }
+
+    package var summary: String {
+        actions.enumerated().map { "\($0.offset + 1). \($0.element.tool.label): \($0.element.argument ?? "")" }.joined(separator: "\n")
+    }
+
+    /// Only a verified prefix can be removed from a stopped plan. An unknown
+    /// write or invalid result cannot become new authority to repeat it.
+    package static func resumableSuffix(_ actions: [AgentLoopAction], outcome: AgentLoopOutcome) -> [AgentLoopAction]? {
+        guard [.cancelled, .permissionDenied, .notExecuted, .unavailable].contains(outcome.end),
+              outcome.request.orderedActions == actions else { return nil }
+        var committed = 0
+        for (index, observation) in outcome.observations.enumerated() {
+            guard committed < actions.count, observation.step.action == actions[committed],
+                  observation.step.key.run == outcome.request.id, observation.step.key.ordinal == committed + 1 else { return nil }
+            switch observation.result {
+            case .committed(let receipt):
+                guard receipt.valid(for: observation.step) else { return nil }
+                committed += 1
+            case .notExecuted:
+                guard index == outcome.observations.count - 1 else { return nil }
+                return Array(actions.dropFirst(committed))
+            default: return nil
+            }
+        }
+        guard committed < actions.count else { return nil }
+        return Array(actions.dropFirst(committed))
     }
 }

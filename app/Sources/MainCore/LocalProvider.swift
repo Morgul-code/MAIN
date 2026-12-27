@@ -129,6 +129,13 @@ import Observation
                                              schema: AgentMissionModelContract.schema, module: .planning, maxTokens: 640, valid: valid, authorizeDispatch: authorizeDispatch)
     }
 
+    package func proposeAgentOrderedPlan(_ goal: String, valid: @escaping @MainActor () -> Bool) async throws -> String {
+        guard valid(), let input = AgentMissionModelContract.input(goal: goal, context: []) else { throw Failure.denied }
+        return try await structuredCandidate(input, instructions: AgentOrderedPlan.modelInstructions,
+                                             schema: AgentOrderedPlan.modelSchema, module: .planning,
+                                             maxTokens: 900, valid: valid)
+    }
+
     package func proposeAgentMemoryQuery(_ goal: String, valid: @escaping @MainActor () -> Bool = { true }) async throws -> String {
         guard valid(), let source = AgentMemoryTool.proposalInput(goal: goal) else { throw Failure.denied }
         return try await structuredCandidate(source, instructions: AgentMemoryTool.proposalInstructions,
