@@ -32,6 +32,24 @@ struct ManualWorkActivityTests {
         #expect(activity.state == .finished && activity.digest == nil)
     }
 
+    @Test func fifteenMinuteCapCannotBeExtendedByAnotherStartOrDuplicateCategory() {
+        var activity = ManualWorkActivity()
+        activity.begin(at: 100, category: .development, length: .fifteen)
+        activity.select(.development, at: 160)
+        activity.begin(at: 170, category: .reading, length: .thirty)
+        #expect(activity.category == .development && activity.remaining(at: 160) == 840)
+        activity.select(.study, at: 700)
+        activity.finish(at: 10_000)
+        #expect(activity.state == .finished && activity.digest?.totalMinutes == 15)
+        #expect(activity.digest?.buckets == [.init(category: .development, minutes: 10), .init(category: .study, minutes: 5)])
+        activity.select(.other, at: 10_001)
+        #expect(activity.digest?.totalMinutes == 15)
+        activity.discard()
+        #expect(activity.digest == nil)
+        activity.begin(at: 20_000, category: .reading)
+        #expect(activity.remaining(at: 20_000) == 1800)
+    }
+
     @Test func discardedOrInvalidSessionCannotBeSaved() {
         var activity = ManualWorkActivity()
         activity.begin(at: 100, category: .study)
