@@ -587,9 +587,38 @@ package struct OpenRouterToolDefinition: Sendable {
 
     private func decode(_ data: Data) throws -> Chunk {
         guard data.count <= 2_000_000 else { throw Failure.provider }
-        let value = try JSONDecoder().decode(Chunk.self, from: data)
-        guard value.error == nil else { throw Failure.provider }
+        let value: Chunk
+        do {
+            value = try JSONDecoder().decode(Chunk.self, from: data)
+        } catch {
+            // A malformed usage envelope can still contain explicit billing
+            // evidence. Do not lose the profile-wide paid incident latch
+            // because token totals or another response field were invalid.
+            try rejectExplicitCost(data)
+            throw error
+        }
+        if value.error != nil {
+            try rejectExplicitCost(data)
+            throw Failure.provider
+        }
         return value
+    }
+
+    /// Check only a bounded, structured numeric usage.cost on an otherwise
+    /// rejected response. Never interpret strings/booleans as money or log
+    /// a provider envelope. The normal capture() path remains authoritative
+    /// for complete metering; rejected metering stays unknown.
+    private func rejectExplicitCost(_ data: Data) throws {
+        guard data.count <= 2_000_000,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let usage = object["usage"] as? [String: Any],
+              let number = usage["cost"] as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.compare(NSNumber(value: 0)) != .orderedSame else { return }
+        billingIncident = true
+        connected = false
+        catalogDate = nil
+        throw Failure.budget
     }
     private func checkModel(_ reported: String?, selected: String, known: Set<String>) throws {
         guard let reported else { return } // OpenRouter may omit it on usage-only chunks.
@@ -747,7 +776,13 @@ package struct OpenRouterToolDefinition: Sendable {
             let reply = try await http.fetch(req)
             try current(session)
             guard valid() else { throw Failure.cancelled }
-            let chunk = try decode(Self.checked(reply))
+            let body: Data
+            do { body = try Self.checked(reply) }
+            catch {
+                try rejectExplicitCost(reply.body)
+                throw error
+            }
+            let chunk = try decode(body)
             try capture(chunk.usage, in: &meter)
             guard chunk.model != nil else { throw Failure.provider }
             try checkModel(chunk.model, selected: selected, known: known)

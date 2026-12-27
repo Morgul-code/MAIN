@@ -333,6 +333,69 @@ import Testing
         #expect(mock.requests.count == count)
     }
 
+    @Test func malformedAndErrorFramesCannotHideExplicitPaidIncident() async throws {
+        let envelopes: [[String: Any]] = [
+            ["model": chosen, "choices": [], "usage": ["cost": 0.0002]],
+            ["error": ["message": "synthetic failure"],
+             "usage": ["prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3, "cost": 0.0002]]
+        ]
+        for envelope in envelopes {
+            let (provider, mock) = try await prepare()
+            let budget = OpenRouterBudgetFixture()
+            provider.bindBudget(to: budget)
+            try provider.choose(chosen)
+            mock.streamLines = [try frame(envelope)]
+            await #expect(throws: Failure.budget) {
+                try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+            }
+            #expect(budget.state.unexpectedCost && budget.settleCount == 1)
+            #expect(!provider.connected && provider.usage.unknownUsageRequests == 1)
+            // A successful explicit catalog refresh cannot clear the
+            // persisted incident or permit a second generation.
+            try mock.enqueue(["data": ["label": "synthetic"]])
+            try mock.enqueue(["data": [entry(chosen)]])
+            try await provider.refreshCatalog()
+            let count = mock.requests.count
+            await #expect(throws: Failure.budget) {
+                try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+            }
+            #expect(mock.requests.count == count && budget.reserveCount == 1)
+        }
+    }
+
+    @Test func malformedUnknownAndZeroCostsAreNotInventedBillingEvidence() async throws {
+        let costs: [Any] = [0, true, "0.0002", NSNull()]
+        for raw in costs {
+            let (provider, mock) = try await prepare()
+            let budget = OpenRouterBudgetFixture()
+            provider.bindBudget(to: budget)
+            try provider.choose(chosen)
+            mock.streamLines = [try frame(["model": chosen, "choices": [], "usage": ["cost": raw]])]
+            await #expect(throws: Failure.provider) {
+                try await provider.stream([Turn(role: .user, content: "fixture")]) { _ in }
+            }
+            #expect(!budget.state.unexpectedCost && budget.settleCount == 1)
+            #expect(provider.usage.unknownUsageRequests == 1)
+        }
+    }
+
+    @Test func toolHTTPErrorWithExplicitCostLatchesWithoutInventingMeter() async throws {
+        let (provider, mock) = try await prepare()
+        let budget = OpenRouterBudgetFixture()
+        provider.bindBudget(to: budget)
+        try provider.choose(chosen)
+        let definition = OpenRouterToolDefinition(name: "main_propose_action", description: "Propose only",
+            parameters: ["type": "object", "properties": [
+                "title": ["type": "string", "maxLength": 180] as [String: any Sendable]],
+                "required": ["title"], "additionalProperties": false])
+        try mock.enqueue(["error": ["message": "synthetic failure"], "usage": ["cost": 0.0002]], status: 503)
+        await #expect(throws: Failure.budget) {
+            _ = try await provider.proposeTool(goal: "fixture", tool: definition, valid: { true }, authorizeDispatch: { true })
+        }
+        #expect(budget.state.unexpectedCost && budget.settleCount == 1)
+        #expect(!provider.connected && provider.usage.unknownUsageRequests == 1)
+    }
+
     @Test func toolProposalSingleNamedCallWithAuthorityAndStrictArguments() async throws {
         let (provider, mock) = try await prepare()
         try provider.choose(chosen)
