@@ -47,8 +47,8 @@ struct MorningBriefingView: View {
                     heading(brief)
                     if brief.available {
                         if brief.taskDataAvailable {
-                            metrics(brief)
                             focus(brief)
+                            metrics(brief)
                             agenda(brief)
                             windows(brief)
                         }
@@ -129,18 +129,34 @@ struct MorningBriefingView: View {
     }
 
     private func metrics(_ brief: MorningBriefing) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], spacing: 8) {
-            DashboardMetric(title: "На сегодня", value: String(brief.openTodayCount),
-                            icon: "calendar", tint: Theme.signal, footnote: "Включая просроченные")
-            DashboardMetric(title: "Просрочено", value: String(brief.overdueCount),
-                            icon: "exclamationmark.circle", tint: brief.overdueCount > 0 ? Theme.warning : Theme.secondary)
-            DashboardMetric(title: "Завершено сегодня", value: String(brief.completedTodayCount),
-                            icon: "checkmark.circle", tint: Theme.accent)
-            if brief.noDurationCount > 0 {
-                DashboardMetric(title: "Без длительности", value: String(brief.noDurationCount),
-                                icon: "clock", tint: Theme.secondary, footnote: "Среди дел на сегодня")
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 8) { metricCards(brief) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], spacing: 8) { metricCards(brief) }
         }
+    }
+
+    @ViewBuilder private func metricCards(_ brief: MorningBriefing) -> some View {
+        metric("На сегодня", brief.openTodayCount, tint: Theme.signal, detail: "Включая просроченные")
+        metric("Просрочено", brief.overdueCount, tint: brief.overdueCount > 0 ? Theme.warning : Theme.secondary)
+        metric("Готово сегодня", brief.completedTodayCount, tint: Theme.accent)
+        if brief.noDurationCount > 0 {
+            metric("Без длительности", brief.noDurationCount, tint: Theme.secondary, detail: "Среди дел на сегодня")
+        }
+    }
+
+    private func metric(_ title: String, _ value: Int, tint: Color, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.weight(.medium))
+                .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(String(value)).font(.system(size: 24, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(tint)
+            if let detail {
+                Text(detail).font(.caption2).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(11).frame(minWidth: 106, maxWidth: .infinity, minHeight: 80, alignment: .topLeading)
+            .background(Theme.panel.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityElement(children: .combine)
     }
 
     private func agenda(_ brief: MorningBriefing) -> some View {

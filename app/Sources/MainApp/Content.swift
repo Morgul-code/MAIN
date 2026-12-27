@@ -222,7 +222,7 @@ struct Content: View {
                     Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                 }.padding(.horizontal, 10).frame(height: 34)
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.accent)
                 .frame(maxWidth: 188)
                 .disabled(main.locked || main.confidential)
                 .accessibilityLabel("Выбрать модель").accessibilityValue(status.model)
@@ -250,35 +250,48 @@ struct Content: View {
     }
 
     private var welcome: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) {
-                        Mark().frame(width: 40).shadow(color: Theme.accent.opacity(0.3), radius: 10)
-                        Text("MAIN").font(.system(size: 13, weight: .bold)).tracking(2.2)
-                            .foregroundStyle(Theme.accent)
+        GeometryReader { geo in
+            let compact = geo.size.width < 580
+            ScrollView {
+                VStack(alignment: .leading, spacing: compact ? 12 : 20) {
+                    VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+                        HStack(spacing: 10) {
+                            Mark().frame(width: compact ? 30 : 40)
+                                .shadow(color: Theme.accent.opacity(0.3), radius: 10)
+                            Text("MAIN").font(.system(size: 13, weight: .bold)).tracking(2.2)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        Text(main.searching ? "Ищу в памяти…" : main.busy ? "Подключаюсь…" : "С чего начнём?")
+                            .font(.system(size: compact ? 26 : 32, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(welcomeText).font(.callout).foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !main.busy && !status.ready {
+                            Button("Настроить модель") { main.openSettings() }
+                                .buttonStyle(PlanActionStyle(primary: true))
+                        }
                     }
-                    Text(main.searching ? "Ищу в памяти…" : main.busy ? "Подключаюсь…" : "С чего начнём?")
-                        .font(.system(size: 32, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(welcomeText).font(.callout).foregroundStyle(Theme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !main.busy && !status.ready {
-                        Button("Настроить модель") { main.openSettings() }
-                            .buttonStyle(PlanActionStyle(primary: true))
+                    if !main.busy {
+                        Text("Быстрый старт").font(.headline).foregroundStyle(Theme.secondary)
+                        if compact {
+                            VStack(spacing: 6) { quickStarts(compact: true) }
+                        } else {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                                quickStarts(compact: false)
+                            }
+                        }
                     }
-                }
-                if !main.busy {
-                    Text("Быстрый старт").font(.headline).foregroundStyle(Theme.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                        suggestion("calendar", "Спланировать день", "Распределить дела", "Что сегодня делать?")
-                        suggestion("checklist", "Создать задачу", "Записать следующее дело", "Создай задачу ")
-                        suggestion("bookmark", "Запомнить", "Сохранить важный факт", "Запомни: ")
-                    }
-                }
-            }.frame(maxWidth: 650, alignment: .leading)
-                .padding(24).frame(maxWidth: .infinity, alignment: .center)
-        }.defaultScrollAnchor(.center, for: .alignment)
+                }.frame(maxWidth: 650, alignment: .leading)
+                    .padding(compact ? 16 : 24)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }.defaultScrollAnchor(.center, for: .alignment)
+        }
+    }
+
+    @ViewBuilder private func quickStarts(compact: Bool) -> some View {
+        suggestion("calendar", "Спланировать день", "Распределить дела", "Что сегодня делать?", compact: compact)
+        suggestion("checklist", "Создать задачу", "Записать следующее дело", "Создай задачу ", compact: compact)
+        suggestion("bookmark", "Запомнить", "Сохранить важный факт", "Запомни: ", compact: compact)
     }
 
     private var welcomeText: String {
@@ -297,25 +310,41 @@ struct Content: View {
         }
     }
 
-    private func suggestion(_ icon: String, _ label: String, _ detail: String, _ draft: String) -> some View {
+    private func suggestion(_ icon: String, _ label: String, _ detail: String, _ draft: String, compact: Bool) -> some View {
         Button {
             chat.draft = draft
             focused = true
         } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Image(systemName: icon).foregroundStyle(Theme.accent)
-                        .font(.system(size: 19, weight: .semibold))
-                    Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
-                        .foregroundStyle(Theme.secondary)
+            Group {
+                if compact {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon).foregroundStyle(Theme.accent)
+                            .font(.system(size: 17, weight: .semibold)).frame(width: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(label).font(.callout.weight(.semibold))
+                            Text(detail).font(.caption).foregroundStyle(Theme.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.secondary)
+                    }.padding(.horizontal, 12).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            Image(systemName: icon).foregroundStyle(Theme.accent)
+                                .font(.system(size: 19, weight: .semibold))
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        Text(label).font(.callout.weight(.semibold))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Text(detail).font(.caption).foregroundStyle(Theme.secondary)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }.padding(13).frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
                 }
-                Text(label).font(.callout.weight(.semibold))
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Text(detail).font(.caption).foregroundStyle(Theme.secondary)
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            }.padding(13).frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11))
+            }.background(Theme.panel, in: RoundedRectangle(cornerRadius: 11))
                 .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke) }
         }.buttonStyle(WorkspaceRowButtonStyle())
             .disabled(main.locked || main.voice.preview || chat.hasDraft)
@@ -612,7 +641,7 @@ struct Content: View {
                         }
                         Button { send() } label: {
                             Label(main.voice.phase == .recording ? "Завершить" : "Отправить", systemImage: "arrow.up")
-                        }.buttonStyle(PlanActionStyle(primary: true)).opacity(main.canSubmit || main.voice.phase == .recording ? 1 : 0.4)
+                        }.buttonStyle(PlanActionStyle(primary: true))
                             .disabled(!main.canSubmit && main.voice.phase != .recording).keyboardShortcut(.return, modifiers: .command)
                             .help(main.voice.phase == .recording ? "Завершить запись и отправить (⌘↩)" : "Отправить (↩)")
                             .accessibilityLabel(main.voice.phase == .recording ? "Завершить запись и отправить" : "Отправить")

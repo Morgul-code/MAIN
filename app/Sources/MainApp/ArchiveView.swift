@@ -44,7 +44,7 @@ struct ChatRail: View {
                             link(.tasks, "checklist").keyboardShortcut("t", modifiers: [.command, .shift])
                             link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
                         }
-                        railLabel("РАБОЧЕЕ ПРОСТРАНСТВО").padding(.top, 4)
+                        railLabel("ПРОСТРАНСТВО").padding(.top, 4)
                         LazyVGrid(columns: [GridItem(.flexible(minimum: 65), spacing: 6),
                                             GridItem(.flexible(minimum: 65), spacing: 6)], spacing: 6) {
                             tileLink(.projects, "folder")
@@ -86,7 +86,7 @@ struct ChatRail: View {
                                 Image(systemName: "chevron.down").font(.caption2)
                             }.padding(.horizontal, 7).frame(height: 27)
                                 .foregroundStyle(Theme.secondary)
-                        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.accent)
                             .accessibilityLabel("Поручения и инбокс мыслей")
                     }.disabled(main.workspace == nil)
                     Divider()

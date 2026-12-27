@@ -15,3 +15,5 @@ Design problem: frequent tasks competed with settings and developer controls. Th
 All original interactions, disabled checks, draft/voice logic, model menu choices, review/confirmation barriers and provider status details are preserved. No new external access, no API calls, no files or account changes.
 
 Native visual audit command: MAIN.app/Contents/MacOS/MAIN --ux-audit --themes --modules --redesign. Existing 32 snapshots plus 4 new synthetic empty/history captures at wide and narrow, verifying draft and conversation identity survive resizing. Visual review and native regression are separate from physical user acceptance; real cloud accounts and microphone are not used.
+
+Visual audit refinement: narrow welcome uses short action rows so all three quick starts remain visible; Today puts next action above a compact, responsive stat strip; disabled send remains legible. Sidebar section title fits the narrow rail.
