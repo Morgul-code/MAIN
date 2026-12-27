@@ -871,10 +871,16 @@ struct LocalTaskNavigation {
                [.offline, .quota, .expired, .restricted, .provider, .scope].contains(failure) { fallback = failure.message }
             if mode == .openrouter, chat.exchanges.last?.id == sentID, case let .failed(failure) = completed.state,
                [.offline, .quota, .expired, .restricted, .provider, .interrupted, .scope, .budget, .unsupported].contains(failure) {
+                // Only the typed quota failure uses the provider's fixed,
+                // sanitized diagnostic; no response body or key is displayed.
+                let reason: String
+                if failure == .quota, let diagnostic = openRouter.lastIssue, diagnostic.hasPrefix("OpenRouter: ") {
+                    reason = String(diagnostic.dropFirst("OpenRouter: ".count))
+                } else { reason = failure.message }
                 if completed.answer.isEmpty, chat.draft == completed.prompt, chat.attachments.isEmpty {
-                    switchFromOpenRouterToLocal(reason: failure.message)
+                    switchFromOpenRouterToLocal(reason: reason)
                 } else {
-                    notice = "OpenRouter: " + failure.message + " Выбери локальную модель для продолжения."
+                    notice = "OpenRouter: " + reason + " Выбери локальную модель для продолжения."
                 }
                 return
             }

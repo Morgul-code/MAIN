@@ -140,6 +140,8 @@ private actor OpenRouterAppOfflineServer: ServerConnection {
         #expect(main.chat.draft == original && http.requests.count == 3)
         #expect(localHTTP.requests.allSatisfy { $0.url?.path == "/api/tags" })
         #expect(main.local.capabilities.ready && main.chat.exchanges.isEmpty)
+        #expect(main.notice?.contains("429") == true && main.notice?.contains("временный лимит модели/провайдера") == true)
+        #expect(main.notice?.contains("ChatGPT") == false && main.notice?.contains("автоматически не отправлен") == true)
     }
     @Test func explicitProjectAndImportedCopyStayLocalWithOpenRouterSelected() async throws {
         let http = OpenRouterAppTransport(), provider = try await ready(http)

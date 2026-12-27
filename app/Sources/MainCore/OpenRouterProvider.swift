@@ -491,7 +491,11 @@ package struct OpenRouterToolDefinition: Sendable {
         let safe = Failure.safe(error)
         switch safe {
         case .expired: lastIssue = "OpenRouter: API-ключ отклонён. Проверьте ключ."
-        case .quota: lastIssue = "OpenRouter: лимит исчерпан; автоматического повтора нет."
+        case .quota:
+            // HTTP 429 does not prove that the account's daily free-model
+            // counter is exhausted; a provider/model/short-period limit
+            // can produce the same status. Do not claim a fresh quota.
+            lastIssue = "OpenRouter: запрос ограничен (429). Это может быть квота аккаунта или временный лимит модели/провайдера. Обновите квоту в настройках; если запросы остались, выберите другую бесплатную модель. Автоматического повтора нет."
         case .offline: lastIssue = "OpenRouter: защищённое соединение недоступно."
         case .budget: lastIssue = "OpenRouter: бесплатный маршрут не подтверждён; запросы остановлены."
         case .restricted: lastIssue = "OpenRouter: доступ ограничен аккаунтом, регионом или условиями."

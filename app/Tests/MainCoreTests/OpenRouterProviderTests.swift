@@ -281,6 +281,12 @@ import Testing
             let count = mock.requests.count
             await #expect(throws: issue) { try await provider.stream(msg) { _ in } }
             #expect(mock.requests.count == count + 1)
+            if issue == .quota {
+                #expect(provider.lastIssue?.contains("429") == true)
+                #expect(provider.lastIssue?.contains("временный лимит модели/провайдера") == true)
+                #expect(provider.lastIssue?.contains("лимит исчерпан") == false)
+                #expect(!issue.message.contains("ChatGPT"))
+            }
         }
         mock.failure = nil
         try stream(mock); mock.streamLines.removeLast()
