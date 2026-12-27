@@ -323,4 +323,49 @@ import Testing
         let invalid = await AgentLoop().run(r, environment: invalidRead.environment())
         #expect(invalid.end == .invalidResult && invalid.observations.isEmpty)
     }
+    @Test func orderedPacketHasNoModelCallAndRequiresEveryReview() async throws {
+        let goal = "пакет:\nзадача: Синтетический эскиз\nпроект: Синтетическая керамика"
+        let plan = try AgentOrderedPlan.parse(goal)
+        let request = try AgentLoopRequest(scope: UUID(), goal: goal,
+            tools: Set(plan.actions.map(\.tool)), maxSteps: plan.actions.count, orderedActions: plan.actions)
+        let mock = ScriptedLoop([])
+        mock.authorizeAction = { step in
+            step.key.ordinal == 1 ? .permit(.init(step: step, basis: .ownerReview)) : .denied
+        }
+        let runner = AgentLoop()
+        let first = await runner.run(request, environment: mock.environment())
+        #expect(first.end == .permissionDenied && first.receipts.count == 1 && first.modelCalls == 0)
+        #expect(mock.inputs.isEmpty && mock.executed.map(\.action) == Array(plan.actions.prefix(1)))
+        let suffix = try #require(AgentOrderedPlan.resumableSuffix(plan.actions, outcome: first))
+        #expect(suffix == Array(plan.actions.dropFirst()))
+        let next = try AgentLoopRequest(scope: request.scope, goal: goal,
+            tools: Set(suffix.map(\.tool)), maxSteps: suffix.count, orderedActions: suffix)
+        mock.authorizeAction = nil
+        let result = await runner.run(next, environment: mock.environment())
+        #expect(result.end == .finished && result.receipts.count == 1 && result.modelCalls == 0)
+        #expect(mock.executed.map(\.action) == plan.actions && mock.inputs.isEmpty)
+        #expect(result.text.contains("Все шаги утверждённого пакета выполнены"))
+        #expect(AgentOrderedPlan.resumableSuffix(suffix, outcome: result) == nil)
+    }
+
+    @Test func orderedPacketRejectsDuplicatesExternalActionsAndUnknownWriteResume() async throws {
+        for invalid in ["пакет:\nзадача: Эскиз\nзадача: эскиз", "пакет:\nзадача: Эскиз\nemail: Получатель",
+                        "пакет:\nзадача: Эскиз\nзадача: sudo rm", "пакет:\nзадача: Только одна"] {
+            #expect(throws: AgentLoopIssue.self) { try AgentOrderedPlan.parse(invalid) }
+        }
+        let goal = "пакет:\nзадача: Эскиз\nпроект: Керамика"
+        let plan = try AgentOrderedPlan.parse(goal)
+        let r = try AgentLoopRequest(scope: UUID(), goal: goal, tools: Set(plan.actions.map(\.tool)),
+                                     maxSteps: 2, orderedActions: plan.actions)
+        let mock = ScriptedLoop([])
+        mock.executeAction = { _, _ in .uncertain }
+        let outcome = await AgentLoop().run(r, environment: mock.environment())
+        #expect(outcome.end == .uncertain && mock.executed.count == 1 && mock.inputs.isEmpty)
+        #expect(AgentOrderedPlan.resumableSuffix(plan.actions, outcome: outcome) == nil)
+        let denied = ScriptedLoop([])
+        denied.authorizeAction = { .permit(.init(step: $0, basis: .exactOwnerStandingWrite)) }
+        let blocked = await AgentLoop().run(r, environment: denied.environment())
+        #expect(blocked.end == .permissionDenied && denied.executed.isEmpty)
+    }
+
 }

@@ -133,6 +133,7 @@ import MainDomain
     var agentChatArmed = false
     var remoteAgentPreview: RemoteAgentGoalPreview?
     var agentChatContinuation: AgentChatContinuation?
+    var agentOrderedCheckpoint: AgentOrderedCheckpoint?
     var agentChatEnabled: Bool { agentChatArmed && !confidential && !inLab && mode != .demo && workspace?.networked == false }
     func usesAgentChat(_ text: String) -> Bool {
         AgentChatCommand.matches(text) || followsAgentChat(text) || (agentChatEnabled && !Conversation.blocksRemote(text))
@@ -220,6 +221,7 @@ import MainDomain
     private func finishChatSwitch(notice: String?) {
         agentChatArmed = false
         agentChatContinuation = nil
+        agentOrderedCheckpoint = nil
         voice.stop()
         voice.clearPreview()
         conversation = Conversation()
