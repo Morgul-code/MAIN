@@ -95,6 +95,8 @@ private struct Replica: Codable {
     @ObservationIgnored private var localEngineeringHost: EngineeringDryRunHost?
     private var replica: Replica
     @ObservationIgnored private var persistedReplicaData: Data?
+    // Invalidate dialogue review on any encrypted replica write without comparing transcript text.
+    package private(set) var dialogueObservationEpoch = UUID()
     package var networked: Bool { server.networked }
     package var cursor: Int { replica.canonical.cursor }
     package private(set) var receivedRows = 0
@@ -478,6 +480,7 @@ private struct Replica: Codable {
         try ProtectedFiles.write(data, to: cache)
         persistedReplicaData = data
         replica = copy
+        dialogueObservationEpoch = UUID()
     }
 
     package var modelBudgetState: ModelBudgetState { replica.modelBudgetState ?? .init() }
@@ -1873,6 +1876,96 @@ private struct Replica: Codable {
         guard !confidential, !networked else { throw ObservationIssue.denied }
         let host = try observationHost()
         try await host.service.disableCache(source: .macActivity, profileRevision: revision)
+        try requireCurrentObservationProfile()
+    }
+
+    /// Metadata-only access to the already saved ordinary local archive.
+    /// No reliable archive topic classification: any category restriction
+    /// closes this source rather than reading or guessing conversation text.
+    package func dialogueObservationAllowed(confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil && grants.memory && grants.blockedContext.isEmpty && observationProfileCurrent
+    }
+
+    package func dialogueObservationPage(confidential: Bool, now: Date = Date()) async throws -> DialogueObservationPage {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let version = generation, epoch = dialogueObservationEpoch, host = try observationHost()
+        try requireCurrentObservationProfile()
+        let journal = try await host.service.checkedSnapshot()
+        guard generation == version, dialogueObservationEpoch == epoch, !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        try requireCurrentObservationProfile()
+        let scope = host.dialogueScope
+        let grant = journal.grants.first { $0.scope == scope }
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        let allowed = dialogueObservationAllowed(confidential: confidential)
+        var entries: [ObservationJournalEntry] = []
+        if grant != nil, allowed {
+            let metadata = (replica.history ?? []).map(\.dialogueObservationMetadata)
+            let permitted = Set(try host.projectDialogue(metadata, now: now).map(\.id))
+            entries = journal.entries.filter { $0.event.scope == scope && permitted.contains($0.event.id) }
+        }
+        return .init(grant: grant, status: status, allowed: allowed, entries: entries,
+            profile: navigationIdentity, generation: version, archiveEpoch: epoch)
+    }
+    package func dialogueObservationCurrent(_ page: DialogueObservationPage, confidential: Bool) -> Bool {
+        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation &&
+            page.archiveEpoch == dialogueObservationEpoch && observationProfileCurrent
+    }
+    package func enableDialogueObservation(confidential: Bool) async throws {
+        let revision = observationRevision
+        guard dialogueObservationAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, epoch = dialogueObservationEpoch, host = try observationHost()
+        try requireCurrentObservationProfile()
+        let journal = try await host.service.checkedSnapshot()
+        guard generation == version, dialogueObservationEpoch == epoch, !Task.isCancelled,
+              dialogueObservationAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        try requireCurrentObservationProfile()
+        if !journal.grants.contains(where: { $0.scope == host.dialogueScope }) {
+            _ = try await host.service.enable(scope: host.dialogueScope, kinds: [.dialogue], profileRevision: revision)
+        }
+        guard generation == version, dialogueObservationEpoch == epoch, !Task.isCancelled,
+              dialogueObservationAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        try requireCurrentObservationProfile()
+    }
+    package func disableDialogueObservation(confidential: Bool) async throws {
+        let revision = observationRevision
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disable(scope: host.dialogueScope, profileRevision: revision)
+        try requireCurrentObservationProfile()
+    }
+    package func refreshDialogueObservation(confidential: Bool, now: Date = Date()) async throws -> ObservationReceipt {
+        let revision = observationRevision
+        guard dialogueObservationAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, epoch = dialogueObservationEpoch, host = try observationHost()
+        try requireCurrentObservationProfile()
+        let journal = try await host.service.checkedSnapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == host.dialogueScope }),
+              generation == version, dialogueObservationEpoch == epoch, !Task.isCancelled,
+              dialogueObservationAllowed(confidential: confidential) else { throw ObservationIssue.denied }
+        try requireCurrentObservationProfile()
+        let metadata = (replica.history ?? []).map(\.dialogueObservationMetadata)
+        let events = try host.projectDialogue(metadata, now: now)
+        try Task.checkCancellation()
+        let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now, profileRevision: revision)
+        guard generation == version, dialogueObservationEpoch == epoch, !Task.isCancelled,
+              dialogueObservationAllowed(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        try requireCurrentObservationProfile()
+        return result
+    }
+    package func acknowledgeDialogueObservation(_ ids: Set<UUID>, page: DialogueObservationPage, confidential: Bool,
+                                                now: Date = Date()) async throws {
+        let revision = observationRevision
+        guard dialogueObservationAllowed(confidential: confidential), dialogueObservationCurrent(page, confidential: confidential),
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })), let grant = page.grant else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try requireCurrentObservationProfile()
+        let metadata = (replica.history ?? []).map(\.dialogueObservationMetadata)
+        let allowed = Set(try host.projectDialogue(metadata, now: now).map(\.id))
+        guard grant.scope == host.dialogueScope, ids.isSubset(of: allowed) else { throw ObservationIssue.denied }
+        try Task.checkCancellation()
+        try await host.service.acknowledge(ids, grant: grant, profileRevision: revision)
+        guard dialogueObservationCurrent(page, confidential: confidential), !Task.isCancelled else { throw ObservationIssue.staleGrant }
         try requireCurrentObservationProfile()
     }
 

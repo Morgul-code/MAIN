@@ -53,6 +53,7 @@ package struct ProfileKeys { let owner = UUID() }
     private let cipher = Cipher()
     private var replica: Replica
     private var persistedReplicaData: Data?
+    private var dialogueObservationEpoch = UUID() // unrelated volatile archive UI invalidation
     private let busy = false
     private let approval: Int? = nil
     package var preferred: Mode { Mode(rawValue: replica.preferred)! }
