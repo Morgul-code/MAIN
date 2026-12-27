@@ -146,7 +146,10 @@ import MainDomain
     var pendingPrompt: String?
     let gmailSession = GmailSession()
     var confidential = false {
-        didSet { if confidential { gmailSession.clear(); chat.discardReviewedContext() } }
+        didSet {
+            if confidential != oldValue { resetProviderUsageTelemetry() }
+            if confidential { gmailSession.clear(); chat.discardReviewedContext() }
+        }
     }
     var fallback: String?
     var memoryIssue: String?

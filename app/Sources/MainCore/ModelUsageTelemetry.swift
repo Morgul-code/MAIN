@@ -2,7 +2,7 @@ import Foundation
 import CoreFoundation
 import Observation
 
-package enum ModelUsageProvider: String, Sendable {
+package enum ModelUsageProvider: String, Codable, Hashable, CaseIterable, Sendable {
     case ollama, gemini, chatGPTPlan
 }
 package enum ModelUsageCompletion: String, Sendable {
@@ -66,7 +66,7 @@ package struct ModelUsageSample: Equatable, Sendable {
     }
 }
 
-package struct ObservedUsageTotals: Equatable, Sendable {
+package struct ObservedUsageTotals: Codable, Equatable, Sendable {
     package fileprivate(set) var attempted: Int64 = 0
     package fileprivate(set) var completed: Int64 = 0
     package fileprivate(set) var failed: Int64 = 0
@@ -91,7 +91,112 @@ package struct ObservedUsageTotals: Equatable, Sendable {
 
     fileprivate mutating func capture(_ value: Int64?, known: WritableKeyPath<Self, Int64>,
                                      unknown: WritableKeyPath<Self, Int64>) {
-        if let value, value >= 0 { add(known, value) } else { add(unknown) }
+        if let value, (0...200_000_000).contains(value) { add(known, value) } else { add(unknown) }
+    }
+}
+
+/// Daily aggregate only. No account, model, ticket, prompt or precise
+/// request timestamps are persisted. Month totals derive from UTC daily rows.
+package enum DurableProviderUsageIssue: Error { case invalid, full }
+
+package struct DurableProviderUsage: Codable, Equatable, Sendable {
+    private struct Key: Codable, Hashable, Sendable {
+        let day: Int
+        let provider: ModelUsageProvider
+        let contour: IntelligenceContour
+        let module: ModelUsageModule
+    }
+    private var days: [Key: ObservedUsageTotals] = [:]
+    private var latestDay: Int?
+    package static let retentionDays = 93
+    private static let maximumRows = retentionDays * ModelUsageProvider.allCases.count * 2 * ModelUsageModule.allCases.count
+
+    package init() {}
+    private static func day(_ date: Date) -> Int? {
+        let seconds = date.timeIntervalSince1970
+        guard seconds.isFinite, seconds >= 0, seconds <= 7_258_118_400 else { return nil }
+        return Int(seconds / 86_400)
+    }
+
+    package mutating func record(provider: ModelUsageProvider, contour: IntelligenceContour,
+        module: ModelUsageModule, completion: ModelUsageCompletion, sample: ModelUsageSample,
+        started: Date, settled: Date = Date()) throws {
+        guard let day = Self.day(started), let today = Self.day(settled), day <= today,
+              today - day < Self.retentionDays, latestDay.map({ today >= $0 }) ?? true else {
+            throw DurableProviderUsageIssue.invalid
+        }
+        let oldest = today - Self.retentionDays + 1
+        days = days.filter { $0.key.day >= oldest }
+        let key = Key(day: day, provider: provider, contour: contour, module: module)
+        guard days[key] != nil || days.count < Self.maximumRows else { throw DurableProviderUsageIssue.full }
+        var totals = days[key] ?? .init()
+        totals.add(\.attempted)
+        totals.settle(provider: provider, completion: completion, sample: sample)
+        days[key] = totals
+        latestDay = today
+    }
+
+    package func summaries(at now: Date = Date(), monthly: Bool = false) -> [DurableProviderUsageRow] {
+        guard let day = Self.day(now) else { return [] }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let first = monthly ? calendar.dateInterval(of: .month, for: now).flatMap { Self.day($0.start) } ?? day : day
+        var totals: [Key: ObservedUsageTotals] = [:]
+        for (key, value) in days where key.day >= first && key.day <= day {
+            let group = Key(day: first, provider: key.provider, contour: key.contour, module: key.module)
+            var total = totals[group] ?? .init()
+            total.merge(value)
+            totals[group] = total
+        }
+        return totals.map { .init(provider: $0.key.provider, contour: $0.key.contour,
+            module: $0.key.module, totals: $0.value) }.sorted { $0.id < $1.id }
+    }
+
+    package func validate() throws {
+        guard days.count <= Self.maximumRows,
+              latestDay.map({ (0...84_006).contains($0) }) ?? days.isEmpty,
+              days.allSatisfy({ key, totals in
+                  guard let latestDay, key.day >= 0, key.day <= latestDay, latestDay - key.day < Self.retentionDays else { return false }
+                  return totals.validAggregate
+              }) else { throw DurableProviderUsageIssue.invalid }
+    }
+}
+
+package struct DurableProviderUsageRow: Equatable, Identifiable, Sendable {
+    package let provider: ModelUsageProvider
+    package let contour: IntelligenceContour
+    package let module: ModelUsageModule
+    package let totals: ObservedUsageTotals
+    package var id: String { provider.rawValue + "." + contour.rawValue + "." + module.rawValue }
+}
+
+private extension ObservedUsageTotals {
+    static var fields: [WritableKeyPath<Self, Int64>] {
+        [\.attempted, \.completed, \.failed, \.cancelled, \.pending, \.inputTokens, \.outputTokens,
+         \.totalTokens, \.reasoningTokens, \.unknownInput, \.unknownOutput, \.unknownTotal,
+         \.unknownReasoning, \.unknownCost]
+    }
+    var validAggregate: Bool {
+        Self.fields.allSatisfy { self[keyPath: $0] >= 0 } && pending == 0 &&
+            [completed, failed, cancelled, unknownInput, unknownOutput, unknownTotal,
+             unknownReasoning, unknownCost].allSatisfy { $0 <= attempted }
+    }
+    mutating func merge(_ other: Self) {
+        for field in Self.fields { add(field, other[keyPath: field]) }
+        saturated = saturated || other.saturated
+    }
+    mutating func settle(provider: ModelUsageProvider, completion: ModelUsageCompletion,
+                         sample: ModelUsageSample) {
+        switch completion {
+        case .completed: add(\.completed)
+        case .failed: add(\.failed)
+        case .cancelled: add(\.cancelled)
+        }
+        capture(sample.inputTokens, known: \.inputTokens, unknown: \.unknownInput)
+        capture(sample.outputTokens, known: \.outputTokens, unknown: \.unknownOutput)
+        capture(sample.totalTokens, known: \.totalTokens, unknown: \.unknownTotal)
+        capture(sample.reasoningTokens, known: \.reasoningTokens, unknown: \.unknownReasoning)
+        if provider != .ollama { add(\.unknownCost) }
     }
 }
 
@@ -102,7 +207,7 @@ package struct ObservedUsageRow: Equatable, Identifiable, Sendable {
     package var id: String { contour.rawValue + "." + module.rawValue }
 }
 
-/// Passive session-only counters. No text, user/account identifiers, model
+/// Passive session counters, plus optional owner-scoped settlement sink. No text, user/account identifiers, model
 /// IDs, URLs, credentials, timestamps or request bodies are retained. The
 /// provider never relies on this for dispatch authorization or retries.
 /// The separate OpenRouter encrypted ledger remains the enforcing budget.
@@ -111,7 +216,20 @@ package struct ObservedUsageRow: Equatable, Identifiable, Sendable {
     package let provider: ModelUsageProvider
     private var contour: IntelligenceContour = .personal
     private var rows: [Scope: ObservedUsageTotals] = [:]
-    @ObservationIgnored private var pending: [UUID: Scope] = [:]
+    package typealias SettlementSink = @MainActor (ModelUsageProvider, IntelligenceContour, ModelUsageModule,
+        ModelUsageCompletion, ModelUsageSample, Date) -> Bool
+    private struct Pending {
+        let scope: Scope
+        let started: Date
+        let sink: SettlementSink?
+    }
+    @ObservationIgnored private var pending: [UUID: Pending] = [:]
+    @ObservationIgnored private var sinkFactory: (@MainActor () -> SettlementSink?)?
+    package private(set) var persistenceDropped = false
+
+    package func bindPersistence(_ factory: (@MainActor () -> SettlementSink?)?) {
+        sinkFactory = factory
+    }
     package private(set) var dropped = false
 
     package init(provider: ModelUsageProvider) { self.provider = provider }
@@ -124,7 +242,7 @@ package struct ObservedUsageRow: Equatable, Identifiable, Sendable {
         guard pending.count < 1024 else { dropped = true; return nil }
         let scope = Scope(contour: contour, module: contour == .engineering ? .engineering : module)
         let ticket = UUID()
-        pending[ticket] = scope
+        pending[ticket] = .init(scope: scope, started: Date(), sink: sinkFactory?())
         var totals = rows[scope] ?? .init()
         totals.add(\.attempted); totals.add(\.pending)
         rows[scope] = totals
@@ -134,27 +252,19 @@ package struct ObservedUsageRow: Equatable, Identifiable, Sendable {
     /// Exactly once; tickets removed by reset or prior finish cannot mutate
     /// another profile's current observation.
     package func finish(_ ticket: UUID?, completion: ModelUsageCompletion, sample: ModelUsageSample) {
-        guard let ticket, let scope = pending.removeValue(forKey: ticket), var totals = rows[scope] else { return }
+        guard let ticket, let call = pending.removeValue(forKey: ticket), var totals = rows[call.scope] else { return }
         if totals.pending > 0 { totals.pending -= 1 }
-        switch completion {
-        case .completed: totals.add(\.completed)
-        case .failed: totals.add(\.failed)
-        case .cancelled: totals.add(\.cancelled)
+        totals.settle(provider: provider, completion: completion, sample: sample)
+        rows[call.scope] = totals
+        if let sink = call.sink,
+           !sink(provider, call.scope.contour, call.scope.module, completion, sample, call.started) {
+            persistenceDropped = true
         }
-        totals.capture(sample.inputTokens, known: \.inputTokens, unknown: \.unknownInput)
-        totals.capture(sample.outputTokens, known: \.outputTokens, unknown: \.unknownOutput)
-        totals.capture(sample.totalTokens, known: \.totalTokens, unknown: \.unknownTotal)
-        totals.capture(sample.reasoningTokens, known: \.reasoningTokens, unknown: \.unknownReasoning)
-        // No API charge for installed local Ollama. Electricity/time not
-        // estimated here. A cloud free-tier acknowledgement or subscription
-        // is not a provider-reported monetary charge, thus unknown.
-        if provider != .ollama { totals.add(\.unknownCost) }
-        rows[scope] = totals
     }
 
     package var summaries: [ObservedUsageRow] {
         rows.map { .init(contour: $0.key.contour, module: $0.key.module, totals: $0.value) }
             .sorted { $0.id < $1.id }
     }
-    package func reset() { rows.removeAll(); pending.removeAll(); dropped = false }
+    package func reset() { rows.removeAll(); pending.removeAll(); dropped = false; persistenceDropped = false }
 }

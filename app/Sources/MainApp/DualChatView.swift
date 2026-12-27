@@ -109,6 +109,11 @@ struct DualChatView: View {
                 let current = main?.workspace
                 try pair.bindProfile(profile, archive: current?.savedWorkPair(confidential: false))
                 for lane in [pair.left, pair.right] {
+                    lane.bindPassiveUsageDispatch { [weak main] meter in
+                        guard let main, let space = main.workspace, !main.confidential,
+                              !main.inLab, space.navigationIdentity == profile else { return }
+                        main.bindPassiveUsage(meter)
+                    }
                     lane.bindOpenRouterDispatch { [weak main] router in
                         guard let main, let space = main.workspace, !main.locked, !main.confidential,
                               !main.inLab, !space.networked, space.navigationIdentity == profile else { throw Failure.denied }

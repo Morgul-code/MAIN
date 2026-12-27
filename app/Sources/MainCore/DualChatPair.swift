@@ -52,6 +52,16 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
     package var local: LocalProvider? { dialogue.provider as? LocalProvider }
     package var gemini: GeminiChatProvider? { dialogue.provider as? GeminiChatProvider }
     package var openRouter: OpenRouterProvider? { dialogue.provider as? OpenRouterProvider }
+    @ObservationIgnored private var configurePassiveUsage: (@MainActor (ModelUsageTelemetry) -> Void)?
+    package func bindPassiveUsageDispatch(_ configure: (@MainActor (ModelUsageTelemetry) -> Void)?) {
+        configurePassiveUsage = configure
+        if configure == nil {
+            for chat in dialogues.values {
+                (chat.provider as? LocalProvider)?.telemetry.reset()
+                (chat.provider as? GeminiChatProvider)?.telemetry.reset()
+            }
+        }
+    }
     @ObservationIgnored private var authorizeOpenRouter: (@MainActor (OpenRouterProvider) throws -> Void)?
     package private(set) var openRouterDispatchBound = false
     @ObservationIgnored private var routerCredential: String?
@@ -193,6 +203,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
         stopAll()
         for provider in cloudProviders { provider.clear() }
         for chat in dialogues.values { (chat.provider as? OpenRouterProvider)?.clear() }
+        bindPassiveUsageDispatch(nil)
         bindOpenRouterDispatch(nil)
         routerCredential = nil; routerProof = nil; routerSessionID = nil; expectedRouterModelID = nil; deferredRouter = nil
         dialogues.removeAll()
@@ -285,6 +296,7 @@ package enum DualChatModel: String, Codable, CaseIterable, Identifiable, Sendabl
             let prepared = try chat.prepareGemini()
             try chat.approveGemini(prepared)
         }
+        if let telemetry = local?.telemetry ?? gemini?.telemetry { configurePassiveUsage?(telemetry) }
         return chat.send(personal: .empty)
     }
 

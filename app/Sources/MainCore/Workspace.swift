@@ -512,6 +512,49 @@ private struct Replica: Codable {
         dialogueObservationEpoch = UUID()
     }
 
+    /// Local encrypted sidecar, not part of synchronized records or replica
+    /// snapshots. The same directory lock serializes read/merge/write.
+    package private(set) var passiveUsageRevision = UUID()
+
+    private var passiveUsageURL: URL { cache.deletingLastPathComponent().appendingPathComponent("provider-usage.sealed") }
+    private var passiveUsageCipher: Cipher { Cipher(keys.scoped("provider-usage"), label: "v1") }
+
+    private func readPassiveUsageLocked() throws -> DurableProviderUsage {
+        guard let data = try WorkspaceReplicaGate.read(passiveUsageURL) else { return .init() }
+        guard data.count <= 4_000_000 else { throw DomainError.damaged }
+        let ledger = try passiveUsageCipher.open(DurableProviderUsage.self, data, context: keys.owner.uuidString)
+        try ledger.validate()
+        return ledger
+    }
+
+    package func passiveUsageSnapshot(confidential: Bool) throws -> DurableProviderUsage {
+        guard !confidential, !networked else { throw DomainError.forbidden }
+        return try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else { throw DomainError.conflict }
+            return try readPassiveUsageLocked()
+        }
+    }
+
+    /// The caller must bind a volatile scope at request start and check the
+    /// active profile/permission again at settlement. Never merge from a
+    /// stale profile. No authorization or pricing behavior depends on this.
+    package func recordPassiveUsage(scope: UUID, confidential: Bool,
+        provider: ModelUsageProvider, contour: IntelligenceContour, module: ModelUsageModule,
+        completion: ModelUsageCompletion, sample: ModelUsageSample, started: Date,
+        settled: Date = Date()) throws {
+        guard scope == navigationIdentity, !confidential, !networked else { throw DomainError.forbidden }
+        try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else { throw DomainError.conflict }
+            var ledger = try readPassiveUsageLocked()
+            try ledger.record(provider: provider, contour: contour, module: module, completion: completion,
+                              sample: sample, started: started, settled: settled)
+            let data = try passiveUsageCipher.seal(ledger, context: keys.owner.uuidString)
+            guard data.count <= 4_000_000 else { throw DomainError.damaged }
+            try ProtectedFiles.write(data, to: passiveUsageURL)
+        }
+        passiveUsageRevision = UUID()
+    }
+
     package var modelBudgetState: ModelBudgetState { replica.modelBudgetState ?? .init() }
 
     package func setModelBudgetPolicy(_ policy: ModelBudgetPolicy, contour: IntelligenceContour) throws {
