@@ -3,11 +3,11 @@
 # no account changes, no model downloads and no automatic process killing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { echo "Usage: scripts/update-preview.sh --stable FULL_SHA | --latest" >&2; exit 2; }
+usage() { echo "Usage: scripts/update-preview.sh --stable [FULL_SHA] | --latest" >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 selection="$1"
 case "$selection" in
-    --stable) [[ $# -eq 2 && "$2" =~ ^[0-9a-f]{40}$ ]] || usage; target="$2" ;;
+    --stable) [[ $# -le 2 ]] || usage; target="${2:-}"; [[ -z "$target" || "$target" =~ ^[0-9a-f]{40}$ ]] || usage ;;
     --latest) [[ $# -eq 1 ]] || usage; target="" ;;
     *) usage ;;
 esac
@@ -38,8 +38,14 @@ xcodebuild -version
 
 git fetch origin refs/heads/dot/m6-agent:refs/remotes/origin/dot/m6-agent
 if [[ "$selection" == --stable ]]; then
-    git cat-file -e "$target^{commit}"
-    git merge-base --is-ancestor "$target" origin/dot/m6-agent || { echo "SHA not in the preview branch." >&2; exit 1; }
+    git fetch origin refs/heads/dot/validated-preview:refs/remotes/origin/dot/validated-preview
+    verified="$(git rev-parse origin/dot/validated-preview)"
+    git merge-base --is-ancestor "$verified" origin/dot/m6-agent || { echo "Validated reference is not in the preview history." >&2; exit 1; }
+    if [[ -n "$target" && "$target" != "$verified" ]]; then
+        echo "Requested SHA is not the current validated checkpoint ($verified). No build started; use --stable for this checkpoint." >&2
+        exit 1
+    fi
+    target="$verified"
     branch="dot/owner-preview-${target:0:12}"
     if git show-ref --verify --quiet "refs/heads/$branch"; then
         [[ "$(git rev-parse "$branch")" == "$target" ]] || { echo "Existing preview branch differs; refusing to overwrite." >&2; exit 1; }

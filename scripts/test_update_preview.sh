@@ -29,6 +29,7 @@ git commit -qm initial
 first="$(git rev-parse HEAD)"
 git remote add origin "$root/remote.git"
 git push -qu origin dot/m6-agent
+git push -q origin "$first:refs/heads/dot/validated-preview"
 printf 'next' > example
 git add example
 git commit -qm next
@@ -36,7 +37,10 @@ latest="$(git rev-parse HEAD)"
 git push -q origin dot/m6-agent
 git clone -q --branch dot/m6-agent "$root/remote.git" "$root/client"
 cd "$root/client"
+if ./scripts/update-preview.sh --stable "$latest" >/dev/null 2>&1; then echo "Unvalidated SHA was accepted" >&2; exit 1; fi
+[[ "$(git rev-parse HEAD)" == "$latest" && ! -f build-marker ]]
 ./scripts/update-preview.sh --stable "$first" >/dev/null
+./scripts/update-preview.sh --stable >/dev/null
 [[ "$(git rev-parse HEAD)" == "$first" && -f build-marker && -f open-marker ]]
 ./scripts/update-preview.sh --latest >/dev/null
 [[ "$(git rev-parse HEAD)" == "$latest" ]]
@@ -52,4 +56,4 @@ git commit -qm independent
 independent="$(git rev-parse HEAD)"
 if ./scripts/update-preview.sh --latest >/dev/null 2>&1; then echo "Independent branch was accepted" >&2; exit 1; fi
 [[ "$(git rev-parse HEAD)" == "$independent" ]]
-echo "PASS: stable SHA, latest fast-forward, dirty and independent branch refusal"
+echo "PASS: current validated SHA, reject unvalidated SHA, default stable, latest fast-forward, dirty and independent branch refusal"
