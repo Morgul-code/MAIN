@@ -76,7 +76,8 @@ private actor ManualDeadlineOffline: ServerConnection {
         #expect(throws: ObservationIssue.staleGrant) {
             _ = try space.createManualDeadlineTask(preview, ownerConfirmed: true, confidential: false, now: now)
         }
-        #expect(space.records.filter { $0.current?.isTask == true }.isEmpty)
+        let createdTasks = space.records.filter { $0.current?.isTask == true }
+        #expect(createdTasks.isEmpty)
         #expect(await server.count() == 0)
     }
 }
