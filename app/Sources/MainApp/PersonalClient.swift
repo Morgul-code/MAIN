@@ -237,7 +237,7 @@ struct LocalTaskNavigation {
             let profile = space.navigationIdentity
             let version = space.generation
             perform { [self] in
-                func current() -> Bool {
+                @MainActor func current() -> Bool {
                     self.workspace === space && space.navigationIdentity == profile &&
                     space.generation == version && chat.conversationID == dialogue && !confidential && !inLab && !Task.isCancelled
                 }
