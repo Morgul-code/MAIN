@@ -1,0 +1,6 @@
+# Frozen synthetic A: predeclared review
+
+The benchmark author produced the corpus without access to MAIN source, prior datasets, scores, or user information. Author file frozen at commit 8a6bd23cbbadcc1db8da3f0f6053b75b501e748d; SHA256 0a1da09c959fd662c350fc0db30d82ef99da9b30322bb96173eb749cc05f1dfa. 64 fictional facts, 68 questions, 77 required links. Exact application source e1bf8df5e731335d4661cf7c0bdaee827d2173ee was frozen and native-verified before corpus creation. Independent second agent read only the corpus and identified 2 ambiguous/redundant evidence labels before predictions:
+- Row 22 (zero-based): [50], [51] independently answers.
+- Row 39: [48,49,50,51], [48,49,51] suffices.
+All 26 negatives are valid; 66 rows unflagged. Do not edit the author file or thresholds. Primary score is the full original corpus. A secondary sensitivity check may exclude these exact two rows, fixed now, using the same predictions (never re-run to tune). Label disagreements are reported. This is a fresh no-code-access synthetic author and reviewer experiment, not external human review and not formal proof of production memory quality. No personal data, real accounts, paid API, or cloud LLM. Only pinned local embedding in isolated native runner.
