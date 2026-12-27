@@ -79,11 +79,17 @@ package struct ObservationEvent: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Caller must provide an atomic local, encrypted persistence implementation.
-/// No plaintext file backend is provided. save() must either replace the
-/// whole prior state atomically or fail without changing it.
+/// No plaintext file backend is provided. save() must compare the exact
+/// expected prior bytes and atomically replace them, or leave them untouched.
+/// Opaque exact encrypted replica revision, including an explicitly absent
+/// first-run replica. This value never enters an event or persisted journal.
+package struct ObservationProfileRevision: Sendable, Equatable {
+    let sealed: Data?
+    init(sealed: Data?) { self.sealed = sealed }
+}
 package protocol ObservationStorage: Sendable {
     func load() throws -> Data?
-    func save(_ sealedByStorage: Data) throws
+    func save(_ sealedByStorage: Data, replacing expected: Data?, profileRevision: ObservationProfileRevision?) throws
 }
 
 /// Explicit manual refresh only. This interface cannot schedule background
@@ -147,10 +153,13 @@ package struct ObservationJournal: Codable, Equatable, Sendable {
 package actor ObservationService {
     private let storage: any ObservationStorage
     private var journal: ObservationJournal
+    private var persistedBytes: Data?
+    private let limit: Int
     private var inFlight: Set<ObservationScope> = []
     package init(storage: any ObservationStorage, limit: Int = 1024) throws {
         guard (2...4096).contains(limit) else { throw ObservationIssue.invalid }
         self.storage = storage
+        self.limit = limit
         let loaded: Data?
         do { loaded = try storage.load() } catch { throw ObservationIssue.storage }
         if let loaded {
@@ -159,16 +168,44 @@ package actor ObservationService {
                   decoded.valid, decoded.limit == limit else { throw ObservationIssue.corruptStore }
             journal = decoded
         } else { journal = ObservationJournal(limit: limit) }
+        persistedBytes = loaded
     }
-    package func snapshot() -> ObservationJournal { journal }
+
+    /// Independent app instances share the same encrypted profile. Never
+    /// authorize an action or reveal cached events from a stale grant epoch.
+    /// A concurrent change between this read and commit is rejected by CAS.
+    private func reload() throws {
+        let loaded: Data?
+        do { loaded = try storage.load() } catch { throw ObservationIssue.storage }
+        if loaded == persistedBytes { return }
+        guard let loaded, loaded.count <= 8_000_000,
+              let decoded = try? JSONDecoder().decode(ObservationJournal.self, from: loaded),
+              decoded.valid, decoded.limit == limit else { throw ObservationIssue.corruptStore }
+        journal = decoded
+        persistedBytes = loaded
+    }
+
+    package func checkedSnapshot() throws -> ObservationJournal {
+        try reload()
+        return journal
+    }
+
+    // Compatibility accessor for local callers with no error presentation.
+    // Suppress stale data on any storage failure; the owner dashboard uses
+    // checkedSnapshot() instead to distinguish unavailable from disabled.
+    package func snapshot() -> ObservationJournal {
+        (try? checkedSnapshot()) ?? ObservationJournal(limit: limit)
+    }
+
     package func status(_ scope: ObservationScope) -> ObservationSourceStatus {
-        journal.statuses.first(where: { $0.scope == scope }) ??
+        snapshot().statuses.first(where: { $0.scope == scope }) ??
             .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
     }
 
     /// Must be called by the owner-facing settings control, not a model.
     /// Regranting or revoking purges retained metadata for that scope.
-    @discardableResult package func enable(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
+    @discardableResult package func enable(scope: ObservationScope, kinds: Set<ObservationKind>, profileRevision: ObservationProfileRevision? = nil) throws -> ObservationGrant {
+        try reload()
         guard !kinds.isEmpty else { throw ObservationIssue.invalid }
         var next = journal
         next.entries.removeAll { $0.event.scope == scope }
@@ -177,19 +214,21 @@ package actor ObservationService {
         let grant = ObservationGrant(scope: scope, allowedKinds: kinds)
         next.grants.append(grant)
         next.statuses.append(.init(scope: scope, health: .idle, lastAttempt: nil, failures: 0))
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
         return grant
     }
-    package func disable(scope: ObservationScope) throws {
+    package func disable(scope: ObservationScope, profileRevision: ObservationProfileRevision? = nil) throws {
+        try reload()
         var next = journal
         next.entries.removeAll { $0.event.scope == scope }
         next.grants.removeAll { $0.scope == scope }; next.statuses.removeAll { $0.scope == scope }
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
     }
 
     /// One explicitly owner-approved connection per cache source. Replacing
     /// the binding removes its previous scope and all retained metadata.
-    @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>) throws -> ObservationGrant {
+    @discardableResult package func enableCache(scope: ObservationScope, kinds: Set<ObservationKind>, profileRevision: ObservationProfileRevision? = nil) throws -> ObservationGrant {
+        try reload()
         try Task.checkCancellation()
         guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(scope.source), !kinds.isEmpty else { throw ObservationIssue.invalid }
         if let current = journal.grants.first(where: { $0.scope == scope && $0.allowedKinds == kinds }) { return current }
@@ -202,23 +241,25 @@ package actor ObservationService {
         next.grants.append(grant)
         next.statuses.append(.init(scope: scope, health: .idle, lastAttempt: nil, failures: 0))
         try Task.checkCancellation()
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
         return grant
     }
-    package func disableCache(source: ObservationSource) throws {
+    package func disableCache(source: ObservationSource, profileRevision: ObservationProfileRevision? = nil) throws {
+        try reload()
         guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(source) else { throw ObservationIssue.invalid }
         var next = journal
         next.entries.removeAll { $0.event.scope.source == source }
         next.grants.removeAll { $0.scope.source == source }
         next.statuses.removeAll { $0.scope.source == source }
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
     }
 
-    package func pending() -> [ObservationEvent] { journal.pending }
+    package func pending() -> [ObservationEvent] { snapshot().pending }
 
     /// Acknowledge only after deterministic processing has completed. Pending
     /// events survive restart. ACK is idempotent while entry retained.
-    package func acknowledge(_ ids: Set<UUID>, grant: ObservationGrant) throws {
+    package func acknowledge(_ ids: Set<UUID>, grant: ObservationGrant, profileRevision: ObservationProfileRevision? = nil) throws {
+        try reload()
         try Task.checkCancellation()
         // An old UI page cannot hide newly observed events after an explicit
         // revoke/regrant: stable event IDs can survive the permission epoch.
@@ -232,12 +273,13 @@ package actor ObservationService {
             next.entries[index].acknowledged = true
         }
         try Task.checkCancellation()
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
     }
 
     /// A trusted adapter may supply a batch already obtained through an
     /// explicit permitted service read. No missing row implies completion.
-    package func ingest(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
+    package func ingest(_ events: [ObservationEvent], grant: ObservationGrant, now: Date, profileRevision: ObservationProfileRevision? = nil) throws -> ObservationReceipt {
+        try reload()
         guard journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit else { throw ObservationIssue.invalid }
         var next = journal
@@ -260,7 +302,7 @@ package actor ObservationService {
             next.entries.remove(at: index)
         }
         setStatus(&next, grant.scope, .ready, now, 0)
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
         return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
     }
 
@@ -268,7 +310,8 @@ package actor ObservationService {
     /// permitted records must not keep producing overdue signals. Preserve ACK
     /// for unchanged current revisions; changed revisions become new pending
     /// events. The history is intentionally not kept for this scope.
-    package func replaceLocalTasks(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
+    package func replaceLocalTasks(_ events: [ObservationEvent], grant: ObservationGrant, now: Date, profileRevision: ObservationProfileRevision? = nil) throws -> ObservationReceipt {
+        try reload()
         try Task.checkCancellation()
         guard grant.scope.source == .localTasks, journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
         guard ObservationEvent.validDate(now), events.count <= journal.limit,
@@ -290,14 +333,15 @@ package actor ObservationService {
         guard next.entries.count <= next.limit else { throw ObservationIssue.capacity }
         setStatus(&next, grant.scope, .ready, now, 0)
         try Task.checkCancellation()
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
         return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
     }
 
     /// Replace the bounded *visible* cache only. Absence does not imply
     /// deletion/read/completion in the external service. Same metadata retains
     /// its first-seen timestamp and ACK even after the cache is fetched again.
-    package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date) throws -> ObservationReceipt {
+    package func replaceCacheSnapshot(_ events: [ObservationEvent], grant: ObservationGrant, now: Date, profileRevision: ObservationProfileRevision? = nil) throws -> ObservationReceipt {
+        try reload()
         try Task.checkCancellation()
         guard [.calendar, .gmail, .todoist, .github, .university, .training, .goals, .macActivity].contains(grant.scope.source),
               journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
@@ -324,13 +368,14 @@ package actor ObservationService {
         guard next.entries.count <= next.limit else { throw ObservationIssue.capacity }
         setStatus(&next, grant.scope, .ready, now, 0)
         try Task.checkCancellation()
-        try commit(next)
+        try commit(next, profileRevision: profileRevision)
         return .init(accepted: accepted, duplicates: duplicates, pending: next.pending.count)
     }
 
     /// One explicitly invoked read, no retry. A revoked grant while awaiting
     /// an adapter discards its output, even if the scope was re-enabled.
-    package func refresh(_ adapter: any ObservationAdapter, now: Date) async throws -> ObservationReceipt {
+    package func refresh(_ adapter: any ObservationAdapter, now: Date, profileRevision: ObservationProfileRevision? = nil) async throws -> ObservationReceipt {
+        try reload()
         guard ObservationEvent.validDate(now) else { throw ObservationIssue.invalid }
         guard let grant = journal.grants.first(where: { $0.scope == adapter.scope }) else { throw ObservationIssue.denied }
         guard inFlight.insert(adapter.scope).inserted else { throw ObservationIssue.denied }
@@ -338,15 +383,17 @@ package actor ObservationService {
         let events: [ObservationEvent]
         do { events = try await adapter.read(grant: grant, now: now) }
         catch {
+            try reload()
             guard journal.grants.contains(grant), !Task.isCancelled else { throw ObservationIssue.staleGrant }
             var next = journal
-            setStatus(&next, grant.scope, .failed, now, min(100, status(grant.scope).failures + 1))
-            try commit(next)
+            let failures = journal.statuses.first(where: { $0.scope == grant.scope })?.failures ?? 0
+            setStatus(&next, grant.scope, .failed, now, min(100, failures + 1))
+            try commit(next, profileRevision: profileRevision)
             throw ObservationIssue.adapter
         }
         try Task.checkCancellation()
-        guard journal.grants.contains(grant) else { throw ObservationIssue.staleGrant }
-        return try ingest(events, grant: grant, now: now)
+        // Ingest reloads and validates the exact grant again before commit.
+        return try ingest(events, grant: grant, now: now, profileRevision: profileRevision)
     }
 
     private func setStatus(_ state: inout ObservationJournal, _ scope: ObservationScope,
@@ -354,13 +401,15 @@ package actor ObservationService {
         state.statuses.removeAll(where: { $0.scope == scope })
         state.statuses.append(.init(scope: scope, health: health, lastAttempt: now, failures: failures))
     }
-    private func commit(_ candidate: ObservationJournal) throws {
+    private func commit(_ candidate: ObservationJournal, profileRevision: ObservationProfileRevision?) throws {
         guard candidate.valid else { throw ObservationIssue.invalid }
+        let bytes = try JSONEncoder().encode(candidate)
+        guard bytes.count <= 8_000_000 else { throw ObservationIssue.capacity }
         do {
-            let bytes = try JSONEncoder().encode(candidate)
-            guard bytes.count <= 8_000_000 else { throw ObservationIssue.capacity }
-            try storage.save(bytes)
-        } catch { throw ObservationIssue.storage }
+            try storage.save(bytes, replacing: persistedBytes, profileRevision: profileRevision)
+        } catch let issue as ObservationIssue { throw issue }
+        catch { throw ObservationIssue.storage }
+        persistedBytes = bytes
         journal = candidate
     }
 }

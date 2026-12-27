@@ -32,7 +32,7 @@ enum WorkspaceReplicaGate {
     }
 
     /// Missing is distinct from unreadable, malformed or replaced by a symlink.
-    static func read(_ file: URL) throws -> Data? {
+    static func read(_ file: URL, maxBytes: Int? = nil) throws -> Data? {
         let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         if fd < 0 && errno == ENOENT { return nil }
         guard fd >= 0 else { throw DomainError.storage }
@@ -41,8 +41,13 @@ enum WorkspaceReplicaGate {
         var attrs = stat()
         guard fstat(fd, &attrs) == 0, attrs.st_mode & S_IFMT == S_IFREG,
               attrs.st_uid == getuid(), attrs.st_mode & 0o7777 == 0o600,
-              attrs.st_nlink == 1, attrs.st_size > 0 else { throw DomainError.storage }
-        guard let data = try stream.readToEnd(), data.count == attrs.st_size else { throw DomainError.damaged }
+              attrs.st_nlink == 1, attrs.st_size > 0,
+              maxBytes.map({ $0 > 0 && $0 < Int.max && attrs.st_size <= $0 }) ?? true
+        else { throw DomainError.storage }
+        let bytes: Data?
+        if let maxBytes { bytes = try stream.read(upToCount: maxBytes + 1) }
+        else { bytes = try stream.readToEnd() }
+        guard let data = bytes, data.count == attrs.st_size else { throw DomainError.damaged }
         return data
     }
 }

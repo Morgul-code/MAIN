@@ -6,15 +6,23 @@ private final class ObservationFixtureStore: ObservationStorage, @unchecked Send
     private let lock = NSLock()
     private var data: Data?
     private var fail = false
+    private var competingWrite: Data?
     init(_ initial: Data? = nil) { data = initial }
     func load() throws -> Data? { lock.withLock { data } }
-    func save(_ bytes: Data) throws {
+    func save(_ bytes: Data, replacing expected: Data?, profileRevision: ObservationProfileRevision?) throws {
         try lock.withLock {
             if fail { throw ObservationIssue.storage }
+            if let competingWrite {
+                data = competingWrite
+                self.competingWrite = nil
+            }
+            guard data == expected else { throw ObservationIssue.staleGrant }
             data = bytes
         }
     }
     func setFailure(_ enabled: Bool) { lock.withLock { fail = enabled } }
+    func replaceData(_ bytes: Data?) { lock.withLock { data = bytes } }
+    func competeOnNextSave(_ bytes: Data) { lock.withLock { competingWrite = bytes } }
 }
 private actor ObservationFixtureAdapter: ObservationAdapter {
     nonisolated let scope: ObservationScope
@@ -206,6 +214,94 @@ struct ObservationEngineTests {
         await blocking.resume(event(scope))
         await #expect(throws: ObservationIssue.staleGrant) { _ = try await task.value }
         #expect(await reopened.pending().isEmpty)
+    }
+
+    @Test func twoObserversReloadACKsAndRejectOldGrantEpoch() async throws {
+        let store = ObservationFixtureStore(), scope = ObservationScope(source: .todoist, id: UUID())
+        let first = try ObservationService(storage: store, limit: 6)
+        let old = try await first.enableCache(scope: scope, kinds: [.taskChanged])
+        let event = event(scope)
+        _ = try await first.replaceCacheSnapshot([event], grant: old, now: now)
+        let second = try ObservationService(storage: store, limit: 6)
+
+        try await first.acknowledge([event.id], grant: old)
+        let replacement = try await second.replaceCacheSnapshot([event], grant: old, now: now)
+        #expect(replacement.pending == 0 && replacement.duplicates == 1)
+        #expect(await first.pending().isEmpty)
+        #expect(await second.pending().isEmpty)
+
+        try await first.disableCache(source: scope.source)
+        #expect(await second.snapshot().grants.isEmpty)
+        #expect(await second.snapshot().entries.isEmpty)
+        await #expect(throws: ObservationIssue.staleGrant) {
+            _ = try await second.replaceCacheSnapshot([event], grant: old, now: now)
+        }
+        let fresh = try await first.enableCache(scope: scope, kinds: [.taskChanged])
+        #expect(fresh != old)
+        _ = try await first.replaceCacheSnapshot([event], grant: fresh, now: now)
+        await #expect(throws: ObservationIssue.staleGrant) {
+            try await second.acknowledge([event.id], grant: old)
+        }
+        #expect(await second.pending() == [event])
+        let third = try ObservationService(storage: store, limit: 6)
+        #expect(await third.snapshot().grants == [fresh])
+        #expect(await third.pending() == [event])
+    }
+
+    @Test func concurrentCASConflictDoesNotRollbackRevocation() async throws {
+        let store = ObservationFixtureStore(), scope = ObservationScope(source: .gmail, id: UUID())
+        let first = try ObservationService(storage: store, limit: 6)
+        let old = try await first.enableCache(scope: scope, kinds: [.message])
+        let current = try #require(try store.load())
+        // Build a valid competing revocation in a separate synthetic store.
+        let otherStore = ObservationFixtureStore(current)
+        let other = try ObservationService(storage: otherStore, limit: 6)
+        try await other.disableCache(source: scope.source)
+        let revoked = try #require(try otherStore.load())
+
+        // Simulate other process committing between this operation's read
+        // and storage CAS. Even a fresh grant check cannot authorize stale write.
+        store.competeOnNextSave(revoked)
+        let e = event(scope, kind: .message)
+        await #expect(throws: ObservationIssue.staleGrant) {
+            _ = try await first.replaceCacheSnapshot([e], grant: old, now: now)
+        }
+        #expect(try store.load() == revoked)
+        #expect(await first.snapshot().grants.isEmpty)
+        #expect(await first.pending().isEmpty)
+    }
+
+    @Test func staleAdapterCannotReplayAfterOtherObserverRegrantsAndCorruptionHidesOldData() async throws {
+        let store = ObservationFixtureStore(), scope = ObservationScope(source: .gmail, id: UUID())
+        let first = try ObservationService(storage: store, limit: 6)
+        let grant = try await first.enableCache(scope: scope, kinds: [.message])
+        let e = event(scope, kind: .message)
+        _ = try await first.ingest([e], grant: grant, now: now)
+        let second = try ObservationService(storage: store, limit: 6)
+        let blocking = ObservationBlockingAdapter(scope)
+        let task = Task { try await first.refresh(blocking, now: now) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !(await blocking.waiting()) && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(await blocking.waiting())
+        try await second.disableCache(source: scope.source)
+        let fresh = try await second.enableCache(scope: scope, kinds: [.message])
+        await blocking.resume(e)
+        await #expect(throws: ObservationIssue.staleGrant) { _ = try await task.value }
+        #expect(await first.pending().isEmpty)
+        _ = try await second.ingest([e], grant: fresh, now: now)
+        #expect(await first.pending() == [e])
+
+        store.replaceData(Data("corrupt".utf8))
+        #expect(await first.snapshot().entries.isEmpty)
+        #expect(await first.snapshot().grants.isEmpty)
+        await #expect(throws: ObservationIssue.corruptStore) { _ = try await first.checkedSnapshot() }
+        await #expect(throws: ObservationIssue.corruptStore) {
+            _ = try await second.ingest([e], grant: fresh, now: now)
+        }
+        #expect(try store.load() == Data("corrupt".utf8))
+        store.replaceData(nil)
+        await #expect(throws: ObservationIssue.corruptStore) { _ = try await first.checkedSnapshot() }
+        #expect(await first.pending().isEmpty)
     }
 
     @Test func attentionUsesNoThoughtForDeadlinesAndGroupsConflict() throws {

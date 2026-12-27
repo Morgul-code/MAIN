@@ -14,7 +14,7 @@ package struct LocalObservationHost: Sendable {
         let key = keys.scoped("observation.local.identity.v1")
         identityKey = key
         scope = .init(source: .localTasks, id: Self.opaque("scope", key: key))
-        service = try ObservationService(storage: EncryptedObservationStorage(directory: directory, keys: keys))
+        service = try ObservationService(storage: EncryptedObservationStorage(directory: directory, keys: keys, requiresProfileRevision: true))
     }
 
     private static func opaque(_ value: String, key: Data) -> UUID {

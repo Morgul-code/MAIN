@@ -110,4 +110,33 @@ private actor ObservationNoNetwork: ServerConnection {
         #expect(disabledAgain.entries.isEmpty && disabledAgain.status.health == .disabled)
         #expect(await server.count() == 0)
     }
+    @Test func staleWorkspaceCannotDisplayOrRefreshAfterOtherInstanceRevokesPermission() async throws {
+        let path = URL.temporaryDirectory.appendingPathComponent("main-observation-stale-profile-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let keys = ProfileKeys(), server = ObservationNoNetwork()
+        let first = try Workspace(directory: path, keys: keys, server: server)
+        let now = Date()
+        var task = Draft("Synthetic task", kind: .task)
+        task.sensitivity = .device
+        let approval = try first.propose(Mutation(.createTask, data: task), now: now)
+        _ = try await first.confirm(approval, now: now)
+        try await first.enableLocalObservation(confidential: false)
+        _ = try await first.refreshLocalObservation(confidential: false, now: now)
+        let before = try await first.localObservationPage(confidential: false, now: now)
+        #expect(!before.entries.isEmpty)
+        let other = try Workspace(directory: path, keys: keys, server: server)
+        var grants = Grants()
+        grants.tasks = false
+        try other.allow(grants)
+        #expect(!first.localObservationCurrent(before, confidential: false))
+        await #expect(throws: ObservationIssue.staleGrant) {
+            _ = try await first.localObservationPage(confidential: false, now: now)
+        }
+        await #expect(throws: ObservationIssue.staleGrant) {
+            _ = try await first.refreshLocalObservation(confidential: false, now: now)
+        }
+        let current = try await other.localObservationPage(confidential: false, now: now)
+        #expect(current.entries.isEmpty)
+        #expect(await server.count() == 0)
+    }
 }
