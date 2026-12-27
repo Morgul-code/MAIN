@@ -14,20 +14,20 @@ struct DashboardCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) { content() }
+        VStack(alignment: .leading, spacing: 9) { content() }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 16)
+                RoundedRectangle(cornerRadius: 12)
                     .fill(Theme.panel)
                     .overlay(alignment: .top) {
-                        RoundedRectangle(cornerRadius: 16).fill(
-                            LinearGradient(colors: [tint.opacity(emphasized ? 0.14 : 0.045), .clear],
+                        RoundedRectangle(cornerRadius: 12).fill(
+                            LinearGradient(colors: [tint.opacity(emphasized ? 0.12 : 0), .clear],
                                            startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 16)
+                RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(emphasized ? tint.opacity(0.35) : Theme.stroke)
             }
     }
@@ -48,7 +48,7 @@ struct DashboardTitle: View {
                 .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.title2.bold())
+                Text(title).font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Text(subtitle).font(.callout).foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -143,7 +143,7 @@ struct DashboardSection: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if let count {
                 Text(String(count)).font(.caption.monospacedDigit().weight(.medium))
@@ -205,5 +205,70 @@ private struct DisclosureHeaderButtonStyle: ButtonStyle {
                     .fill(Theme.accent.opacity(configuration.isPressed ? 0.15 : hovered ? 0.07 : 0))
             }
             .onHover { hovered = $0 }
+    }
+}
+
+/// One measure for narrative pages: keep controls and readable text out of
+/// excessively wide lines without assuming a fixed window or split pane.
+extension View {
+    func workspacePage(maxWidth: CGFloat = 840) -> some View {
+        self.frame(maxWidth: maxWidth, alignment: .leading)
+            .padding(.horizontal, 22).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .top)
+    }
+}
+
+/// Keep primary action at its natural width. Narrow panes stack it under
+/// the page title rather than stretching an oversized call-to-action.
+struct WorkspaceHeading: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    var tint: Color = Theme.accent
+    let actionTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                DashboardTitle(title: title, subtitle: subtitle, icon: icon, tint: tint)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                create
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                DashboardTitle(title: title, subtitle: subtitle, icon: icon, tint: tint)
+                create
+            }
+        }
+    }
+
+    private var create: some View {
+        Button(action: action) {
+            Label(actionTitle, systemImage: "plus").fixedSize()
+        }.buttonStyle(PlanActionStyle(primary: true))
+    }
+}
+
+/// Preserves a real Button (keyboard and accessibility) with a generous
+/// hit region; offloading hover here avoids nesting tap gestures.
+struct WorkspaceRowButtonStyle: ButtonStyle {
+    var selected = false
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Theme.accent.opacity(selected ? 0.13 : configuration.isPressed ? 0.17 : hovered && enabled ? 0.07 : 0))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(selected ? Theme.accent.opacity(0.35) : Color.clear)
+            }.onHover { hovered = $0 }
+            .opacity(enabled ? 1 : 0.55)
     }
 }

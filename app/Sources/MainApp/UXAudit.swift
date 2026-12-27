@@ -61,6 +61,31 @@ import MainDomain
             try await shot("normal")
             window.setContentSize(NSSize(width: 660, height: 540))
             try await shot("narrow")
+            if CommandLine.arguments.contains("--modules") {
+                // All records are ephemeral and synthetic; no service sheet is opened.
+                for (title, kind) in [("Составить план подготовки", Kind.task),
+                                      ("Подготовить заметки", Kind.task),
+                                      ("Предпочитаю короткие ответы", Kind.fact),
+                                      ("Подготовиться к интервью", Kind.goal)] {
+                    let draft = Draft(title, kind: kind)
+                    let op = try space.propose(.init(draft.isTask ? .createTask : .remember, data: draft))
+                    try await space.confirm(op)
+                }
+                for width in [660.0, 1040.0] {
+                    window.setContentSize(NSSize(width: width, height: width < 800 ? 540 : 720))
+                    for section in [LibraryModel.Section.today, .plan, .memories, .journal, .tasks, .study, .jobs, .sport, .projects, .automations, .integrations, .sync] {
+                        client.openLibrary(section)
+                        try await shot("modules-\(Int(width))-\(section)")
+                        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                            isARepeat: false, keyCode: 53) else { throw Failure.input }
+                        window.sendEvent(event)
+                        try await Task.sleep(for: .milliseconds(150))
+                        guard !client.libraryOpen else { print("Esc failed", section); throw Failure.input }
+                    }
+                }
+            }
             if CommandLine.arguments.contains("--extended") {
                 for title in ["Как подготовиться к выступлению?", "Идеи для проекта", "План короткой презентации"] {
                     client.chat.reset()

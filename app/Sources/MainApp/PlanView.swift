@@ -16,11 +16,7 @@ struct PlanView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     toolbar(agenda)
-                    HStack {
-                        Text("Расписание").font(.title2.bold())
-                        Spacer()
-                        DashboardTag(title: "\(agenda.items.count) блоков", icon: "calendar")
-                    }
+                    DashboardSection("Расписание", count: agenda.items.count)
                     if panel.days == 7 {
                         weeklyReview(space.weekReview(confidential: main.confidential))
                     }
@@ -31,9 +27,11 @@ struct PlanView: View {
                         row(item, focusSources: focusSources)
                     }
                     planningIssues(agenda, records: visible)
+                    DashboardSection("Рабочий ритм")
                     FocusView(main: main)
                     DisclosureGroup("Нагрузка и свободное время") { PlanLoadView(agenda: agenda) }
                         .disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 14))
+                    DashboardSection("Долгосрочный план")
                     GoalReviewView(main: main, panel: panel, space: space)
                     if Schedule.day(panel.date) == Schedule.day(.now) {
                         DisclosureGroup("Вечерняя сводка", isExpanded: $showEvening) {
@@ -41,16 +39,16 @@ struct PlanView: View {
                                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                         }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 14))
                     }
-                }.frame(maxWidth: 1050, alignment: .leading).padding(22).frame(maxWidth: .infinity)
+                }.workspacePage()
             }
         }
     }
 
     private func toolbar(_ agenda: Agenda) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(panel.days == 1 ? "Ваш день" : "Ваша неделя").font(.largeTitle.bold())
+            DashboardTitle(title: panel.days == 1 ? "Ваш день" : "Ваша неделя", subtitle: "Расписание, задачи и время для работы", icon: "calendar")
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { dateControls; Spacer(minLength: 8); planControls }.fixedSize(horizontal: true, vertical: false)
+                HStack(spacing: 12) { dateControls; planControls }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 8) { dateControls; planControls }
             }
             HStack(alignment: .top, spacing: 7) {

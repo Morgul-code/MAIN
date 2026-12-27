@@ -37,7 +37,7 @@ struct CalendarWeekGrid: View {
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
-                    Text(verbatim: CalendarDisplayText.date(day.start, pattern: "EEE", calendar: calendar).uppercased())
+                    Text(verbatim: CalendarDisplayText.date(day.start, pattern: "EEE", calendar: calendar).capitalized)
                         .font(.caption.weight(.semibold)).foregroundStyle(today ? Theme.signal : Theme.secondary)
                     Spacer(minLength: 0)
                     Text("\(day.events.count)")
@@ -67,11 +67,11 @@ struct CalendarWeekGrid: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(8).frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
+            .padding(8).frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
             .background(chosen ? Theme.accent.opacity(0.13) : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Theme.accent : today ? Theme.signal.opacity(0.55) : Theme.stroke, lineWidth: chosen ? 1.4 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain)
+        }.buttonStyle(WorkspaceRowButtonStyle(selected: chosen))
             .accessibilityLabel(Text(verbatim: CalendarDisplayText.date(day.start, pattern: "EEEE d MMMM", calendar: calendar) + (today ? ", сегодня" : "") + ", событий \(day.events.count)"))
             .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -82,8 +82,8 @@ struct CalendarWeekGrid: View {
             Capsule().fill(color).frame(width: 3, height: 23)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: CalendarDisplayText.shortTime(slice, calendar: calendar))
-                    .font(.system(size: 9, weight: .semibold)).foregroundStyle(color).lineLimit(1)
-                Text(verbatim: slice.row.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                    .font(.caption2.weight(.semibold)).foregroundStyle(color).lineLimit(1)
+                Text(verbatim: slice.row.title).font(.caption.weight(.medium)).lineLimit(1)
             }
             Spacer(minLength: 0)
         }.padding(3).background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))

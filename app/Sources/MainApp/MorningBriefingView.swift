@@ -41,7 +41,7 @@ struct MorningBriefingView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 16) {
                 if let page, space.isMorningBriefingCurrent(page, confidential: confidential) {
                     let brief = page.brief
                     heading(brief)
@@ -68,8 +68,7 @@ struct MorningBriefingView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 180)
                 }
-            }.padding(24).frame(maxWidth: 850, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .top)
+            }.workspacePage()
         }
         // Scope changes cannot leave a previous owner's snapshot on screen.
         .id(key.profile)

@@ -68,7 +68,10 @@ struct CalendarReadView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(9).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
                     }
-                    observationPanel
+                    if reader.connected {
+                        DisclosureGroup("Наблюдение за календарём") { observationPanel }
+                            .disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel, cardPadding: 8))
+                    } else { observationPanel }
                     if let page = reader.page { eventContent(page) }
                     else if reader.connected && !creating {
                         Label("Сохраните выбор календарей, чтобы увидеть события.", systemImage: "calendar")
@@ -135,13 +138,13 @@ struct CalendarReadView: View {
                 if allowed { reader.connect(space: space, prompt: true) }
             } label: {
                 Label(reader.connected ? "Обновить" : "Подключить", systemImage: reader.connected ? "arrow.clockwise" : "link")
-            }.buttonStyle(.borderedProminent).disabled(reader.connecting || !allowed)
+            }.buttonStyle(PlanActionStyle(primary: !reader.connected)).disabled(reader.connecting || !allowed)
             if space.calendarSelection != nil {
                 Button("Отключить MAIN") {
                     selected.removeAll(); proposal = nil; creating = chatRequest != nil && !chatReviewResolved
                     do { try space.setCalendarSelection(nil); reader.disconnect() }
                     catch { reader.notice(Client.describe(error)) }
-                }.disabled(reader.connecting || space.busy)
+                }.buttonStyle(PlanActionStyle()).disabled(reader.connecting || space.busy)
             }
             if reader.connected {
                 Button {
@@ -155,7 +158,7 @@ struct CalendarReadView: View {
                         createEnd = createStart.addingTimeInterval(3600)
                     }
                 } label: { Label(creating ? "Скрыть форму" : "Новое событие", systemImage: creating ? "chevron.up" : "plus") }
-                    .disabled(!allowed || reader.writableChoices.isEmpty || !reader.applied(space: space))
+                    .buttonStyle(PlanActionStyle(primary: true)).disabled(!allowed || reader.writableChoices.isEmpty || !reader.applied(space: space))
             }
             Spacer(minLength: 0)
             if reader.connecting { ProgressView().controlSize(.small) }

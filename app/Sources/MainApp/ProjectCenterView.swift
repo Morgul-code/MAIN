@@ -78,7 +78,7 @@ struct ProjectCenterView: View {
                 }
             }
         }
-        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .workspacePage().frame(maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: allowed) {
             if !allowed { editor = nil; links = nil; pendingFile = nil; previewFile = nil; deleteTarget = nil; fileTarget = nil; importingFile = false }
         }

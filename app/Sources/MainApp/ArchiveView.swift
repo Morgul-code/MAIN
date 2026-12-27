@@ -23,10 +23,13 @@ struct ChatRail: View {
             Button {
                 main.switchChat()
             } label: {
-                Label("Новый чат", systemImage: "plus").font(.headline)
+                Label("Новый чат", systemImage: "plus").font(.callout.weight(.semibold))
                     .frame(maxWidth: .infinity).frame(height: 35)
                     .foregroundStyle(Theme.background).background(Theme.signal, in: RoundedRectangle(cornerRadius: 10))
             }.keyboardShortcut("n")
+            Text("РАБОЧЕЕ ПРОСТРАНСТВО").font(.system(size: 9, weight: .semibold))
+                .tracking(0.7).foregroundStyle(Theme.secondary).padding(.leading, 7)
+                .accessibilityAddTraits(.isHeader)
             VStack(spacing: 1) {
                 link(.today, "sun.max")
                 link(.plan, "calendar").keyboardShortcut("p", modifiers: [.command, .shift])
@@ -178,7 +181,7 @@ struct ChatRail: View {
     private func link(_ section: LibraryModel.Section, _ icon: String) -> some View {
         Button { main.openLibrary(section) } label: {
             row(section.rawValue, icon, active: main.libraryOpen && main.panel.section == section)
-        }
+        }.accessibilityAddTraits(main.libraryOpen && main.panel.section == section ? .isSelected : [])
     }
 
     private func row(_ title: String, _ icon: String, active: Bool) -> some View {
@@ -188,7 +191,11 @@ struct ChatRail: View {
             Spacer()
             if icon == "square.grid.2x2" { Image(systemName: "chevron.down").font(.caption) }
         }.padding(.horizontal, 8).frame(height: 29)
-            .background(active ? Theme.panel : .clear, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+            .foregroundStyle(active ? Color.primary : Theme.secondary)
+            .background(active ? Theme.accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .leading) {
+                Capsule().fill(active ? Theme.signal : .clear).frame(width: 3, height: 18)
+            }.contentShape(Rectangle())
     }
 }
 struct ArchiveView: View {

@@ -54,6 +54,19 @@ struct LibraryView: View {
         }
     }
 
+    private var listSection: Bool {
+        [.memories, .tasks, .study, .jobs, .sport].contains(panel.section)
+    }
+    private var newTitle: String {
+        switch panel.section {
+        case .tasks: "Новая задача"
+        case .study: "Добавить предмет"
+        case .jobs: "Добавить вакансию"
+        case .sport: "Записать тренировку"
+        default: "Новая запись"
+        }
+    }
+
     private func back() {
         if panel.editing { leaveEditor = true }
         else if panel.current != nil || summary { panel.select(nil); summary = false }
@@ -70,7 +83,7 @@ struct LibraryView: View {
                     HStack {
                         Button { back() } label: {
                             Label(panel.editing || panel.current != nil || summary ? "Назад" : "В чат", systemImage: "chevron.left")
-                        }.keyboardShortcut(.cancelAction).help("Назад · Esc")
+                        }.buttonStyle(PlanActionStyle()).keyboardShortcut(.cancelAction).help("Назад · Esc")
                         Text(panel.section == .integrations ? "Сервисы" : panel.section.rawValue)
                             .font(.title2.bold()).padding(.leading, 6)
                         Spacer()
@@ -79,7 +92,19 @@ struct LibraryView: View {
                                 Label(space.connected ? "На Mac" : "Офлайн", systemImage: "internaldrive")
                             }.disabled(panel.editing).buttonStyle(.plain).foregroundStyle(Theme.secondary)
                         }
-                    }.frame(height: 62).padding(.horizontal, 18)
+                    }.frame(minHeight: 54).padding(.horizontal, 20)
+                    if listSection && !panel.editing && panel.current == nil {
+                        HStack(spacing: 8) {
+                            Button { summary = false } label: { Label("Список", systemImage: "list.bullet") }
+                                .buttonStyle(PlanActionStyle(selected: !summary))
+                                .accessibilityAddTraits(!summary ? .isSelected : [])
+                            Button { panel.select(nil); summary = true; panel.message = nil } label: {
+                                Label(isTaskList ? "Приоритеты" : "Обзор", systemImage: "chart.bar.xaxis")
+                            }.buttonStyle(PlanActionStyle(selected: summary))
+                                .accessibilityAddTraits(summary ? .isSelected : [])
+                            Spacer(minLength: 0)
+                        }.padding(.horizontal, 20).padding(.bottom, 10)
+                    }
                     Divider()
                     switch panel.section {
                     case .memories, .tasks, .study, .jobs, .sport:
@@ -179,23 +204,15 @@ struct LibraryView: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(sectionSubtitle).font(.system(size: 24, weight: .semibold))
-                    Text(isTaskList ? "\(results.filter { $0.current?.done == false }.count) открытых" : "\(results.count) записей")
-                        .font(.subheadline).foregroundStyle(Theme.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    listHeading.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    newRecordButton
                 }
-                Spacer(minLength: 0)
-                Button {
-                    panel.start(nil, confidential: main.confidential)
-                } label: {
-                    Label(isTaskList ? "Задача" : "Добавить", systemImage: "plus")
-                        .font(.callout.weight(.semibold))
-                }.buttonStyle(.borderedProminent).tint(Theme.control)
-                    .keyboardShortcut("n", modifiers: [.command])
-                    .help("Создать запись · ⌘N")
+                VStack(alignment: .leading, spacing: 10) { listHeading; newRecordButton }
             }
-            .padding(.bottom, 18)
+            .padding(.bottom, 14)
             HStack(spacing: 9) {
                 HStack(spacing: 8) {
                     Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
@@ -220,34 +237,25 @@ struct LibraryView: View {
                         Image(systemName: hasAdvancedFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                             .font(.title3)
                     }.foregroundStyle(hasAdvancedFilters ? Theme.accent : Theme.secondary)
-                        .frame(minWidth: 32, minHeight: 32)
-                }.buttonStyle(.plain).help("Фильтры и настройки")
+                }.buttonStyle(PlanActionStyle(selected: hasAdvancedFilters)).help("Фильтры и настройки")
                     .accessibilityLabel("Фильтры и настройки")
                     .popover(isPresented: $filtersOpen, arrowEdge: .bottom) { filterPopover }
-                Button { panel.select(nil); summary = true; panel.message = nil } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Label("Сводка", systemImage: "chart.bar.xaxis").font(.callout)
-                        Image(systemName: "chart.bar.xaxis").font(.title3)
-                    }.frame(minWidth: 32, minHeight: 32)
-                }.buttonStyle(.plain).foregroundStyle(Theme.secondary)
-                    .help(isTaskList ? "Разбор приоритетов" : "Сводка")
-                    .accessibilityLabel(isTaskList ? "Разбор приоритетов" : "Сводка")
+                if panel.current != nil {
+                    Button { panel.select(nil); summary = true; panel.message = nil } label: {
+                        Image(systemName: "chart.bar.xaxis")
+                    }.buttonStyle(PlanActionStyle()).accessibilityLabel("Обзор").help("Обзор")
+                }
+            }
+            if panel.section == .memories {
+                Button { memoryImportOpen = true } label: { Label("Импорт из ChatGPT…", systemImage: "square.and.arrow.down") }
+                    .buttonStyle(PlanActionStyle()).disabled(main.confidential || space.networked)
+                    .padding(.top, 8)
             }
             if isTaskList {
-                HStack(spacing: 4) {
-                    ForEach(TaskScope.allCases, id: \.self) { option in
-                        Button { scope = option } label: {
-                            Text(option.rawValue)
-                                .font(.callout.weight(scope == option ? .semibold : .regular))
-                                .foregroundStyle(scope == option ? Theme.accent : Theme.secondary)
-                                .padding(.horizontal, 9).padding(.vertical, 8)
-                                .frame(maxWidth: .infinity)
-                                .background(scope == option ? Theme.accent.opacity(0.13) : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 7))
-                        }.buttonStyle(.plain)
-                            .accessibilityAddTraits(scope == option ? .isSelected : [])
-                    }
-                }.padding(.top, 12)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { taskScopes }
+                    VStack(alignment: .leading, spacing: 4) { taskScopes }
+                }.padding(.top, 10)
             }
             if hasAdvancedFilters {
                 HStack {
@@ -266,11 +274,32 @@ struct LibraryView: View {
                         }
                         if results.isEmpty { emptyList }
                     }
-                }
-                .padding(.top, 18).padding(.bottom, 24)
+                }.padding(.top, 14).padding(.bottom, 20)
             }
-        }.frame(maxWidth: 850).padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }.workspacePage().frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var listHeading: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(sectionSubtitle).font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(isTaskList ? "\(results.filter { $0.current?.done == false }.count) открытых в выборке" : "\(results.count) записей в выборке")
+                .font(.subheadline).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    private var newRecordButton: some View {
+        Button { panel.start(nil, confidential: main.confidential) } label: {
+            Label(newTitle, systemImage: "plus").fixedSize()
+        }.buttonStyle(PlanActionStyle(primary: true))
+            .keyboardShortcut("n", modifiers: [.command]).help("Создать запись · ⌘N")
+    }
+
+    @ViewBuilder private var taskScopes: some View {
+        ForEach(TaskScope.allCases, id: \.self) { option in
+            Button { scope = option } label: { Text(option.rawValue).fixedSize() }
+                .buttonStyle(PlanActionStyle(selected: scope == option))
+                .accessibilityAddTraits(scope == option ? .isSelected : [])
+        }
     }
 
     private func clearFilters() {
@@ -466,7 +495,7 @@ struct LibraryView: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
                         .padding(.top, 4)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }.buttonStyle(WorkspaceRowButtonStyle(selected: selected)).accessibilityAddTraits(selected ? .isSelected : [])
         }.padding(.horizontal, 9).padding(.vertical, 10)
             .background(selected ? Theme.accent.opacity(0.12) : Theme.rail.opacity(0.65),
                         in: RoundedRectangle(cornerRadius: 10))
@@ -524,7 +553,7 @@ struct LibraryView: View {
             }.padding(11).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 .background(selected ? Theme.accent.opacity(0.12) : Theme.rail.opacity(0.65),
                             in: RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(WorkspaceRowButtonStyle(selected: selected)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var detail: some View {

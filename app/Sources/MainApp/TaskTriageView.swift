@@ -12,12 +12,9 @@ struct TaskTriageView: View {
         let review = space.taskTriage(confidential: main.confidential)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                DashboardTitle(title: "Задачи", subtitle: "Сначала то, что требует внимания.", icon: "checklist")
-                Button {
+                WorkspaceHeading(title: "Задачи", subtitle: "Сначала то, что требует внимания.", icon: "checklist", actionTitle: "Создать задачу") {
                     panel.start(nil, confidential: main.confidential)
-                } label: {
-                    Label("Создать задачу", systemImage: "plus").frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).tint(Theme.control)
+                }
                 if review.available {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 8, alignment: .top)], spacing: 8) {
                         ForEach(TaskTriage.Filter.allCases, id: \.self) { option in
@@ -41,7 +38,7 @@ struct TaskTriageView: View {
                 } else {
                     DashboardEmpty(title: "Нет доступной сводки", subtitle: "Нет подтверждённого доступного снимка.", icon: "lock")
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            }.workspacePage()
         }
     }
 

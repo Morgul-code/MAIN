@@ -15,10 +15,13 @@ struct IntegrationView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 DashboardTitle(title: "Подключения", subtitle: "Вы сами выбираете доступ и действия для каждого сервиса.", icon: "link")
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 10, alignment: .top)], spacing: 10) {
                 service("Todoist", subtitle: "Задачи на сегодня и просроченные. Импорт в MAIN и создание задач по явной команде.", icon: "checklist", action: "Открыть Todoist") { todoistOpen = true }
                 service("Календарь", subtitle: "Выберите календари macOS, добавляйте события в план и создавайте их после проверки. Google Calendar — через системную синхронизацию.", icon: "calendar.badge.clock", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
                 service("Gmail", subtitle: "Входящие и отдельное разрешение для сохранения черновиков Gmail. Отправка писем отключена; текст не передаётся модели.", icon: "envelope", action: "Открыть Gmail") { gmailOpen = true }
                 service("GitHub", subtitle: "Публичный репозиторий: последние задачи и PR, ручной просмотр и отдельное наблюдение. Без токена и изменений GitHub.", icon: "chevron.left.forwardslash.chevron.right", action: "Открыть GitHub") { githubOpen = true }
+                }
+                DashboardSection("Дополнительно")
                 DisclosureGroup("Диагностика · только симуляторы Calendar и Gmail") {
                     if let preview = hub.pending {
                         review(preview)
@@ -26,8 +29,7 @@ struct IntegrationView: View {
                         calendar
                         mail
                     }
-                }
-                if let latest = hub.audit.first {
+                    if let latest = hub.audit.first {
                     Text(latest.result.rawValue).foregroundStyle(latest.result == .simulated ? Theme.accent : Theme.warning)
                     DisclosureGroup("Журнал симулятора · \(hub.audit.count)") {
                         ForEach(hub.audit) { entry in
@@ -39,8 +41,9 @@ struct IntegrationView: View {
                             }.font(.caption).padding(.top, 4)
                         }
                     }
-                }
-            }.padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: 960, alignment: .leading).frame(maxWidth: .infinity)
+                    }
+                }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel))
+            }.workspacePage(maxWidth: 960)
         }.sheet(isPresented: $todoistOpen) { TodoistView(main: main, space: space) }
             .sheet(isPresented: $calendarReadOpen) { CalendarReadView(main: main, space: space) }
             .sheet(isPresented: $gmailOpen) { GmailView(main: main) }
@@ -57,18 +60,23 @@ struct IntegrationView: View {
     }
 
     private func service(_ title: String, subtitle: String, icon: String, action: String, open: @escaping () -> Void) -> some View {
-        DashboardCard {
-            HStack(alignment: .top, spacing: 12) {
+        Button(action: open) {
+            DashboardCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
                 Image(systemName: icon).font(.title2).foregroundStyle(Theme.accent)
                     .frame(width: 42, height: 42).background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(.headline)
-                    Text(subtitle).font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button(action, action: open).buttonStyle(PlanActionStyle(primary: true))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
                 }
-                Spacer(minLength: 0)
+                Text(subtitle).font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(action).font(.callout.weight(.semibold)).foregroundStyle(Theme.accent)
             }
-        }.disabled(main.inLab || main.confidential)
+            }.contentShape(Rectangle())
+        }.buttonStyle(WorkspaceRowButtonStyle())
+            .accessibilityLabel(action).accessibilityHint(subtitle)
+            .disabled(main.inLab || main.confidential)
     }
 
     private func option(_ scope: Capability) -> some View {
