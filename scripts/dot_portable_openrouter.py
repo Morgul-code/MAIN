@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='main-openrouter-') as name:
     shutil.copyfile(ROOT/'app/Sources/MainCore/OpenRouterProvider.swift',work/'core/OpenRouterProvider.swift')
     shutil.copyfile(ROOT/'app/Tests/MainCoreTests/OpenRouterProviderTests.swift',work/'tests/OpenRouterProviderTests.swift')
     shutil.copyfile(ROOT/'app/Tests/MainCoreTests/ModelBudgetRoutingTests.swift',work/'tests/ModelBudgetRoutingTests.swift')
-    for file in ('ModelRouting','ModelBudgetLedger','ModelBudgetAuthority'):
+    for file in ('ModelRouting','ModelBudgetLedger','ModelBudgetAuthority','OpenRouterContextPlanner'):
         shutil.copyfile(ROOT/f'app/Sources/MainCore/{file}.swift',work/f'core/{file}.swift')
     source=(ROOT/'app/Sources/MainCore/Dialogue.swift').read_text()
     contracts=source[source.index('package enum Mode:'):source.index('package struct Exchange:')]

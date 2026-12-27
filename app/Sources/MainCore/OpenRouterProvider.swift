@@ -57,6 +57,14 @@ package struct OpenRouterToolDefinition: Sendable {
     package private(set) var selectedModelID = "openrouter/free"
     package private(set) var usage = OpenRouterUsage()
     package private(set) var lastIssue: String?
+    private var contextReport: OpenRouterContextReport?
+    private var contextReportSession: UUID?
+    private var contextReportModel: String?
+    package var lastContextReport: OpenRouterContextReport? {
+        guard contextReportSession == sessionID, sessionID != nil,
+              contextReportModel == selectedModelID else { return nil }
+        return contextReport
+    }
 
     package convenience init() { self.init(http: HTTP()) }
     init(http: any Transport) { self.http = http }
@@ -132,6 +140,37 @@ package struct OpenRouterToolDefinition: Sendable {
         body["max_tokens"] = output
         let req = try request(path: "/chat/completions", key: key, body: body)
         return (req, .init(inputBound: Int64(input), outputBound: Int64(output), price: .free))
+    }
+
+    private func ordinaryRequest(_ messages: [Turn], key: String) throws -> (URLRequest, ModelUsageEstimate) {
+        contextReport = nil
+        contextReportSession = sessionID
+        contextReportModel = selectedModelID
+        guard messages.count <= OpenRouterContextPlanner.maximumPairs * 2 + 1,
+              let model = models.first(where: { $0.id == selectedModelID }),
+              messages.allSatisfy({ Self.safeText($0.content, key: key) }) else { throw Failure.input }
+        let plan: OpenRouterContextPlanner.Plan
+        do {
+            plan = try OpenRouterContextPlanner.plan(messages, contextLimit: model.contextLength) {
+                try self.payload($0, key: key, streaming: true)
+            }
+        } catch {
+            if (error as? Failure) == .unsupported {
+                lastIssue = "OpenRouter: текущее сообщение и инструкции MAIN не помещаются в проверенный контекст. Запрос не отправлен."
+            }
+            throw error
+        }
+        let req = try request(path: "/chat/completions", key: key, body: plan.payload)
+        guard let bytes = req.httpBody?.count else { throw Failure.input }
+        let input = bytes + OpenRouterContextPlanner.templateMargin
+        guard input <= model.contextLength, plan.output <= model.contextLength - input
+        else { throw Failure.unsupported }
+        contextReport = .init(suppliedPairs: plan.suppliedPairs, includedPairs: plan.includedPairs,
+            estimatedInputTokens: input, reservedOutputTokens: plan.output,
+            catalogContextLimit: model.contextLength)
+        // The persisted reservation uses the exact FINAL serialized body,
+        // not discarded history, an earlier payload, or a token guess from the model.
+        return (req, .init(inputBound: Int64(input), outputBound: Int64(plan.output), price: .free))
     }
 
     package var isolatedSessionID: UUID? { sessionID }
@@ -415,7 +454,7 @@ package struct OpenRouterToolDefinition: Sendable {
         guard !busy else { throw Failure.busy }
         guard capabilities.ready, let key, let session = sessionID else { throw capabilities.problem ?? Failure.denied }
         let selected = selectedModelID, known = Set(models.map(\.id))
-        let (req, estimate) = try boundedRequest(payload(messages, key: key, streaming: true), key: key)
+        let (req, estimate) = try ordinaryRequest(messages, key: key)
         try current(session)
         let reservation = try reserve(estimate, tool: false)
         billingIncident = false

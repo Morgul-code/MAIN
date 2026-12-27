@@ -469,7 +469,9 @@ enum Persona {
         let eligible = exchanges.filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 &&
             !$0.withheld && !$0.prompt.isEmpty && !$0.answer.isEmpty &&
-            (provider.capabilities.mode != .openrouter || ($0.attachments.isEmpty && !Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
+            (provider.capabilities.mode != .openrouter || ($0.modelLabel == provider.capabilities.model &&
+                $0.receipt == nil && $0.sources.isEmpty && !$0.archivedLocalOnly &&
+                $0.attachments.isEmpty && !Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             (attachments.isEmpty || (!Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             $0.registration == owner && $0.session == currentSession
         }
@@ -478,17 +480,12 @@ enum Persona {
         case .gemini:
             pairs = recalledOrdinaryHistory(eligible, limit: limit, recentFloor: 4, reminderLimit: 4, byteBudget: 24_000)
         case .openrouter:
-            // Free models may have smaller context windows. Keep only the
-            // current provider session's ordinary text, never tool results.
-            let budget = 12_000
-            var remaining = max(0, budget - trimmed.utf8.count)
-            var fitting: [Exchange] = []
-            for item in eligible.suffix(limit).reversed() {
-                let size = item.prompt.utf8.count + item.answer.utf8.count + 128
-                guard size <= remaining else { continue }
-                fitting.append(item); remaining -= size
-            }
-            pairs = Array(fitting.reversed())
+            // Keep the latest eligible complete ordinary suffix intact.
+            // OpenRouterProvider applies the prior 12k history ceiling and
+            // verified model context before network, dropping oldest pairs
+            // only. Never skip a large recent pair and resurrect an older
+            // one to fill a gap. Eligibility excludes all protected results.
+            pairs = Array(eligible.suffix(limit))
         case .local:
             // Qwen's pinned context remains small. An explicit older topic can
             // reclaim up to two of the four ordinary slots; always prefer
