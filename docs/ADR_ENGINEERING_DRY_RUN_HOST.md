@@ -1,0 +1,26 @@
+# ADR: Encrypted engineering dry-run dashboard (M6.11 P2)
+
+## Scope
+
+Build on the bounded engineering job state machine without adding a real engineering executor. The owner selects an existing logical project in MAIN, chooses one preset and manually runs one or all (at most three) **fictional** metadata steps. The selected project UUID is only a local link. The virtual workspace UUID is generated independently; there is no file chooser, filesystem path resolution, shell, network, microphone, project source import, code execution, test execution, actual model invocation or payment.
+
+Presets use fixed virtual path `Fixture/Example.swift` and fixed objectives. The fictional source is `let value = 2 + 2\n` (18 UTF-8 bytes); fictional annotation preview is `let value: Int = 2 + 2\n`; fictional test plan descriptor is `dry-run test plan: equality and result type\n` (two proposed checks, never run). Their known SHA-256 digests are constants. No actual file, model or test is contacted. All successful synthetic receipts use 0 actual tokens. UI identifies each result as synthetic; it does not claim that a real project has been read or edited.
+
+## Encrypted repository
+
+`EncryptedEngineeringStorage(directory:keys:)` uses the existing MainDomain HKDF-scoped ProfileKeys and AES-GCM Cipher, with domain-separated label/scope and owner-bound associated data. A versioned single file `engineering-v1.bin` contains bounded checkpoint metadata and an independent **dry-run** reservation ledger. Folder permissions 0700, file permissions 0600, matching owner, regular file, single link, no-follow/nonblocking opens. A directory-inode flock serializes cooperating processes; nonblocking acquisition fails closed instead of freezing UI. All CAS writes re-read the authenticated state under the lock, validate owner/version/revision, immutable plan, status transitions, prefix-monotone receipts and budget consistency, then sanitize by re-encoding typed checkpoint fields. An exclusive temporary file is fully synchronized, atomically renamed, and the directory synchronized before acknowledging. Corrupt/missing authorization or unsafe file/symlink rejects operation; no plaintext fallback.
+
+The repository accepts only the fixed synthetic templates/receipt digests. Plan data includes only logical IDs, preset text, fictional paths and bounded status/receipt metadata; raw project names, path strings from the owner, source/diff contents, credentials, command text and model prompts are not persisted. Unknown JSON fields ignored by decoding are stripped before storing. Limits: 32 jobs, 256 reservation records, at most four known-not-dispatched reservation attempts per step, 6 MB encrypted file. There is deliberately no auto-pruning, recovery overwrite or migration from arbitrary checkpoints. This does not constitute a tamper-proof monotonic anti-rollback witness against an attacker who can replace old authenticated files with the same profile key; no real permissions survive in this storage, and no real operations can be repeated.
+
+## Admission & reconciliation
+
+Workspace must expose the host only for normal current local profiles (not remote, laboratory, confidential, busy or approval pending states). Dashboard obtains host via a gated Workspace call on every action and checks that the linked project is still available. Owner's create/run/cancel/sync click explicitly selects the synthetic job. The host checks selected project ID before any action, creates a fresh virtual grant for each run and never accepts a real workspace root. Store-backed budget hooks are separate from personal/model-call budgets: reserve only a matching next dry-run envelope, idempotent while open, settle only known local receipt or explicit unknown, no positive tokens, and never reuse a settled hold. Known pre-checkpoint orphan hold is reconciled as not-dispatched on explicit cancellation; unknown in-flight outcomes remain unknown. User can retry accounting alone, never execute a missing receipt again. This ledger is **not** a production model consumption counter and does not change the existing cloud budget state.
+
+## Validation
+
+- Exact Linux Swift 6.4.2 portable tests: 14/14 passed (10 existing coordinator + four dry-run host).
+- Separate Linux compile check of production storage and POSIX IO using a deliberately plaintext MainDomain stub: three selected tests passed (two-instance CAS/restart, file/link permissions, orphan reservation and unknown field stripping). This is **not** encryption validation.
+- Four native tests added for actual profile encryption/reopen/tamper, CAS/unknown, unsafe file permissions/symlink, arbitrary-plan refusal/re-encoding and orphan reservation. Run macOS suite to validate actual AES-GCM and UI. Native SwiftUI source parsed on Linux, not typechecked or rendered.
+- No real personal data, project files, API requests, credentials or subscriptions were used.
+
+Future work: a genuine host through a separately designed trusted project picker, POSIX safe-root resolution, reviewable diffs/test proposals, explicit execution authority, verified host receipts, genuine engineering model budget integration and native end-to-end testing. Do not equate this local dry run with an autonomous programmer.
