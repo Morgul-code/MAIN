@@ -152,6 +152,8 @@ private struct EngineeringReadWalker {
 
 @Observable @MainActor package final class EngineeringReadSession {
     @ObservationIgnored private var root: EngineeringReadRoot?
+    @ObservationIgnored private var createHandoffPatchID: UUID?
+    package var isPatchHandoffPrepared: Bool { createPreview != nil && createHandoffPatchID != nil }
     @ObservationIgnored private var createStamp: EngineeringReadIdentity?
     @ObservationIgnored private var createBytes: Data?
     package private(set) var createPreview: EngineeringCreatePreview?
@@ -306,7 +308,7 @@ private struct EngineeringReadWalker {
     }
 
     package func invalidateCreate() {
-        createPreview = nil; createStamp = nil; createBytes = nil
+        createPreview = nil; createStamp = nil; createBytes = nil; createHandoffPatchID = nil
     }
 
     package func prepareCreate(scopeID: UUID, projectID: UUID, profileID: UUID,
@@ -327,6 +329,47 @@ private struct EngineeringReadWalker {
         return draft
     }
 
+    /// No arbitrary .patch creation. The owner can export solely an exact
+    /// checked diff derived from the current bound source and draft.
+    package func preparePatchHandoff(previewID: UUID, scopeID: UUID, projectID: UUID,
+                                     entryID: UUID, readRevision: UUID, replacement: String,
+                                     profileID: UUID, generation: Int,
+                                     ownerConfirmed: Bool) throws -> EngineeringCreatePreview {
+        invalidateCreate()
+        guard ownerConfirmed, !analysisRunning, verification?.previewID == previewID,
+              let root else { throw EngineeringCreateIssue.denied }
+        _ = try verifyPatch(previewID: previewID, scopeID: scopeID, projectID: projectID,
+                            entryID: entryID, readRevision: readRevision,
+                            replacement: replacement, ownerConfirmed: true)
+        guard let patch, patch.id == previewID else { throw EngineeringPatchIssue.stalePreview }
+        let output = try EngineeringPatchPolicy.unifiedHandoff(patch)
+        let bytes = Data(output.utf8)
+        let name = "MAIN-review-" + previewID.uuidString.lowercased() + ".patch"
+        let stamp = try freshCreateRoot(root)
+        try assertAbsent(root, name: name)
+        guard try freshCreateRoot(root) == stamp else { throw EngineeringCreateIssue.changed }
+        let draft = EngineeringCreatePreview(id: UUID(), scopeID: scopeID, projectID: projectID,
+            profileID: profileID, generation: generation, rootPath: root.selectedURL.path, name: name, text: output,
+            byteCount: bytes.count, sha256: EngineeringPatchHash.sha256(bytes))
+        createPreview = draft; createStamp = stamp; createBytes = bytes; createHandoffPatchID = previewID
+        return draft
+    }
+
+    package func patchHandoffMatchesReplacement(_ replacement: String) -> Bool {
+        isPatchHandoffPrepared && Data(replacement.utf8) == patchBytes
+    }
+
+    private func recheckHandoff(_ patchID: UUID) throws -> Data {
+        guard let patch, patch.id == patchID, let patchBytes,
+              let replacement = String(data: patchBytes, encoding: .utf8) else {
+            throw EngineeringPatchIssue.stalePreview
+        }
+        _ = try verifyPatch(previewID: patchID, scopeID: patch.binding.scopeID,
+            projectID: patch.binding.projectID, entryID: patch.binding.entryID,
+            readRevision: patch.binding.readRevision, replacement: replacement, ownerConfirmed: true)
+        return Data(try EngineeringPatchPolicy.unifiedHandoff(patch).utf8)
+    }
+
     /// The ONLY write entry point: exclusive creation in the selected root.
     /// No replacement, chmod, execution or deletion. A noncooperating process
     /// can still rename this directory after the last check or change its own
@@ -343,8 +386,18 @@ private struct EngineeringReadWalker {
               draft.name == name, let bytes = createBytes, let stamp = createStamp,
               index?.scopeID == scopeID, index?.projectID == projectID,
               let root, !analysisRunning else { throw EngineeringCreateIssue.stale }
-        guard try EngineeringCreatePolicy.bytes(name: name, text: text) == bytes,
-              EngineeringPatchHash.sha256(bytes) == draft.sha256 else { throw EngineeringCreateIssue.stale }
+        let handoff = createHandoffPatchID
+        let reviewed: Data
+        if let handoff {
+            guard name == "MAIN-review-" + handoff.uuidString.lowercased() + ".patch",
+                  Data(text.utf8) == bytes else { throw EngineeringCreateIssue.stale }
+            reviewed = try recheckHandoff(handoff)
+        } else {
+            reviewed = try EngineeringCreatePolicy.bytes(name: name, text: text)
+        }
+        guard reviewed == bytes, EngineeringPatchHash.sha256(bytes) == draft.sha256 else {
+            throw EngineeringCreateIssue.stale
+        }
         try assertAbsent(root, name: name)
         guard try freshCreateRoot(root) == stamp else { throw EngineeringCreateIssue.changed }
         let fd = openat(root.descriptor, name,
@@ -380,6 +433,11 @@ private struct EngineeringReadWalker {
               fstatat(root.descriptor, name, &linked, AT_SYMLINK_NOFOLLOW) == 0,
               EngineeringReadIdentity(finished) == EngineeringReadIdentity(linked),
               (try? freshCreateRoot(root)) != nil else { throw EngineeringCreateIssue.uncertain }
+        if let handoff {
+            // The new artifact may already exist; do not retry/unlink when
+            // another process changed the source during export.
+            guard (try? recheckHandoff(handoff)) == bytes else { throw EngineeringCreateIssue.uncertain }
+        }
         return EngineeringCreateReceipt(name: name, byteCount: bytes.count, sha256: draft.sha256)
     }
 
@@ -562,6 +620,7 @@ private struct EngineeringReadWalker {
     }
 
     package func invalidatePatch() {
+        if createHandoffPatchID != nil { invalidateCreate() }
         verification = nil
         patch = nil
         patchBytes = nil

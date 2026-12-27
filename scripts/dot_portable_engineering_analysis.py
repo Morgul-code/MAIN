@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='main-engineering-analysis-') as name:
                  "EngineeringAnalysisPolicy.swift", "EngineeringLocalReviewer.swift", "EngineeringAdvisoryWorkflow.swift"):
         shutil.copyfile(core/file,work/'core'/file)
     for file in ("EngineeringInspectorFixture.swift", "EngineeringReadPolicyTests.swift", "EngineeringReadNativeTests.swift",
-                 "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringAnalysisTests.swift", "EngineeringAdvisoryWorkflowTests.swift"):
+                 "EngineeringPatchPolicyTests.swift", "EngineeringPatchSessionTests.swift", "EngineeringPatchHandoffTests.swift", "EngineeringAnalysisTests.swift", "EngineeringAdvisoryWorkflowTests.swift"):
         shutil.copyfile(ROOT/'app/Tests/MainCoreTests'/file,work/'tests'/file)
     source=(core/'LocalProvider.swift').read_text()
     origin=source[source.index('    static let origin ='):source.index('    static let digest =')]

@@ -457,7 +457,7 @@ import MainCore
             if let patch = session.patch, patch.binding.readRevision == preview.revision {
                 diffPanel(patch, preview: preview, projectID: projectID)
             }
-            Text("Запись пока недоступна: обычное атомарное переименование не гарантирует, что другой редактор не изменил файл между проверкой и заменой. Ты можешь перенести текст вручную; MAIN не выдаёт проверку за выполненную правку.")
+            Text("Перезапись исходника недоступна: обычное атомарное переименование не гарантирует, что другой редактор не изменил файл между проверкой и заменой. Ты можешь перенести текст вручную; MAIN не выдаёт проверку за выполненную правку.")
                 .font(.caption).foregroundStyle(Theme.warning)
         }
     }
@@ -500,6 +500,58 @@ import MainCore
                     .font(.caption).foregroundStyle(Theme.accent)
                 Text(verification.checkedAt.formatted(date: .omitted, time: .standard))
                     .font(.caption2).foregroundStyle(Theme.secondary)
+                patchHandoffPanel(patch, preview: preview, projectID: projectID)
+            }
+        }
+    }
+
+    private func patchHandoffPanel(_ patch: EngineeringPatchPreview, preview: EngineeringReadPreview,
+                                   projectID: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Новый независимый .patch · исходник не меняется").font(.subheadline.bold())
+            Text("Точный снимок полного diff, до 16 КиБ. MAIN не применяет patch, не запускает git/код и не обещает совместимость с каждым внешним редактором.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            if session.isPatchHandoffPrepared, let draft = session.createPreview {
+                Text(verbatim: draft.name).font(.caption.weight(.medium))
+                Text(verbatim: "Папка: " + draft.rootPath).font(.caption).textSelection(.enabled)
+                Text(String(draft.byteCount) + " Б · SHA-256 " + draft.sha256)
+                    .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                ScrollView([.vertical, .horizontal]) {
+                    Text(verbatim: draft.text).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                }.frame(maxHeight: 180)
+                Text("Перед и после создания сверяются исходные байты. При неопределённом результате проверь папку: MAIN не удаляет и не повторяет запись.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+                HStack {
+                    Button("Записать именно этот новый .patch") {
+                        guard available, projectID == self.projectID, analysisTask == nil,
+                              session.patchHandoffMatchesReplacement(replacement),
+                              let epoch = createEpoch, let revision = createProjectRevision else {
+                            session.invalidateCreate(); return
+                        }
+                        do {
+                            createReceipt = try space.commitEngineeringCreate(session: session, preview: draft,
+                                expectedEpoch: epoch, expectedProjectRevision: revision, name: draft.name, text: draft.text,
+                                confidential: confidential, ownerConfirmed: true)
+                            issue = nil
+                        } catch { issue = message(error) }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(analysisTask != nil || draft.generation != space.generation)
+                    Button("Отмена") { session.invalidateCreate() }
+                }
+            } else {
+                Button("Предпросмотр нового .patch") {
+                    guard available, projectID == self.projectID, analysisTask == nil,
+                          let item = projects.first(where: { $0.id == projectID }) else { return }
+                    creating = false; createReceipt = nil
+                    do {
+                        createEpoch = space.dialogueObservationEpoch; createProjectRevision = item.revision
+                        _ = try session.preparePatchHandoff(previewID: patch.id, scopeID: preview.scopeID,
+                            projectID: projectID, entryID: preview.entry.id, readRevision: preview.revision,
+                            replacement: replacement, profileID: space.navigationIdentity,
+                            generation: space.generation, ownerConfirmed: true)
+                        issue = nil
+                    } catch { issue = message(error) }
+                }.buttonStyle(.bordered).disabled(analysisTask != nil)
             }
         }
     }
@@ -733,6 +785,7 @@ import MainCore
             case .tooComplex: return "Для полного безопасного diff файл или отдельная строка слишком велики."
             case .unsupportedLineEnding: return "Формат окончаний строк нельзя отобразить без потерь; diff не построен."
             case .changedReplacement: return "Черновик изменился после построения diff. Построй новый."
+            case .unsafeHandoffPath: return "Экспорт .patch поддерживает только однозначные ASCII-имена без пробелов. Diff можно просмотреть вручную."
             }
         }
         return switch error as? EngineeringReadIssue {
