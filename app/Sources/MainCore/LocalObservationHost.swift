@@ -162,3 +162,170 @@ package struct ObservationCacheOverview: Sendable {
     package let readPermissionExists: Bool
     package let lastReviewedSnapshot: Date?
 }
+
+
+extension LocalObservationHost {
+    package static let githubKinds: Set<ObservationKind> = [.githubRepository, .githubIssue, .githubPullRequest]
+    package func githubScope(_ snapshot: GitHubPublicSnapshot) -> ObservationScope {
+        .init(source: .github, id: Self.opaque("github/public/" + String(snapshot.repositoryID) +
+            "/" + snapshot.repository.fullName, key: identityKey))
+    }
+
+    /// Public inspector cache only, never raw titles, body, branch, owner or
+    /// API identities. The keyed subject and version are profile scoped.
+    package func projectGitHub(_ snapshot: GitHubPublicSnapshot, now: Date) throws -> [ObservationEvent] {
+        guard snapshot.fresh(now: now), snapshot.rows.count <= 40 else { throw ObservationIssue.denied }
+        let scope = githubScope(snapshot)
+        func version(_ date: Date?) -> String { date.map { String($0.timeIntervalSinceReferenceDate.bitPattern) } ?? "none" }
+        func metadata(_ subjectKey: String, _ revision: String, kind: ObservationKind,
+                      priority: ObservationPriority = .routine) -> ObservationEvent {
+            let subject = Self.opaque("github-subject/" + scope.id.uuidString + "/" + subjectKey, key: identityKey)
+            let id = Self.opaque("github-event/" + subject.uuidString + "/" + revision, key: identityKey)
+            return .init(id: id, scope: scope, subject: subject, kind: kind,
+                         observedAt: snapshot.fetched, priority: priority)
+        }
+        let repository = metadata("repo", version(snapshot.updatedAt) + "/" + version(snapshot.pushedAt) +
+            "/" + String(snapshot.archived) + "/" + String(snapshot.openIssueAndPRCount), kind: .githubRepository)
+        var events = [repository]
+        events += snapshot.rows.map { row in
+            metadata(row.id, version(row.updatedAt) + "/" + row.state.rawValue + "/" + String(row.draft ?? false),
+                kind: row.kind == .issue ? .githubIssue : .githubPullRequest,
+                priority: row.kind == .pullRequest && row.state == .open && row.draft != true ? .important : .routine)
+        }
+        guard events.allSatisfy(\.valid), Set(events.map(\.id)).count == events.count,
+              Set(events.map(\.subject)).count == events.count else { throw ObservationIssue.duplicateConflict }
+        return events
+    }
+}
+
+package struct GitHubObservationPage: Sendable {
+    package let status: ObservationSourceStatus
+    package let entries: [ObservationJournalEntry]
+    package let attention: AttentionAssessment
+    package let profile: UUID
+    let generation: Int
+    package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
+}
+
+package enum DomainObservationSource: String, CaseIterable, Hashable, Sendable {
+    case university, training, goals
+    package var source: ObservationSource {
+        switch self { case .university: .university; case .training: .training; case .goals: .goals }
+    }
+    package var kinds: Set<ObservationKind> {
+        switch self {
+        case .university: [.courseChanged, .courseThresholdRisk, .courseDeadline]
+        case .training: [.trainingRecorded, .trainingDiaryGap]
+        case .goals: [.goalChanged, .goalReview, .goalStepDeadline]
+        }
+    }
+    package var categories: Set<MemoryCategory> {
+        switch self {
+        case .university: [.education]
+        case .training: [.sport]
+        // Exclude personal/reflection/financial/sensitive-category goals;
+        // the owner can still inspect those separately in the Goals editor.
+        case .goals: [.education, .career, .projects, .sport, .routine]
+        }
+    }
+}
+
+package struct DomainObservationPage: Sendable {
+    package let source: DomainObservationSource
+    package let status: ObservationSourceStatus
+    package let allowed: Bool
+    /// nil before opt-in. false means a source snapshot is unavailable,
+    /// not absence of coursework, workout or goals in the real world.
+    package let dataAvailable: Bool?
+    package let entries: [ObservationJournalEntry]
+    package let attention: AttentionAssessment
+    package let profile: UUID
+    let generation: Int
+    package var pending: [ObservationJournalEntry] { entries.filter { !$0.acknowledged } }
+}
+
+extension LocalObservationHost {
+    package func domainScope(_ source: DomainObservationSource) -> ObservationScope {
+        .init(source: source.source, id: Self.opaque("domain/" + source.rawValue, key: identityKey))
+    }
+
+    /// The Workspace supplies only confirmed, policy-filtered current module
+    /// rows. Never project raw titles, grades, health metrics, notes or content.
+    package func projectDomain(_ source: DomainObservationSource, records: [Record],
+                               goals: [GoalReview.Goal] = [], now: Date) throws -> [ObservationEvent] {
+        guard records.count <= 1024, goals.count <= 1024 else { throw ObservationIssue.capacity }
+        let scope = domainScope(source)
+        func dateKey(_ date: Date) -> String { String(date.timeIntervalSinceReferenceDate.bitPattern) }
+        func metadata(_ record: Record, _ kind: ObservationKind, suffix: String = "",
+                      due: Date? = nil, priority: ObservationPriority = .routine,
+                      goal: Bool = false, observedAt: Date? = nil) -> ObservationEvent {
+            let subject = Self.opaque("domain-subject/" + scope.id.uuidString + "/" + record.id.uuidString, key: identityKey)
+            let band = LocalDomainObservationRules.deadlineBand(due, now: now)
+            let id = Self.opaque("domain-event/" + subject.uuidString + "/" + kind.rawValue + "/" +
+                String(record.revision) + "/" + band.rawValue + "/" + suffix, key: identityKey)
+            return .init(id: id, scope: scope, subject: subject, kind: kind, observedAt: observedAt ?? record.updated,
+                         priority: priority, dueAt: due, relatedGoal: goal)
+        }
+        let rows = records.filter { row in
+            guard let d = row.current, source.categories.contains(d.category), d.active,
+                  d.observed <= now, row.updated <= now else { return false }
+            return true
+        }
+        var events: [ObservationEvent] = []
+        switch source {
+        case .university:
+            for row in rows {
+                guard let draft = row.current, draft.kind == .course, let course = draft.course else { continue }
+                events.append(metadata(row, .courseChanged))
+                if let deadline = course.deadline { events.append(metadata(row, .courseDeadline, due: deadline)) }
+                // A risk exists only if the existing validated grade formula
+                // has a complete numeric grade, rounding and known threshold.
+                // This is a local calculation, not an official university grade.
+                let result = course.result
+                if result.grade != nil, result.risk == true {
+                    events.append(metadata(row, .courseThresholdRisk, priority: .important))
+                }
+            }
+        case .training:
+            let workouts = rows.filter { $0.current?.kind == .workout && $0.current?.training != nil }
+            for row in workouts { events.append(metadata(row, .trainingRecorded)) }
+            // Only a known last dated diary entry supports a diary gap. No
+            // claim is made about actual activity or the owner's health.
+            if let last = workouts.max(by: {
+                let a = $0.current?.observed ?? .distantPast, b = $1.current?.observed ?? .distantPast
+                return a == b ? $0.id.uuidString < $1.id.uuidString : a < b
+            }), let observed = last.current?.observed,
+                LocalDomainObservationRules.recordedDiaryGap(lastRecorded: observed, now: now) {
+                events.append(metadata(last, .trainingDiaryGap, suffix: dateKey(observed), priority: .important))
+            }
+        case .goals:
+            // Use existing GoalReview policy: current related revision only,
+            // same category/sensitivity, explicit task permission and no
+            // stale or unauthorized linked steps. Expired goal review remains
+            // a valid signal even when the linked steps are unavailable.
+            for item in goals {
+                let row = item.record
+                guard let draft = row.current, draft.kind == .goal, source.categories.contains(draft.category),
+                      draft.observed <= now, row.updated <= now else { continue }
+                guard item.steps.count <= 1024, item.steps.allSatisfy({ $0.record.updated <= now }) else { throw ObservationIssue.capacity }
+                let revision = item.stepsAvailable ? item.steps.map {
+                    $0.record.id.uuidString + "/" + String($0.record.revision)
+                }.sorted().joined(separator: "/") : ""
+                let changedAt = max(row.updated, item.steps.map { $0.record.updated }.max() ?? row.updated)
+                events.append(metadata(row, .goalChanged, suffix: revision, goal: true, observedAt: changedAt))
+                if let review = draft.review { events.append(metadata(row, .goalReview, due: review, goal: true)) }
+                // Earliest explicitly dated, outstanding current-version step;
+                // never infer lack of progress from absent/inaccessible steps.
+                if item.stepsAvailable, let nearest = item.steps.filter({ !$0.done && $0.due != nil })
+                    .min(by: { ($0.due ?? .distantFuture, $0.id.uuidString) < ($1.due ?? .distantFuture, $1.id.uuidString) }),
+                    let due = nearest.due {
+                    events.append(metadata(row, .goalStepDeadline, suffix: nearest.id.uuidString + "/" +
+                        String(nearest.record.revision) + "/" + dateKey(due), due: due, goal: true, observedAt: max(row.updated, nearest.record.updated)))
+                }
+            }
+        }
+        guard events.count <= 1024, events.allSatisfy(\.valid),
+              Set(events.map(\.id)).count == events.count else { throw ObservationIssue.capacity }
+        return events
+    }
+}

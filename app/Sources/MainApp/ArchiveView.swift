@@ -104,7 +104,7 @@ struct ChatRail: View {
                             HStack(spacing: 4) {
                                 Button {
                                     if item.id == main.chat.conversationID { main.libraryOpen = false; main.workPairOpen = false }
-                                    else if main.chat.provider.capabilities.ready { main.switchChat(to: item.id) }
+                                    else if main.chat.provider.capabilities.ready && item.canResume(with: main.chat) { main.switchChat(to: item.id) }
                                     else { openArchive(item.id) }
                                 } label: {
                                     Text(verbatim: item.displayTitle).lineLimit(2).multilineTextAlignment(.leading)
@@ -256,8 +256,16 @@ struct ArchiveView: View {
                             .help("Переименовать чат")
                             Button("Продолжить") {
                                 main.switchChat(to: entry.id)
-                            }.disabled(!main.chat.provider.capabilities.ready || main.locked)
+                            }.disabled(!main.chat.provider.capabilities.ready || main.locked || !entry.canResume(with: main.chat))
                             .help("Восстановить чат локально; последующие запросы могут включать предыдущие реплики")
+                        }
+                        if main.mode == .openrouter {
+                            Text(entry.boundOpenRouterModelID.map { "Модель этого чата: " + $0 } ?? "Модель старого архива не определена однозначно")
+                                .font(.caption).foregroundStyle(Theme.secondary)
+                            if !entry.canResume(with: main.chat) {
+                                Text(entry.boundOpenRouterModelID == nil ? "Модель старого архива не определена. Чат доступен только для чтения и копирования." : "Архив доступен для чтения и копирования. Для продолжения выберите ту же проверенную бесплатную модель; другой модели реплики не передаются.")
+                                    .font(.caption).foregroundStyle(Theme.warning)
+                            }
                         }
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {

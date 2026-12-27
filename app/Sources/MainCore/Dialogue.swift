@@ -194,6 +194,14 @@ enum Persona {
 }
 
 @Observable @MainActor package final class Dialogue {
+    nonisolated static func validOpenRouterArchiveModelID(_ id: String) -> Bool {
+        (1...250).contains(id.utf8.count) && id.contains("/") &&
+            (id == "openrouter/free" || id.hasSuffix(":free")) &&
+            id.utf8.allSatisfy {
+                (65...90).contains($0) || (97...122).contains($0) ||
+                (48...57).contains($0) || [45, 46, 95, 47, 58].contains($0)
+            }
+    }
     package private(set) var exchanges: [Exchange] = []
     package private(set) var conversationID = UUID()
     @ObservationIgnored package var onReply: (@MainActor (Exchange) -> Void)?
@@ -237,6 +245,22 @@ enum Persona {
                      model: capabilities.model, registration: registration, session: session)
     }
 
+    /// Other OR models may keep separate volatile buffers only within the
+    /// exact same local profile, provider object, credential and session.
+    /// They are NEVER returned as current-model context or resumed by ID
+    /// until the owner selects the matching model.
+    private func compatibleTemporaryScope(_ prior: TemporaryDialogue.Scope, _ current: TemporaryDialogue.Scope) -> Bool {
+        prior == current || (prior.mode == .openrouter && current.mode == .openrouter &&
+            prior.profile == current.profile && prior.provider == current.provider &&
+            prior.registration != nil && prior.registration == current.registration &&
+            prior.session != nil && prior.session == current.session)
+    }
+
+    package func hasOpenRouterTemporaryChats(profile: UUID, now: Date = Date()) -> Bool {
+        guard let scope = temporaryScope(profile: profile), scope.mode == .openrouter else { return false }
+        return parkedChats.contains { $0.expires > now && compatibleTemporaryScope($0.scope, scope) }
+    }
+
     package func temporaryChats(profile: UUID, now: Date = Date()) -> [TemporaryDialogue] {
         guard let scope = temporaryScope(profile: profile) else { return [] }
         return parkedChats.filter { $0.scope == scope && $0.expires > now && $0.id != conversationID }
@@ -266,11 +290,11 @@ enum Persona {
     /// Park the current chat for 15 minutes. Protected replies are deliberately
     /// excluded: a later permission change cannot resurrect a source or receipt.
     package func parkCurrent(profile: UUID, confidential: Bool, preserving target: UUID? = nil,
-                             now: Date = Date()) -> TemporaryParkResult {
+                             now: Date = Date(), allowEviction: Bool = true) -> TemporaryParkResult {
         guard !streaming, !confidential, let scope = temporaryScope(profile: profile) else {
             return .init(blocked: hasDraft || !exchanges.isEmpty, omitted: 0, evicted: 0, retained: false)
         }
-        parkedChats.removeAll { $0.expires <= now || $0.scope != scope || $0.id == conversationID }
+        parkedChats.removeAll { $0.expires <= now || !compatibleTemporaryScope($0.scope, scope) || $0.id == conversationID }
         scheduleTemporaryExpiry()
         let initialBytes = 512 + draft.utf8.count + TemporaryDialogue.size(attachments)
         guard initialBytes <= TemporaryDialogue.perChatBytes else {
@@ -285,6 +309,7 @@ enum Persona {
                   item.contextCount == 0, item.sources.isEmpty, item.searchCoverage == nil,
                   item.receipt == nil, !item.withheld, item.registration == scope.registration,
                   item.session == scope.session, !Self.unsupportedReceipt(item.answer),
+                  (scope.mode != .openrouter || item.modelLabel == scope.model),
                   !Attachment.suspect(item.prompt), !Attachment.suspect(item.answer) else { continue }
             let bytes = TemporaryDialogue.size(item)
             guard bytes <= TemporaryDialogue.perChatBytes - used else { continue }
@@ -301,7 +326,7 @@ enum Persona {
         var evicted = 0
         while parkedChats.count + 1 > TemporaryDialogue.countLimit ||
               parkedChats.reduce(entry.bytes, { $0 + $1.bytes }) > TemporaryDialogue.byteLimit {
-            guard let index = parkedChats.lastIndex(where: { $0.id != target }) else {
+            guard allowEviction, let index = parkedChats.lastIndex(where: { $0.id != target }) else {
                 return .init(blocked: true, omitted: omitted, evicted: evicted, retained: false)
             }
             parkedChats.remove(at: index); evicted += 1
@@ -311,13 +336,67 @@ enum Persona {
         return .init(blocked: false, omitted: omitted, evicted: evicted, retained: true)
     }
 
+    /// Explicit verified-model switch. No network request is performed by
+    /// this navigation helper; the supplied selection must select the exact
+    /// requested model. Active drafts and ordinary messages of the previous
+    /// model remain in the bounded same-key temporary cache.
+    package func switchOpenRouterModel(to id: String, profile: UUID, confidential: Bool,
+                                       archived: [SavedDialogue], now: Date = Date(),
+                                       select: @MainActor () throws -> Void) throws -> TemporaryParkResult {
+        let empty = TemporaryParkResult(blocked: false, omitted: 0, evicted: 0, retained: false)
+        let blocked = TemporaryParkResult(blocked: true, omitted: 0, evicted: 0, retained: false)
+        guard !streaming, !confidential, provider.capabilities.mode == .openrouter,
+              Self.validOpenRouterArchiveModelID(id), let oldScope = temporaryScope(profile: profile)
+        else { return blocked }
+        if oldScope.model == id { return empty }
+
+        // A newly configured key whose saved model needs explicit selection
+        // has no previous model conversation. The unsent draft stays visible
+        // and belongs to the first model the user explicitly selects.
+        if !Self.validOpenRouterArchiveModelID(oldScope.model) {
+            // The unbound composer may have displayed local-only command
+            // results before selecting its first model. They remain visible,
+            // never become ordinary provider context, and need not be lost.
+            guard exchanges.allSatisfy({ $0.localOperation }), attachments.isEmpty else { return blocked }
+            try select()
+            guard provider.capabilities.model == id, let newScope = temporaryScope(profile: profile),
+                  compatibleTemporaryScope(oldScope, newScope) else { throw Failure.identity }
+            return empty
+        }
+
+        let parked = parkCurrent(profile: profile, confidential: false, now: now, allowEviction: false)
+        guard !parked.blocked else { return parked }
+        if parked.omitted > 0 {
+            // Local/tool/protected rows are never copied into model history.
+            // If not already represented in the existing durable archive,
+            // leave the current conversation intact instead of losing them.
+            let accepted = Set(parkedChats.first(where: { $0.id == conversationID && $0.scope == oldScope })?.exchanges.map(\.id) ?? [])
+            let saved = archived.first { $0.id == conversationID && $0.canResume(with: self) }
+            let missing = exchanges.filter { !accepted.contains($0.id) }
+            guard missing.allSatisfy({ row in
+                saved?.messages.contains(where: {
+                    $0.question == row.prompt && $0.answer == row.answer && ($0.files ?? []) == row.attachments
+                }) == true
+            }) else { return blocked }
+        }
+        try select()
+        guard provider.capabilities.model == id, let newScope = temporaryScope(profile: profile),
+              compatibleTemporaryScope(oldScope, newScope) else { throw Failure.identity }
+        // Restore only the newest buffer for the exact target model. Other
+        // same-model chats remain in the ordinary sidebar. Never auto-send.
+        if let latest = parkedChats.first(where: { $0.scope == newScope && $0.expires > now }) {
+            guard resumeTemporary(latest.id, profile: profile, confidential: false, now: now) else { throw Failure.identity }
+        } else { resetConversation() }
+        return parked
+    }
+
     package func startNextChat() { resetConversation() }
 
     @discardableResult package func resumeTemporary(_ id: UUID, profile: UUID, confidential: Bool,
                                                    now: Date = Date()) -> Bool {
         guard !streaming, !confidential, let scope = temporaryScope(profile: profile) else { return false }
-        parkedChats.removeAll { $0.expires <= now || $0.scope != scope }
-        guard let index = parkedChats.firstIndex(where: { $0.id == id }) else {
+        parkedChats.removeAll { $0.expires <= now || !compatibleTemporaryScope($0.scope, scope) }
+        guard let index = parkedChats.firstIndex(where: { $0.id == id && $0.scope == scope }) else {
             scheduleTemporaryExpiry(); return false
         }
         let entry = parkedChats.remove(at: index)
@@ -352,8 +431,7 @@ enum Persona {
     func resume(_ entry: SavedDialogue, now: Date) throws {
         guard !streaming, provider.capabilities.ready, provider.capabilities.mode != .demo,
               entry.expires > now, entry.mode == provider.capabilities.mode.rawValue,
-              entry.audience == registration,
-              provider.capabilities.mode != .openrouter || (registration != nil && session != nil),
+              entry.audience == registration, entry.canResume(with: self),
               (1...40).contains(entry.messages.count),
               entry.messages.allSatisfy({
                   !$0.question.isEmpty && !$0.answer.isEmpty &&
@@ -369,14 +447,6 @@ enum Persona {
                      localOperation: $0.localOnly == true, modelLabel: $0.modelLabel, archivedLocalOnly: $0.localOnly == true,
                      registration: owner, session: currentSession)
         }
-    }
-
-    nonisolated static func validOpenRouterArchiveModelID(_ id: String) -> Bool {
-        (1...250).contains(id.utf8.count) && id.contains("/") &&
-            (id == "openrouter/free" || id.hasSuffix(":free")) &&
-            id.utf8.allSatisfy {
-                (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45, 46, 47, 58, 95].contains($0)
-            }
     }
 
     /// Internal plain-dialogue restoration for an already validated workbench
@@ -482,7 +552,9 @@ enum Persona {
         let eligible = exchanges.filter {
             $0.state == .complete && !$0.localOperation && $0.contextCount == 0 &&
             !$0.withheld && !$0.prompt.isEmpty && !$0.answer.isEmpty &&
-            (provider.capabilities.mode != .openrouter || ($0.attachments.isEmpty && !Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
+            (provider.capabilities.mode != .openrouter || ($0.modelLabel == provider.capabilities.model &&
+                $0.receipt == nil && $0.sources.isEmpty && !$0.archivedLocalOnly &&
+                $0.attachments.isEmpty && !Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             (attachments.isEmpty || (!Attachment.suspect($0.prompt) && !Attachment.suspect($0.answer))) &&
             $0.registration == owner && $0.session == currentSession
         }
@@ -491,17 +563,12 @@ enum Persona {
         case .gemini:
             pairs = recalledOrdinaryHistory(eligible, limit: limit, recentFloor: 4, reminderLimit: 4, byteBudget: 24_000)
         case .openrouter:
-            // Free models may have smaller context windows. Keep only the
-            // current provider session's ordinary text, never tool results.
-            let budget = 12_000
-            var remaining = max(0, budget - trimmed.utf8.count)
-            var fitting: [Exchange] = []
-            for item in eligible.suffix(limit).reversed() {
-                let size = item.prompt.utf8.count + item.answer.utf8.count + 128
-                guard size <= remaining else { continue }
-                fitting.append(item); remaining -= size
-            }
-            pairs = Array(fitting.reversed())
+            // Keep the latest eligible complete ordinary suffix intact.
+            // OpenRouterProvider applies the prior 12k history ceiling and
+            // verified model context before network, dropping oldest pairs
+            // only. Never skip a large recent pair and resurrect an older
+            // one to fill a gap. Eligibility excludes all protected results.
+            pairs = Array(eligible.suffix(limit))
         case .local:
             // Qwen's pinned context remains small. An explicit older topic can
             // reclaim up to two of the four ordinary slots; always prefer

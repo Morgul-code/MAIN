@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="main-usage-local-") as name:
     for name in ('Commands', 'Conversation', 'AgentServiceWriteIngress', 'AgentChatCommand', 'AgentServiceReadRequest', 'AgentMission', 'AppCapabilitiesQuery', 'AgentMissionModelContract', 'AgentMemoryTool', 'AgentLoop', 'ThoughtInbox', 'MainRouteCommand', 'Planner', 'Modules', 'ActivityLanguage',
                  'ReadOnlyChecks', 'ActionRequest', 'ActionResolver', 'DayBrief',
                  'AppointmentDraft', 'ReceiptGuard', 'PersonalContext', 'History',
-                 'DualChatPair', 'OpenRouterProvider', 'ModelRouting', 'ModelBudgetLedger', 'ModelBudgetAuthority', 'WorkPairArchive', 'TemporaryDialogue', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
+                 'DualChatPair', 'OpenRouterProvider', 'OpenRouterContextPlanner', 'ModelRouting', 'ModelBudgetLedger', 'ModelBudgetAuthority', 'WorkPairArchive', 'TemporaryDialogue', 'GeminiProbe', 'Candidates', 'SimpleTaskCommand', 'VoiceRateCommand', 'ChatHistoryCommand', 'TodoistCommand', 'CalendarRead', 'CalendarChatRequest'):
         shutil.copyfile(CORE/(name+'.swift'), work/'core'/(name+'.swift'))
     (work/'core/Dialogue.swift').write_text('import MainDomain\n' + (CORE/'Dialogue.swift').read_text())
     (work/'core/LocalProvider.swift').write_text('import FoundationNetworking\n' + (CORE/'LocalProvider.swift').read_text())
@@ -45,6 +45,6 @@ enum vDSP {
 }
 ''')
 
-    for name in ('LocalModelSelectionTests', 'ModelUsageTelemetryTests'):
+    for name in ('LocalModelSelectionTests', 'ModelUsageTelemetryTests', 'OpenRouterContextDialogueTests'):
         shutil.copyfile(TESTS/(name+'.swift'), work/'tests'/(name+'.swift'))
-    subprocess.run(['swift','test','--jobs','3','--filter','LocalModelSelectionTests|ModelUsageTelemetryTests',*sys.argv[1:]], cwd=work, check=True)
+    subprocess.run(['swift','test','--jobs','3','--filter','LocalModelSelectionTests|ModelUsageTelemetryTests|OpenRouterContextDialogueTests',*sys.argv[1:]], cwd=work, check=True)

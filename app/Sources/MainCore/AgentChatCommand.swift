@@ -44,6 +44,12 @@ package struct AgentChatCommand: Equatable, Sendable {
         goal.range(of: #"(?i)\b(?:локальн\w*|на\s+mac|на\s+маке|в\s+main|в\s+мэйне)\b"#, options: .regularExpression) != nil
     }
 
+    /// Avoid interpreting a local project/file request as a normal cloud
+    /// turn in isolated work-pair or optional preview surfaces.
+    package static func blocksIsolatedProjectRead(_ text: String) -> Bool {
+        text.range(of: #"(?i)^\s*(?:покажи|прочитай|посмотри|разбери|проанализируй)\s+(?:проект|файл)\s+"#, options: .regularExpression) != nil
+    }
+
     package static func isFollowup(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"(?i)^(?:ну\s+|давай\s+|а\s+)*(?:продолжай|продолжим|что\s+(?:дальше|следующее)|что\s+мне\s+делать\s+дальше|с\s+чего\s+начать|из\s+чего\s+начать|какой\s+следующий\s+шаг|дальше)[.!?]*$"#, options: .regularExpression) != nil
     }

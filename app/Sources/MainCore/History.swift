@@ -14,7 +14,34 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     package private(set) var messages: [Pair]
     let mode: String
     let audience: String?
+    private let routerModelID: String?
     package private(set) var title: String?
+    /// Old OpenRouter archives had only per-message model labels. Infer a
+    /// model only if EVERY ordinary row identifies the same valid free ID.
+    /// Ambiguous legacy history remains viewable, never replayable.
+    package var boundOpenRouterModelID: String? {
+        guard mode == Mode.openrouter.rawValue else { return nil }
+        let ordinary = messages.filter { $0.localOnly != true }
+        let labels = ordinary.compactMap(\.modelLabel)
+        if let routerModelID {
+            guard Dialogue.validOpenRouterArchiveModelID(routerModelID),
+                  labels.count == ordinary.count, labels.allSatisfy({ $0 == routerModelID }) else { return nil }
+            return routerModelID
+        }
+        guard !ordinary.isEmpty, labels.count == ordinary.count, let first = labels.first,
+              Dialogue.validOpenRouterArchiveModelID(first), labels.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
+    @MainActor package func canResume(with dialogue: Dialogue) -> Bool {
+        guard mode == dialogue.provider.capabilities.mode.rawValue, audience == dialogue.registration else { return false }
+        if mode == Mode.openrouter.rawValue {
+            return dialogue.registration != nil && dialogue.session != nil &&
+                boundOpenRouterModelID == dialogue.provider.capabilities.model
+        }
+        return true
+    }
+
     package var displayTitle: String {
         if let title, !title.isEmpty { return title }
         return String((messages.first?.question ?? "Диалог").prefix(80))
@@ -32,7 +59,7 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
         return copy
     }
     func sameText(as other: Self) -> Bool {
-        mode == other.mode && audience == other.audience && messages.count == other.messages.count &&
+        mode == other.mode && audience == other.audience && boundOpenRouterModelID == other.boundOpenRouterModelID && messages.count == other.messages.count &&
             zip(messages, other.messages).allSatisfy { a, b in a.question == b.question && a.answer == b.answer && a.files == b.files && a.localOnly == b.localOnly && a.modelLabel == b.modelLabel }
     }
     /// Rewriting an already-authorized encrypted archive after temporary
@@ -40,7 +67,8 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
     /// local rows. Only the exact existing localOnly pairs survive; the RAM
     /// cache, current Dialogue and provider context never receive them.
     func preservingArchivedLocalOnly(from existing: Self) -> Self {
-        guard id == existing.id, mode == existing.mode, audience == existing.audience else { return self }
+        guard id == existing.id, mode == existing.mode, audience == existing.audience,
+              boundOpenRouterModelID == existing.boundOpenRouterModelID else { return self }
         var result = self
         var merged = messages
         func same(_ a: Pair, _ b: Pair) -> Bool {
@@ -73,6 +101,9 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
         let pairs: [Pair] = dialogue.exchanges.compactMap { exchange in
             guard exchange.state == .complete, exchange.contextCount == 0, !exchange.localOperation,
                   exchange.registration == dialogue.registration, exchange.session == dialogue.session,
+                  (dialogue.provider.capabilities.mode != .openrouter ||
+                   (exchange.modelLabel == dialogue.provider.capabilities.model && exchange.attachments.isEmpty &&
+                    !exchange.withheld && !Attachment.suspect(exchange.prompt) && !Attachment.suspect(exchange.answer))),
                   exchange.prompt.utf8.count + exchange.answer.utf8.count < 64_000 else { return nil }
             return Pair(id: exchange.id, question: exchange.prompt, answer: exchange.answer,
                         files: exchange.attachments.isEmpty ? nil : exchange.attachments.map(\.archived), modelLabel: exchange.modelLabel)
@@ -110,6 +141,11 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
         messages = eligible
         mode = route.rawValue
         audience = identity
+        if route == .openrouter {
+            let model = dialogue.provider.capabilities.model
+            guard Dialogue.validOpenRouterArchiveModelID(model) else { throw DomainError.forbidden }
+            routerModelID = model
+        } else { routerModelID = nil }
         self.title = title
     }
 }

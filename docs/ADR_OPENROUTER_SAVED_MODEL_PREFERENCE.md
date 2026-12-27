@@ -1,0 +1,11 @@
+# ADR — Key-bound main OpenRouter selection and ordinary history
+
+The main selected model ID is stored only in the encrypted Workspace replica together with a domain-separated HMAC of the exact API key under the profile's stable private scoped key. The key stays in Keychain/RAM. A current Workspace navigation identity binds the in-process preference authorization; it is not part of the durable proof and changes on restart.
+
+After reading or successfully saving the Keychain credential, configure the provider locally and attach its saved preference. This operation does not fetch models or infer. Selection restores only for the exact matching proof; a different key or invalid preference forces an explicit free-model choice. A retired or newly paid model stays selected but unavailable until the owner selects another. A fresh, verified catalog is always required to dispatch and to persist a selection. Session-only credentials never overwrite a stored-key preference. Deletion clears the saved key and its model preference; if cleanup fails, the old proof cannot bind a replacement key.
+
+The same current-provider audience and exact OpenRouter model binding protect ordinary archives. Old archives infer a model only from unanimous valid ordinary row labels. Ambiguous archives and same-key chats for another model may be viewed/copied locally, not resumed or sent as context. Ordinary context filters rows by the current model even if a provider is changed unexpectedly. Unrelated provider archive policies remain unchanged.
+
+A metadata-only refresh may run with a draft open and never resets the conversation. Changing a verified model parks the current draft and eligible messages under the exact model ID and automatically reopens only that target model’s most recent same-profile/key/session buffer, for at most 15 minutes. A full buffer or unarchived excluded records blocks the switch rather than silently discarding them. Credentials changes remain blocked while unsafe current or temporary state exists. Existing durable archives remain separate; no automatic upload, retry or paid model.
+
+Native restart testing exercises stable profile proof, encrypted bytes, different key/profile and session-only rejection. Portable tests exercise local-only restoration, stale/retired selection and exact model replay, with synthetic fixtures only.
