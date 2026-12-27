@@ -1,58 +1,33 @@
-name: MAIN independent macOS audit
+name: MAIN synthetic Russian speech diagnostic
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m619-speech-diagnostic]
 permissions:
   contents: read
 jobs:
-  macos-audit:
+  macos-speech:
     if: ${{ github.event.repository.private == false }}
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    timeout-minutes: 35
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Toolchain
-        id: toolchain
+      - name: Exact validated source and toolchain
         run: |
-          sw_vers
-          uname -m
           xcodebuild -version
           [[ "$(xcodebuild -version | head -n 1)" == "Xcode 27.2" ]]
-          xcode-select -p
           swift --version
-      - name: Privacy checks
-        id: privacy
-        run: python3 -B scripts/check_privacy.py
-      - name: Unit and regression tests (no models or accounts)
-        id: candidate_tests
-        run: scripts/test.sh --no-parallel
-      # Independent diagnostic only: a failed test still fails the workflow.
-      - name: Release bundle and local signature
-        id: candidate_build
-        if: ${{ !cancelled() && (steps.candidate_tests.outcome == 'success' || steps.candidate_tests.outcome == 'failure') }}
-        run: scripts/build.sh
-      - name: Synthetic app restart check
-        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
-        run: scripts/check_restart.sh
-      - name: Synthetic M4.2 attachment and archive smoke
-        if: ${{ github.ref_name == 'dot/m3-m4-integration' && !cancelled() && steps.candidate_build.outcome == 'success' }}
-        timeout-minutes: 3
-        run: MAIN.app/Contents/MacOS/MAIN --check-m42
-      - name: Real isolated embedding and held-out retrieval
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
-        run: python3 -B scripts/dot_native_hybrid.py
-      - name: Baseline tests at original commit (same toolchain)
-        continue-on-error: true
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.toolchain.outcome == 'success' && steps.privacy.outcome == 'success' }}
+          git worktree add --detach "$RUNNER_TEMP/main-speech-exact" e1bf8df5e731335d4661cf7c0bdaee827d2173ee
+      - name: Synthetic PCM and local recognition only
         run: |
-          baseline="$RUNNER_TEMP/main-baseline"
-          git worktree add --detach "$baseline" 82d584cdce036e940c62e90e90c45b7a3e97d43e
-          # Identical runner-compatible test launcher; no source or test changes.
-          cp scripts/test.sh "$baseline/scripts/test.sh"
-          cd "$baseline"
-          scripts/test.sh --no-parallel
+          cd "$RUNNER_TEMP/main-speech-exact"
+          if ! /usr/bin/say -v '?' | grep -Eq '^Milena[[:space:]]+ru_RU'; then
+            echo "SPEECH_FIXTURE_UNAVAILABLE: runner has no installed Milena Russian voice. No microphone or system resource change attempted."
+            exit 0
+          fi
+          echo "SPEECH_FIXTURE_AVAILABLE: file synthesis and on-device recognition only"
+          MAIN_TEST_RU_SPEECH=1 scripts/test.sh --no-parallel --filter SyntheticSpeechTests
