@@ -94,6 +94,7 @@ private struct Replica: Codable {
     @ObservationIgnored private var localObservationHost: LocalObservationHost?
     @ObservationIgnored private var localEngineeringHost: EngineeringDryRunHost?
     private var replica: Replica
+    @ObservationIgnored private var persistedReplicaData: Data?
     package var networked: Bool { server.networked }
     package var cursor: Int { replica.canonical.cursor }
     package private(set) var receivedRows = 0
@@ -357,8 +358,12 @@ private struct Replica: Codable {
         cache = directory.appendingPathComponent("replica.sealed")
         cipher = Cipher(keys.scoped("replica"), label: "v1")
         try ProtectedFiles.prepare(directory)
-        if FileManager.default.fileExists(atPath: cache.path) {
-            let copy = try cipher.open(Replica.self, Data(contentsOf: cache), context: keys.owner.uuidString)
+        let snapshot = try WorkspaceReplicaGate.locked(directory: directory) {
+            try WorkspaceReplicaGate.read(directory.appendingPathComponent("replica.sealed"))
+        }
+        persistedReplicaData = snapshot
+        if let snapshot {
+            let copy = try cipher.open(Replica.self, snapshot, context: keys.owner.uuidString)
             guard copy.format == 1, copy.canonical.owner == keys.owner, copy.personal.owner == keys.owner
             else { throw DomainError.damaged }
             try copy.projectBoard?.validate()
@@ -457,8 +462,21 @@ private struct Replica: Codable {
         // them revert a model reservation/settlement that committed during
         // that wait. Only the synchronous budget methods write this field.
         if !committingModelBudget { copy.modelBudgetState = replica.modelBudgetState }
+        try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard try WorkspaceReplicaGate.read(cache) == persistedReplicaData else {
+                // Refuse to overwrite another instance's changes (including
+                // reservations, budget policy, grants and unexpected-cost latch).
+                throw DomainError.conflict
+            }
+            try writeReplicaLocked(copy)
+        }
+    }
+
+    /// Only call while holding the profile's directory lock.
+    private func writeReplicaLocked(_ copy: Replica) throws {
         let data = try cipher.seal(copy, context: keys.owner.uuidString)
         try ProtectedFiles.write(data, to: cache)
+        persistedReplicaData = data
         replica = copy
     }
 
@@ -486,11 +504,29 @@ private struct Replica: Codable {
 
     package func finishModelCall(ticket: ModelBudgetTicket, usage: ModelUsageActual,
                                  unexpectedBilling: Bool) throws {
-        var copy = replica
-        var state = modelBudgetState
-        try state.finish(ticket: ticket, usage: usage, unexpectedBilling: unexpectedBilling)
-        copy.modelBudgetState = state
-        try persist(copy, committingModelBudget: true)
+        // A reservation was durably committed before dispatch. Settlement
+        // is the sole merge allowed for an already stale Workspace: update
+        // ONLY the ticket in the freshly authenticated on-disk ledger.
+        // Do not re-publish stale grants, settings, history or policy.
+        try WorkspaceReplicaGate.locked(directory: cache.deletingLastPathComponent()) {
+            guard let disk = try WorkspaceReplicaGate.read(cache) else { throw DomainError.damaged }
+            let wasCurrent = disk == persistedReplicaData
+            var latest = try cipher.open(Replica.self, disk, context: keys.owner.uuidString)
+            guard latest.format == 1, latest.canonical.owner == keys.owner,
+                  latest.personal.owner == keys.owner, var state = latest.modelBudgetState else {
+                throw DomainError.damaged
+            }
+            try state.finish(ticket: ticket, usage: usage, unexpectedBilling: unexpectedBilling)
+            latest.modelBudgetState = state
+            if wasCurrent {
+                try writeReplicaLocked(latest)
+            } else {
+                try ProtectedFiles.write(try cipher.seal(latest, context: keys.owner.uuidString), to: cache)
+                // No adoption of stale non-budget state, or of its new file
+                // stamp: this instance must reopen before future dispatch/writes.
+                replica.modelBudgetState = state
+            }
+        }
     }
 
     package func setPreferred(_ mode: Mode) throws {
