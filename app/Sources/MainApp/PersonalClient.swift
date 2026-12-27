@@ -157,7 +157,7 @@ struct LocalTaskNavigation {
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return nil }
         var check = conversation
-        guard !AgentRemoteChatCommand.matches(question), !AgentImageChatCommand.matches(question), !usesAgentChat(question), !AgentServiceWriteIngress.matchesCompletion(question), AgentServiceReadRequest.parse(question) == nil, AppCapabilitiesQuery.match(question) == nil, !AgentProjectReadIntent.matches(question), !AgentProjectReadIntent.matchesFile(question), !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !Intent.commandHelpMatches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !CalendarChatRequest.matches(question), ChatHistoryCommand.match(question) == nil, !SimpleTaskCommand.matches(question), VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
+        guard !AgentRemoteChatCommand.matches(question), !AgentImageChatCommand.matches(question), !usesAgentChat(question), !AgentServiceWriteIngress.matchesCompletion(question), AgentServiceReadRequest.parse(question) == nil, AppCapabilitiesQuery.match(question) == nil, !AttentionDigest.matches(question), !AgentProjectReadIntent.matches(question), !AgentProjectReadIntent.matchesFile(question), !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !Intent.commandHelpMatches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !CalendarChatRequest.matches(question), ChatHistoryCommand.match(question) == nil, !SimpleTaskCommand.matches(question), VoiceRateCommand.rate(question, current: voice.speed) == nil, !DayBrief.isRequest(question), ActionRequest.classify(question) == nil, !TaskTriage.isRequest(question), !GoalReview.isRequest(question),
               ModuleReviewQuery.match(question) == nil, !WeekReview.isRequest(question),
               !Dialogue.statusQuery(question), PersonalContext.exactQuery(question) == nil,
               !PersonalContext.explicitRecall(question), PersonalContext.candidateQuery(question) == nil,
@@ -171,7 +171,7 @@ struct LocalTaskNavigation {
         guard !locked, !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.draft.count <= 4000 else { return false }
         if !chat.attachments.isEmpty { return chat.canSend && fileIssue == nil }
-        if AgentRemoteChatCommand.matches(chat.draft) || AgentImageChatCommand.matches(chat.draft) || usesAgentChat(chat.draft) || AgentServiceWriteIngress.matchesCompletion(chat.draft) || AgentServiceReadRequest.parse(chat.draft) != nil || AppCapabilitiesQuery.match(chat.draft) != nil || AgentProjectReadIntent.matches(chat.draft) || AgentProjectReadIntent.matchesFile(chat.draft) || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
+        if AgentRemoteChatCommand.matches(chat.draft) || AgentImageChatCommand.matches(chat.draft) || usesAgentChat(chat.draft) || AgentServiceWriteIngress.matchesCompletion(chat.draft) || AgentServiceReadRequest.parse(chat.draft) != nil || AppCapabilitiesQuery.match(chat.draft) != nil || AttentionDigest.matches(chat.draft) || AgentProjectReadIntent.matches(chat.draft) || AgentProjectReadIntent.matchesFile(chat.draft) || AgentMissionRequest.matches(chat.draft) || MainRouteCommand.match(chat.draft) != nil || ThoughtCaptureCommand.matches(chat.draft) || localTaskWriteStatus(chat.draft) || localTaskFollowupRequest(chat.draft) != nil || Intent.commandHelpMatches(chat.draft) || PersonalContext.memoryAccessQuery(chat.draft) != nil || LocalTaskQuery.match(chat.draft) != nil || TodoistCommand.matches(chat.draft) || CalendarChatRequest.matches(chat.draft) || ChatHistoryCommand.match(chat.draft) != nil || SimpleTaskCommand.matches(chat.draft) || VoiceRateCommand.rate(chat.draft, current: voice.speed) != nil || DayBrief.isRequest(chat.draft) || TaskTriage.isRequest(chat.draft) || GoalReview.isRequest(chat.draft) || ModuleReviewQuery.match(chat.draft) != nil || WeekReview.isRequest(chat.draft) || Dialogue.statusQuery(chat.draft) || PersonalContext.exactQuery(chat.draft) != nil ||
             PersonalContext.explicitRecall(chat.draft) || PersonalContext.candidateQuery(chat.draft) != nil || ActionRequest.classify(chat.draft) != nil { return !chat.streaming }
         if chat.canSend { return true }
         var check = conversation
@@ -215,6 +215,37 @@ struct LocalTaskNavigation {
         guard canSubmit else { return }
         let draft = chat.draft
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if chat.attachments.isEmpty, AttentionDigest.matches(question) {
+            voice.willSubmit(question)
+            localTaskNavigation = nil
+            guard let space = workspace, !space.networked, !confidential, !inLab, mode != .demo else {
+                chat.localReply(question, "Локальное наблюдение недоступно в этом режиме. Запрос модели не выполнялся.")
+                return
+            }
+            let dialogue = chat.conversationID
+            let profile = space.navigationIdentity
+            let version = space.generation
+            perform { [self] in
+                func current() -> Bool {
+                    self.workspace === space && space.navigationIdentity == profile &&
+                    space.generation == version && chat.conversationID == dialogue && !confidential && !inLab && !Task.isCancelled
+                }
+                guard current() else { return }
+                do {
+                    if AttentionDigest.requestsRefresh(question) {
+                        _ = try await space.refreshLocalObservation(confidential: false)
+                    }
+                    guard current() else { return }
+                    let page = try await space.localObservationPage(confidential: false)
+                    guard current(), space.localObservationCurrent(page, confidential: false) else { return }
+                    chat.localReply(question, AttentionDigest.render(status: page.status.health, pending: page.pending.count, assessment: page.attention))
+                } catch {
+                    guard current() else { return }
+                    chat.localReply(question, "Не удалось обновить локальное наблюдение. Проверь разрешение источника. Никаких запросов модели.")
+                }
+            }
+            return
+        }
         if chat.attachments.isEmpty, AgentProjectReadIntent.matchesFile(question), !usesAgentChat(question) {
             voice.willSubmit(question)
             localTaskNavigation = nil
@@ -788,7 +819,7 @@ struct LocalTaskNavigation {
         guard !locked, fileIssue == nil, mode == .gemini, !confidential, !inLab, chat.canSend else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         var check = conversation
-        guard !AgentRemoteChatCommand.matches(question), !AgentImageChatCommand.matches(question), !usesAgentChat(question), !AgentServiceWriteIngress.matchesCompletion(question), AgentServiceReadRequest.parse(question) == nil, AppCapabilitiesQuery.match(question) == nil, !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !SimpleTaskCommand.matches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !Intent.commandHelpMatches(question), ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
+        guard !AgentRemoteChatCommand.matches(question), !AgentImageChatCommand.matches(question), !usesAgentChat(question), !AgentServiceWriteIngress.matchesCompletion(question), AgentServiceReadRequest.parse(question) == nil, AppCapabilitiesQuery.match(question) == nil, !AttentionDigest.matches(question), !AgentChatCommand.blocksIsolatedProjectRead(question), !AgentMissionRequest.matches(question), MainRouteCommand.match(question) == nil, !ThoughtCaptureCommand.matches(question), !localTaskWriteStatus(question), localTaskFollowupRequest(question) == nil, !SimpleTaskCommand.matches(question), PersonalContext.memoryAccessQuery(question) == nil, LocalTaskQuery.match(question) == nil, !TodoistCommand.matches(question), !Intent.commandHelpMatches(question), ActionRequest.classify(question) == nil, case .chat = check.interpret(question, records: workspace?.operationalRecords(confidential: confidential) ?? [], confidential: confidential) else {
             actionMessage = "Это локальная команда MAIN; она не отправляется Gemini."; return
         }
         do { geminiApproval = try chat.prepareGemini() }

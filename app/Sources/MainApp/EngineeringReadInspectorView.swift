@@ -14,6 +14,8 @@ import MainCore
     @State private var pickFolder = false
     @State private var issue: String?
     @State private var filter = ""
+    @State private var replacement = ""
+    @State private var drafting = false
 
     private var available: Bool {
         !confidential && !space.networked && !space.busy && space.approval == nil
@@ -44,6 +46,7 @@ import MainCore
                         listing(index)
                         if let preview = session.preview, preview.scopeID == index.scopeID {
                             previewPanel(preview)
+                            if drafting { patchPanel(preview, projectID: index.projectID) }
                         }
                     }
                     if let issue {
@@ -74,6 +77,16 @@ import MainCore
             }
         }
         .onChange(of: projectID) { _, _ in revoke() }
+        .onChange(of: session.preview?.revision) { _, _ in
+            clearDraft()
+        }
+        .onChange(of: Data(replacement.utf8)) { old, new in
+            session.invalidatePatch()
+            if new.count > EngineeringReadPolicy.fileLimit {
+                replacement = String(data: old, encoding: .utf8) ?? ""
+                issue = "Черновик превышает 64 КиБ; изменение не принято."
+            }
+        }
         .onChange(of: scopeKey) { old, new in
             if !new.available || old.profile != new.profile || projectID.map({ !new.projects.contains($0) }) == true {
                 revoke()
@@ -164,7 +177,11 @@ import MainCore
             HStack {
                 Text(verbatim: preview.entry.relativePath).font(.headline)
                 Spacer()
-                Button("Закрыть текст") { session.clearPreview() }
+                Button(drafting ? "Закрыть черновик" : "Подготовить правку") {
+                    if drafting { clearDraft() }
+                    else { replacement = preview.text; drafting = true }
+                }
+                Button("Закрыть текст") { session.clearPreview(); clearDraft() }
             }
             Text("Локальная временная копия · \(preview.entry.byteCount) Б · без сохранения")
                 .font(.caption).foregroundStyle(Theme.secondary)
@@ -176,13 +193,107 @@ import MainCore
             }.frame(minHeight: 90, maxHeight: 420)
         }
     }
+    /// One-file replacement draft; no disk write route. Show every diff
+    /// row and explicit whitespace/line-ending representation.
+    private func patchPanel(_ preview: EngineeringReadPreview, projectID: UUID) -> some View {
+        DashboardCard(tint: Theme.signal, emphasized: true) {
+            Text("Черновик правки одного файла · без записи").font(.headline)
+            Text("Измени локальный черновик. MAIN проверит исходный inode, точные байты, выбранный проект и текущий сеанс, затем покажет полный diff. На диск ничего не записывается.")
+                .font(.callout).foregroundStyle(Theme.secondary)
+            TextEditor(text: $replacement)
+                .font(.system(.body, design: .monospaced))
+                .frame(minHeight: 140, maxHeight: 260)
+                .accessibilityLabel("Временный текст замены")
+            Text("Размер замены: \(replacement.utf8.count) Б. До 512 строк на исходник/замену.")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            HStack {
+                Button("Показать полный diff") {
+                    guard available, projectID == self.projectID else { revoke(); return }
+                    do {
+                        _ = try session.preparePatch(scopeID: preview.scopeID, projectID: projectID, entryID: preview.entry.id,
+                            readRevision: preview.revision, replacement: replacement, ownerConfirmed: true)
+                        issue = nil
+                    } catch { issue = message(error) }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(replacement.utf8.count > EngineeringReadPolicy.fileLimit)
+                Button("Сбросить черновик") {
+                    session.invalidatePatch(); replacement = preview.text; issue = nil
+                }
+            }
+            if let patch = session.patch, patch.binding.readRevision == preview.revision {
+                diffPanel(patch, preview: preview, projectID: projectID)
+            }
+            Text("Запись пока недоступна: обычное атомарное переименование не гарантирует, что другой редактор не изменил файл между проверкой и заменой. Ты можешь перенести текст вручную; MAIN не выдаёт проверку за выполненную правку.")
+                .font(.caption).foregroundStyle(Theme.warning)
+        }
+    }
+
+    private func diffPanel(_ patch: EngineeringPatchPreview, preview: EngineeringReadPreview, projectID: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("−\(patch.removed) / +\(patch.added) строк · \(patch.baseBytes) → \(patch.replacementBytes) Б")
+                .font(.headline)
+            Text("· пробел · ⇥ табуляция · LF/CRLF/EOF окончание строки · \\u{…} невидимый/комбинирующий символ")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            Text("Исходник SHA-256: " + patch.baseSHA256).font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(Theme.secondary)
+            Text("Замена SHA-256: " + patch.replacementSHA256).font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(Theme.secondary)
+            ScrollView([.vertical, .horizontal]) {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(patch.rows) { row in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(row.oldLine.map(String.init) ?? "·").frame(width: 34, alignment: .trailing)
+                            Text(row.newLine.map(String.init) ?? "·").frame(width: 34, alignment: .trailing)
+                            Text(row.kind.rawValue).frame(width: 15)
+                            Text(verbatim: row.visibleText.isEmpty ? " " : row.visibleText)
+                            Text("⟦" + row.ending.rawValue + " · " + String(row.byteCount) + " Б⟧")
+                                .foregroundStyle(Theme.secondary)
+                        }.font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(row.kind == .removed ? Theme.warning : row.kind == .added ? Theme.accent : Theme.secondary)
+                    }
+                }.padding(7)
+            }.frame(minHeight: 90, maxHeight: 440)
+            Button("Проверить актуальность этого diff") {
+                guard available, projectID == self.projectID else { revoke(); return }
+                do {
+                    _ = try session.verifyPatch(previewID: patch.id, scopeID: preview.scopeID, projectID: projectID,
+                        entryID: preview.entry.id, readRevision: preview.revision, replacement: replacement, ownerConfirmed: true)
+                    issue = nil
+                } catch { issue = message(error) }
+            }
+            if let verification = session.verification, verification.previewID == patch.id {
+                Label("Основание совпало на момент проверки. Запись не выполнялась.", systemImage: "checkmark.circle")
+                    .font(.caption).foregroundStyle(Theme.accent)
+                Text(verification.checkedAt.formatted(date: .omitted, time: .standard))
+                    .font(.caption2).foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    private func clearDraft() {
+        session.invalidatePatch()
+        replacement = ""
+        drafting = false
+    }
     private func revoke() {
+        clearDraft()
         session.revoke()
         filter = ""
         issue = nil
         pickerProject = nil; pickerProfile = nil
     }
     private func message(_ error: Error) -> String {
+        if let patch = error as? EngineeringPatchIssue {
+            switch patch {
+            case .denied, .stalePreview: return "Сеанс, проект или исходный предпросмотр устарел. Открой файл снова."
+            case .changedBase: return "Исходный файл изменился. Черновик diff недействителен; обнови список и открой файл снова."
+            case .executable: return "Черновики правок исполняемых файлов и файлов со специальными правами заблокированы."
+            case .noChanges: return "Текст замены совпадает с исходником."
+            case .tooComplex: return "Для полного безопасного diff файл или отдельная строка слишком велики."
+            case .unsupportedLineEnding: return "Формат окончаний строк нельзя отобразить без потерь; diff не построен."
+            case .changedReplacement: return "Черновик изменился после построения diff. Построй новый."
+            }
+        }
         switch error as? EngineeringReadIssue {
         case .unsafeRoot: "Небезопасная или слишком широкая папка, путь со ссылкой либо недоступным предком. Выбери непосредственно каталог проекта."
         case .unsafePath, .denied: "Доступ к этому имени или действию не разрешён."

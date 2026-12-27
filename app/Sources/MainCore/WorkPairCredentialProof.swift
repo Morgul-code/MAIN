@@ -14,4 +14,8 @@ enum WorkPairCredentialProof {
         Data(HMAC<SHA256>.authenticationCode(for: Data(("MAIN/work-pair/openrouter/v2/" + lane + "/" + apiKey).utf8),
                                              using: SymmetricKey(data: scopedKey)))
     }
+    static func makeOpenRouterPreference(_ apiKey: String, scopedKey: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data(("MAIN/openrouter/model-preference/v1/" + apiKey).utf8),
+                                             using: SymmetricKey(data: scopedKey)))
+    }
 }

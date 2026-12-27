@@ -40,4 +40,5 @@ package struct Attachment: Equatable, Sendable, Codable {
 ''')
     shutil.copyfile(TESTS/"ChatContinuityTests.swift",work/"tests"/"ChatContinuityTests.swift")
     shutil.copyfile(TESTS/"TemporaryDialogueTests.swift",work/"tests"/"TemporaryDialogueTests.swift")
-    subprocess.run(["swift","test","--jobs","3","--filter","ChatContinuityTests|TemporaryDialogueTests",*sys.argv[1:]],cwd=work,check=True)
+    shutil.copyfile(TESTS/"OpenRouterHistoryBindingTests.swift",work/"tests"/"OpenRouterHistoryBindingTests.swift")
+    subprocess.run(["swift","test","--jobs","3","--filter","ChatContinuityTests|TemporaryDialogueTests|OpenRouterHistoryBindingTests",*sys.argv[1:]],cwd=work,check=True)

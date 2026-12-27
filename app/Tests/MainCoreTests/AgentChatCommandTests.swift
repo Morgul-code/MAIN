@@ -150,4 +150,11 @@ struct AgentChatCommandTests {
         }
     }
 
+    @Test func scopedProjectReadCannotFallIntoOrdinaryRemoteChat() {
+        for text in ["Покажи проект «Fixture Alpha»", "Прочитай файл «README.md» проекта «Fixture Alpha»", "/внимание"] {
+            #expect(Conversation.blocksRemote(text))
+        }
+        #expect(!AgentChatCommand.blocksIsolatedProjectRead("Обсуждаем проект Fixture Alpha"))
+    }
+
 }

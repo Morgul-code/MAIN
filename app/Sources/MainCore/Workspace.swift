@@ -53,6 +53,7 @@ private struct Replica: Codable {
     var workPairArchive: WorkPairArchive?
     var localModel: String?
     var geminiModel: String?
+    var openRouterModelPreference: OpenRouterModelPreference?
     var geminiLoadSavedKey: Bool?
     // Legacy 0.x preference retained for decoding older profiles, not used by the composer.
     var geminiPreviewEverySend: Bool?
@@ -496,6 +497,41 @@ private struct Replica: Codable {
         guard !busy else { throw DomainError.pending }
         var copy = replica
         copy.preferred = mode.rawValue
+        try persist(copy)
+    }
+
+    /// Must be called after explicit Keychain save/load and provider.configure.
+    /// Only the proof is attached; no key or model query is persisted here.
+    package func attachOpenRouterSavedPreference(key: String, to provider: OpenRouterProvider,
+                                                 confidential: Bool) throws {
+        guard !confidential, !networked, !busy, approval == nil,
+              OpenRouterProvider.isValidKey(key) else { throw DomainError.forbidden }
+        let proof = WorkPairCredentialProof.makeOpenRouterPreference(key,
+            scopedKey: keys.scoped("openrouter.main-model-selection.v1"))
+        try provider.attachSavedPreference(key: key, proof: proof, scope: navigationIdentity,
+                                          stored: replica.openRouterModelPreference)
+    }
+
+    /// Session-only keys do not alter the previous saved-key preference.
+    /// A fresh verified model is required before any persistent selection.
+    @discardableResult package func rememberOpenRouterModel(from provider: OpenRouterProvider,
+                                                            confidential: Bool) throws -> Bool {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        guard let proof = provider.savedPreferenceProof, let scope = provider.savedPreferenceScope else { return false }
+        let model = OpenRouterModelPreference(modelID: provider.selectedModelID, proof: proof)
+        guard scope == navigationIdentity, provider.capabilities.ready, model.valid else { throw DomainError.forbidden }
+        if replica.openRouterModelPreference == model { return true }
+        var copy = replica
+        copy.openRouterModelPreference = model
+        try persist(copy)
+        return true
+    }
+
+    package func clearOpenRouterModelPreference(confidential: Bool) throws {
+        guard !confidential, !networked, !busy, approval == nil else { throw DomainError.forbidden }
+        guard replica.openRouterModelPreference != nil else { return }
+        var copy = replica
+        copy.openRouterModelPreference = nil
         try persist(copy)
     }
 
@@ -1477,6 +1513,175 @@ private struct Replica: Codable {
         try await host.service.acknowledge(ids)
     }
 
+    /// GitHub is a distinct, owner-entered public cache, not an authenticated
+    /// account connector. Only an explicit UI fetch can create its transient
+    /// cache. These methods do not perform network work or expose it to models.
+    package func githubObservationAvailable(confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil
+    }
+
+    package func githubObservationPage(_ snapshot: GitHubPublicSnapshot, confidential: Bool,
+                                       now: Date = Date()) async throws -> GitHubObservationPage {
+        guard githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.githubScope(snapshot)
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, !Task.isCancelled,
+              githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.staleGrant }
+        var entries: [ObservationJournalEntry] = []
+        if status.health != .disabled, snapshot.fresh(now: now) {
+            let permitted = Set(try host.projectGitHub(snapshot, now: now).map(\.id))
+            entries = journal.entries.filter { $0.event.scope == scope && permitted.contains($0.event.id) }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
+        return .init(status: status, entries: entries, attention: attention, profile: navigationIdentity, generation: version)
+    }
+
+    package func enableGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool, now: Date = Date()) async throws {
+        guard githubObservationAvailable(confidential: confidential), snapshot.fresh(now: now) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        _ = try await host.service.enableCache(scope: host.githubScope(snapshot), kinds: LocalObservationHost.githubKinds)
+    }
+
+    package func disableGitHubObservation(confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: .github)
+    }
+
+    package func refreshGitHubObservation(_ snapshot: GitHubPublicSnapshot, confidential: Bool,
+                                          now: Date = Date()) async throws -> ObservationReceipt {
+        guard githubObservationAvailable(confidential: confidential), snapshot.fresh(now: now) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.githubScope(snapshot)
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == scope }), generation == version,
+              !Task.isCancelled, githubObservationAvailable(confidential: confidential) else { throw ObservationIssue.denied }
+        let events = try host.projectGitHub(snapshot, now: now)
+        try Task.checkCancellation()
+        let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        guard generation == version, githubObservationAvailable(confidential: confidential), !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        return result
+    }
+
+    package func acknowledgeGitHubObservation(_ ids: Set<UUID>, page: GitHubObservationPage, snapshot: GitHubPublicSnapshot,
+          confidential: Bool, now: Date = Date()) async throws {
+        guard githubObservationAvailable(confidential: confidential), page.profile == navigationIdentity,
+              page.generation == generation, snapshot.fresh(now: now),
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        guard page.status.scope == host.githubScope(snapshot),
+              ids.isSubset(of: Set(try host.projectGitHub(snapshot, now: now).map(\.id))) else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids)
+    }
+
+    /// Local study, diary and goals observation shares existing confirmed
+    /// record/category authorization. It is not LMS access, a wearable, a
+    /// health inference, an external account connector or an LLM tool.
+    package func domainObservationAllowed(_ source: DomainObservationSource, confidential: Bool) -> Bool {
+        !confidential && !networked && !busy && approval == nil && grants.memory &&
+            !source.categories.subtracting(grants.blockedContext).isEmpty
+    }
+
+    private func domainObservationInput(_ source: DomainObservationSource, now: Date) -> (rows: [Record], goals: [GoalReview.Goal], available: Bool) {
+        guard records.allSatisfy({ $0.owner == keys.owner }),
+              Set(records.map(\.id)).count == records.count else { return ([], [], false) }
+
+        if source == .goals {
+            // Use existing goal review policy, with stricter categories for
+            // this specific source. No access to personal/financial goals.
+            var scoped = grants
+            scoped.blockedContext.formUnion(Set(MemoryCategory.allCases).subtracting(source.categories))
+            let review = GoalReview.make(records, owner: keys.owner, grants: scoped,
+                queued: Set(queue.map { $0.operation.target }), connected: connected, confidential: false, now: now)
+            let goals = review.goals.filter { $0.record.updated <= now && ($0.record.current.map { source.categories.contains($0.category) } ?? false) }
+            return ([], goals, connected || !goals.isEmpty)
+        }
+        let rows = operationalRecords(confidential: false, now: now).filter {
+            guard let d = $0.current, source.categories.contains(d.category), d.observed <= now, $0.updated <= now else { return false }
+            return source == .university ? d.kind == .course && d.course != nil : d.kind == .workout && d.training != nil
+        }
+        return (rows, [], connected || !rows.isEmpty)
+    }
+
+    package func domainObservationPage(_ source: DomainObservationSource, confidential: Bool,
+                                       now: Date = Date()) async throws -> DomainObservationPage {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let scope = host.domainScope(source)
+        let journal = await host.service.snapshot()
+        let status = journal.statuses.first { $0.scope == scope } ??
+            .init(scope: scope, health: .disabled, lastAttempt: nil, failures: 0)
+        guard generation == version, !Task.isCancelled else { throw ObservationIssue.staleGrant }
+        let allowed = domainObservationAllowed(source, confidential: confidential)
+        var entries: [ObservationJournalEntry] = []
+        var available: Bool?
+        if status.health != .disabled && allowed {
+            let input = domainObservationInput(source, now: now)
+            available = input.available
+            if input.available {
+                let current = Set(try host.projectDomain(source, records: input.rows, goals: input.goals, now: now).map(\.id))
+                entries = journal.entries.filter { $0.event.scope == scope && current.contains($0.event.id) }
+            }
+        }
+        let full = AttentionEngine().evaluate(entries.map(\.event), now: now)
+        let pending = Set(entries.filter { !$0.acknowledged }.map { $0.event.id })
+        let attention = AttentionAssessment(groups: full.groups.filter { !pending.isDisjoint(with: $0.eventIDs) }, processedIDs: pending)
+        return .init(source: source, status: status, allowed: allowed, dataAvailable: available,
+                     entries: entries, attention: attention, profile: navigationIdentity, generation: version)
+    }
+
+    package func domainObservationCurrent(_ page: DomainObservationPage, confidential: Bool) -> Bool {
+        !confidential && !networked && page.profile == navigationIdentity && page.generation == generation
+    }
+
+    package func enableDomainObservation(_ source: DomainObservationSource, confidential: Bool) async throws {
+        guard domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        _ = try await host.service.enableCache(scope: host.domainScope(source), kinds: source.kinds)
+    }
+
+    package func disableDomainObservation(_ source: DomainObservationSource, confidential: Bool) async throws {
+        guard !confidential, !networked else { throw ObservationIssue.denied }
+        let host = try observationHost()
+        try await host.service.disableCache(source: source.source)
+    }
+
+    package func refreshDomainObservation(_ source: DomainObservationSource, confidential: Bool,
+                                          now: Date = Date()) async throws -> ObservationReceipt {
+        guard domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
+        let version = generation, host = try observationHost()
+        let journal = await host.service.snapshot()
+        guard let grant = journal.grants.first(where: { $0.scope == host.domainScope(source) }),
+              generation == version, !Task.isCancelled,
+              domainObservationAllowed(source, confidential: confidential) else { throw ObservationIssue.denied }
+        let input = domainObservationInput(source, now: now)
+        guard input.available else { throw ObservationIssue.denied }
+        let events = try host.projectDomain(source, records: input.rows, goals: input.goals, now: now)
+        try Task.checkCancellation()
+        let result = try await host.service.replaceCacheSnapshot(events, grant: grant, now: now)
+        guard generation == version, domainObservationAllowed(source, confidential: confidential), !Task.isCancelled
+        else { throw ObservationIssue.staleGrant }
+        return result
+    }
+
+    package func acknowledgeDomainObservation(_ ids: Set<UUID>, page: DomainObservationPage, confidential: Bool,
+                                              now: Date = Date()) async throws {
+        let source = page.source
+        guard page.profile == navigationIdentity, page.generation == generation,
+              domainObservationAllowed(source, confidential: confidential),
+              ids.isSubset(of: Set(page.pending.map { $0.event.id })) else { throw ObservationIssue.denied }
+        let host = try observationHost(), input = domainObservationInput(source, now: now)
+        guard input.available, page.status.scope == host.domainScope(source),
+              ids.isSubset(of: Set(try host.projectDomain(source, records: input.rows, goals: input.goals, now: now).map(\.id)))
+        else { throw ObservationIssue.denied }
+        try await host.service.acknowledge(ids)
+    }
+
     /// Snapshot bound to this live Workspace, permission state and generation.
     /// No source-navigation capability or external mail is persisted.
     package struct MorningBriefingPage: Sendable {
@@ -1997,7 +2202,7 @@ private struct Replica: Codable {
         var copy = replica
         let all = (copy.history ?? []).filter { $0.expires > now }
         let existing = all.first { $0.id == chat.conversationID }
-        if let existing, !history(for: chat, confidential: confidential, now: now).contains(where: { $0.id == existing.id }) {
+        if let existing, !history(for: chat, confidential: confidential, now: now).contains(where: { $0.id == existing.id && $0.canResume(with: chat) }) {
             throw DomainError.forbidden
         }
         var entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID,

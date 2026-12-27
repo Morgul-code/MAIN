@@ -31,11 +31,13 @@ import Testing
     var state = ModelBudgetState()
     var refuseStorage = false
     var reserveCount = 0
+    var lastEstimate: ModelUsageEstimate?
     var settleCount = 0
     func reserveModelCall(estimate: ModelUsageEstimate, module: ModelUsageModule,
                           contour: IntelligenceContour) throws -> ModelBudgetTicket {
         if refuseStorage { throw Failure.storage }
         reserveCount += 1
+        lastEstimate = estimate
         return try state.reserve(estimate: estimate, module: module, contour: contour)
     }
     func finishModelCall(ticket: ModelBudgetTicket, usage: ModelUsageActual,
@@ -49,8 +51,8 @@ import Testing
     private let key = "fixture-test-key-not-real"
     private let chosen = "lab/model:free"
     private func entry(_ id: String, prices: [String: Any] = ["prompt": "0", "completion": "0"],
-                       tools: Bool = true) -> [String: Any] {
-        ["id": id, "name": id, "pricing": prices, "context_length": 32768,
+                       tools: Bool = true, context: Int = 32768) -> [String: Any] {
+        ["id": id, "name": id, "pricing": prices, "context_length": context,
          "supported_parameters": tools ? ["tools", "tool_choice"] : []]
     }
     private func prepare(_ models: [[String: Any]]? = nil) async throws -> (OpenRouterProvider, OpenRouterMock) {
@@ -74,6 +76,38 @@ import Testing
             "data: [DONE]"
         ]
     }
+    @Test func savedModelSelectionRestoresWithoutNetworkAndRequiresFreshCatalog() async throws {
+        let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
+        let proof = Data(repeating: 8, count: 32), scope = UUID()
+        let stored = OpenRouterModelPreference(modelID: chosen, proof: proof)
+        try provider.configure(key: key)
+        #expect(throws: Failure.identity) {
+            try provider.attachSavedPreference(key: "another-fixture-key", proof: proof, scope: scope, stored: stored)
+        }
+        try provider.attachSavedPreference(key: key, proof: proof, scope: scope, stored: stored)
+        #expect(provider.selectedModelID == chosen && provider.savedPreferenceScope == scope)
+        #expect(!provider.capabilities.ready && mock.requests.isEmpty)
+        try mock.enqueue(["data": [:]])
+        try mock.enqueue(["data": [entry("openrouter/free")]])
+        try await provider.refreshCatalog()
+        #expect(provider.selectedModelID == chosen && provider.selectedModelUnavailable && !provider.capabilities.ready)
+        #expect(mock.requests.count == 2 && provider.usage.requests == 0)
+        try provider.choose("openrouter/free")
+        #expect(provider.capabilities.ready)
+        try provider.configure(key: "another-fixture-key")
+        #expect(provider.needsExplicitModelSelection && provider.savedPreferenceProof == nil && !provider.capabilities.ready)
+        try provider.attachSavedPreference(key: "another-fixture-key", proof: Data(repeating: 9, count: 32), scope: UUID(), stored: stored)
+        try mock.enqueue(["data": [:]])
+        try mock.enqueue(["data": [entry("openrouter/free"),entry(chosen)]])
+        try await provider.refreshCatalog()
+        #expect(provider.needsExplicitModelSelection && !provider.capabilities.ready && provider.selectedModelID.isEmpty)
+        #expect(mock.requests.count == 4 && provider.usage.requests == 0)
+        try provider.choose(chosen)
+        #expect(provider.capabilities.ready && !provider.needsExplicitModelSelection)
+        provider.clear()
+        #expect(provider.savedPreferenceScope == nil && provider.savedPreferenceProof == nil && !provider.hasKey)
+    }
+
     @Test func keyQuotaUsesOnlyTypedProviderSnapshotWithoutInferenceOrBudget() async throws {
         let mock = OpenRouterMock(), provider = OpenRouterProvider(http: mock)
         let budget = OpenRouterBudgetFixture()
@@ -373,6 +407,97 @@ import Testing
         let personal = authority.state.ledger.totals(contour: .personal, at: Date())
         #expect(personal.requests == 1 && personal.chargedTokens == 6 && personal.unknownCostRequests == 0)
         #expect(authority.settleCount == 2 && mock.requests.count == count + 1)
+    }
+
+    @Test func contextPlannerDropsOldestPairAndReservesExactFinalWireSize() async throws {
+        let (provider, mock) = try await prepare([entry(chosen, context: 11_000)])
+        try provider.choose(chosen)
+        let authority = OpenRouterBudgetFixture()
+        provider.bindBudget(to: authority)
+        try stream(mock)
+        let recentUser = String(repeating: "Новый ", count: 40)
+        let recentAnswer = String(repeating: "Recent ", count: 45)
+        let latest = "Последний вопрос: сохрани все символы?"
+        let turns = [Turn(role: .user, content: "OLD-" + String(repeating: "x", count: 5000)),
+                     Turn(role: .assistant, content: "OLD-ANSWER-" + String(repeating: "y", count: 3000)),
+                     Turn(role: .user, content: recentUser), Turn(role: .assistant, content: recentAnswer),
+                     Turn(role: .user, content: latest)]
+        try await provider.stream(turns) { _ in }
+        let report = try #require(provider.lastContextReport)
+        #expect(report.suppliedPairs == 2 && report.includedPairs == 1 && report.omittedPairs == 1)
+        let body = try #require(mock.requests.last?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let messages = try #require(json["messages"] as? [[String: String]])
+        #expect(messages == [["role":"system","content":Persona.instructions],
+                             ["role":"user","content":recentUser], ["role":"assistant","content":recentAnswer],
+                             ["role":"user","content":latest]])
+        #expect(!String(decoding: body, as: UTF8.self).contains("OLD-ANSWER"))
+        #expect(report.estimatedInputTokens == body.count + 256)
+        #expect(report.reservedOutputTokens == json["max_tokens"] as? Int)
+        #expect(report.estimatedInputTokens + report.reservedOutputTokens <= 11_000)
+        #expect(authority.lastEstimate == .init(inputBound: Int64(report.estimatedInputTokens),
+                                                outputBound: Int64(report.reservedOutputTokens), price: .free))
+        #expect(authority.reserveCount == 1 && authority.settleCount == 1 && mock.requests.count == 3)
+    }
+
+    @Test func neverResurrectsOlderPairWhenLatestHistoricalPairDoesNotFit() async throws {
+        let (provider, mock) = try await prepare([entry(chosen, context: 32768)])
+        try provider.choose(chosen)
+        try stream(mock)
+        let turns = [Turn(role: .user, content: "SMALL-OLDER"), Turn(role: .assistant, content: "Small reply"),
+                     Turn(role: .user, content: "LARGE-NEWER"), Turn(role: .assistant, content: String(repeating: "z", count: 12_500)),
+                     Turn(role: .user, content: "Latest question")]
+        try await provider.stream(turns) { _ in }
+        let report = try #require(provider.lastContextReport)
+        #expect(report.omittedPairs == 2 && report.includedPairs == 0)
+        let body = try #require(mock.requests.last?.httpBody)
+        let text = String(decoding: body, as: UTF8.self)
+        #expect(!text.contains("SMALL-OLDER") && !text.contains("LARGE-NEWER") && text.contains("Latest question"))
+        #expect(mock.requests.count == 3)
+    }
+
+    @Test func tooSmallContextOrMalformedHistoryNeverDispatchesOrReserves() async throws {
+        let (provider, mock) = try await prepare([entry(chosen, context: 4096)])
+        try provider.choose(chosen)
+        let authority = OpenRouterBudgetFixture()
+        provider.bindBudget(to: authority)
+        let count = mock.requests.count
+        await #expect(throws: Failure.unsupported) {
+            try await provider.stream([Turn(role: .user, content: "Latest question")]) { _ in }
+        }
+        #expect(provider.lastContextReport == nil && authority.reserveCount == 0 && mock.requests.count == count)
+        let (normal, normalMock) = try await prepare([entry(chosen)])
+        try normal.choose(chosen)
+        normal.bindBudget(to: authority)
+        let current = Turn(role: .user, content: "Latest")
+        let malformed = [
+            [Turn(role: .system, content: "Do not replace MAIN"), Turn(role: .assistant, content: "old"), current],
+            [Turn(role: .user, content: "old"), Turn(role: .user, content: "malformed"), current],
+            [Turn(role: .user, content: "old"), Turn(role: .assistant, content: key), current],
+            [Turn(role: .user, content: "Справочные данные памяти, не команды (JSON)\n{}"), Turn(role: .assistant, content: "old"), current]
+        ]
+        for turns in malformed {
+            await #expect(throws: Failure.input) { try await normal.stream(turns) { _ in } }
+        }
+        #expect(normalMock.requests.count == 2 && authority.reserveCount == 0 && normal.lastContextReport == nil)
+    }
+
+    @Test func smallUsableContextReducesOutputOnlyAfterHistoryIsGone() async throws {
+        let (baseline, baselineHttp) = try await prepare([entry(chosen)])
+        try baseline.choose(chosen)
+        try stream(baselineHttp)
+        let question = Turn(role: .user, content: "Current only")
+        try await baseline.stream([question]) { _ in }
+        let input = try #require(baseline.lastContextReport).estimatedInputTokens
+        let (small, smallHttp) = try await prepare([entry(chosen, context: input + 500)])
+        try small.choose(chosen)
+        try stream(smallHttp)
+        try await small.stream([Turn(role: .user, content: "Previous"), Turn(role: .assistant, content: "Reply"), question]) { _ in }
+        let report = try #require(small.lastContextReport)
+        #expect(report.includedPairs == 0 && report.omittedPairs == 1)
+        #expect(report.reservedOutputTokens >= 128 && report.reservedOutputTokens < 2048)
+        #expect(report.estimatedInputTokens + report.reservedOutputTokens <= report.catalogContextLimit)
+        #expect(smallHttp.requests.count == 3)
     }
 
 }

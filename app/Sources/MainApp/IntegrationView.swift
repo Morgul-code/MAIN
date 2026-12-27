@@ -9,6 +9,7 @@ struct IntegrationView: View {
     @State private var todoistOpen = false
     @State private var calendarReadOpen = false
     @State private var gmailOpen = false
+    @State private var githubOpen = false
 
     var body: some View {
         ScrollView {
@@ -17,6 +18,7 @@ struct IntegrationView: View {
                 service("Todoist", subtitle: "Задачи на сегодня и просроченные. Импорт в MAIN и создание задач по явной команде.", icon: "checklist", action: "Открыть Todoist") { todoistOpen = true }
                 service("Календарь", subtitle: "Выберите календари macOS, добавляйте события в план и создавайте их после проверки. Google Calendar — через системную синхронизацию.", icon: "calendar.badge.clock", action: space.calendarSelection == nil ? "Подключить" : "Открыть календарь") { calendarReadOpen = true }
                 service("Gmail", subtitle: "Входящие и отдельное разрешение для сохранения черновиков Gmail. Отправка писем отключена; текст не передаётся модели.", icon: "envelope", action: "Открыть Gmail") { gmailOpen = true }
+                service("GitHub", subtitle: "Публичный репозиторий: последние задачи и PR, ручной просмотр и отдельное наблюдение. Без токена и изменений GitHub.", icon: "chevron.left.forwardslash.chevron.right", action: "Открыть GitHub") { githubOpen = true }
                 DisclosureGroup("Диагностика · только симуляторы Calendar и Gmail") {
                     if let preview = hub.pending {
                         review(preview)
@@ -42,6 +44,15 @@ struct IntegrationView: View {
         }.sheet(isPresented: $todoistOpen) { TodoistView(main: main, space: space) }
             .sheet(isPresented: $calendarReadOpen) { CalendarReadView(main: main, space: space) }
             .sheet(isPresented: $gmailOpen) { GmailView(main: main) }
+            .sheet(isPresented: $githubOpen) {
+                VStack(alignment: .leading) {
+                    HStack {
+                        Spacer()
+                        Button("Готово") { githubOpen = false }.keyboardShortcut(.cancelAction)
+                    }.padding()
+                    GitHubObservationView(space: space, confidential: main.confidential || main.inLab)
+                }.frame(width: 780, height: 660).background(Theme.background)
+            }
             .onDisappear { hub.cancel() }
     }
 
