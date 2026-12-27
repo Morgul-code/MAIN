@@ -1,7 +1,7 @@
 name: MAIN independent macOS audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent, dot/m619-memory-diagnostic]
 permissions:
   contents: read
 jobs:
@@ -44,7 +44,7 @@ jobs:
         timeout-minutes: 3
         run: MAIN.app/Contents/MacOS/MAIN --check-m42
       - name: Real isolated embedding and held-out retrieval
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
+        if: ${{ (github.ref_name == 'dot/m33-independent' || github.ref_name == 'dot/m619-memory-diagnostic') && !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
         run: python3 -B scripts/dot_native_hybrid.py
       - name: Baseline tests at original commit (same toolchain)
         continue-on-error: true
