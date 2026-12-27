@@ -434,9 +434,9 @@ struct Content: View {
             }
             if let packet = main.agentOrderedRemotePreview {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Один план от " + packet.model).font(.headline)
+                    Text("Один план от " + packet.providerName + " · " + packet.model).font(.headline)
                     Text(verbatim: packet.goal).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Text("Только отображённая обезличенная цель отправится OpenRouter. Каждая предложенная локальная запись требует отдельного подтверждения. Автоматического повтора нет.")
+                    Text("Только отображённая обезличенная цель отправится выбранной модели. Каждая предложенная локальная запись требует отдельного подтверждения. Автоматического повтора нет.")
                         .font(.caption).foregroundStyle(Theme.secondary)
                     HStack {
                         Button("Отмена") { main.cancelRemoteOrderedPacket() }

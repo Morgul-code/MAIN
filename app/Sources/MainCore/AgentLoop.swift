@@ -798,6 +798,38 @@ package struct AgentOrderedPlan: Sendable {
         _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: tools, maxSteps: actions.count, orderedActions: actions)
         return .init(actions: actions)
     }
+    package static func exactCreates(project: String, tasks: [String], goal: String) throws -> Self {
+        func unquote(_ value: String) -> String {
+            if (value.hasPrefix("«") && value.hasSuffix("»")) || (value.hasPrefix("\"") && value.hasSuffix("\"")) {
+                return String(value.dropFirst().dropLast())
+            }
+            return value
+        }
+        let title = unquote(project)
+        guard !title.contains("«"), !title.contains("»"),
+              !title.contains("\""), title.range(of: #"(?i)\b(?:и|затем|потом)\s+(?:создай|добавь|разбей|сделай|запиши|запланируй)\b"#, options: .regularExpression) == nil else { throw AgentLoopIssue.invalidAction }
+        let actions: [AgentLoopAction] = [.createProject(title: title)] + tasks.map { .createTask(title: unquote($0)) }
+        _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: Set(actions.map(\.tool)),
+                                 maxSteps: actions.count, orderedActions: actions)
+        return .init(actions: actions)
+    }
+
+    package static func exactTask(title: String, goal: String) throws -> Self {
+        let actions: [AgentLoopAction] = [.createTask(title: title)]
+        _ = try AgentLoopRequest(scope: UUID(), goal: goal, tools: [.createTask], maxSteps: 1, orderedActions: actions)
+        return .init(actions: actions)
+    }
+
+    package static var remotePacketSchema: [String: any Sendable] {
+        let fields: [String: any Sendable] = ["plan_json": ["type": "string", "maxLength": 1200] as [String: any Sendable]]
+        return ["type": "object", "properties": fields, "required": ["plan_json"], "additionalProperties": false]
+    }
+    package static var remotePacketInstructions: String {
+        modelInstructions.replacingOccurrences(of: "локальный планировщик", with: "планировщик")
+            .replacingOccurrences(of: "Верни только JSON-массив", with: "Подготовь JSON-массив в plan_json") +
+            "\nВерни один объект со строковым полем plan_json, содержащим массив JSON не более 1500 байт UTF-8. Короткие названия. Не выполняй действий."
+    }
+
     package static let modelInstructions = """
         Ты локальный планировщик MAIN. Разбей цель владельца на 2–6 небольших проверяемых локальных действий.
         Верни только JSON-массив объектов {"tool":"create_task","title":"…"}.

@@ -157,4 +157,19 @@ struct AgentChatCommandTests {
         #expect(!AgentChatCommand.blocksIsolatedProjectRead("Обсуждаем проект Fixture Alpha"))
     }
 
+    @Test func naturalCreationIsNarrowAndNeverTreatsDiscussionAsAuthority() {
+        #expect(AgentChatCommand.naturalCreation("Создай проект «Керамика»") == .literalProject("Создай проект «Керамика»"))
+        #expect(AgentChatCommand.naturalCreation("Мэйн, пожалуйста, создай проект Керамика и разбей его на задачи") == .modelPlan("создай проект Керамика и разбей его на задачи"))
+        #expect(AgentChatCommand.naturalCreation("Создай проект Керамика и добавь в него задачи") == .modelPlan("Создай проект Керамика и добавь в него задачи"))
+        #expect(AgentChatCommand.naturalCreation("Создай задачи по изучению керамики") == .modelPlan("Создай задачи по изучению керамики"))
+        #expect(AgentChatCommand.naturalCreation("Создай проект в GitHub") == .clarify)
+        #expect(AgentChatCommand.naturalCreation("Создай проект Керамика?") == .clarify)
+        #expect(AgentChatCommand.naturalCreation("Не создай проект Керамика") == nil)
+        #expect(AgentChatCommand.naturalCreation("Объясни, как создать проект") == nil)
+        #expect(AgentChatCommand.naturalCreation("Создай задачу купить книгу") == nil)
+        #expect(AgentChatCommand.naturalCreation("Создай задачу «Проверить макет»") == .literalTask("Проверить макет"))
+        #expect(AgentChatCommand.naturalCreation("Спланируй мой день и создай задачи") == nil)
+        #expect(Conversation.blocksRemote("Создай проект Керамика и разбей его на задачи"))
+    }
+
 }

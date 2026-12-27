@@ -1,0 +1,11 @@
+# ADR M7.4 — normal-chat entry to bounded personal actions
+
+Status: proposed, independent candidate. No production account or API has been used.
+
+Normal imperative requests such as «Создай проект Керамика» and «Создай проект Керамика и добавь задачу „Проверить макет“» are routed to literal local typed actions. The selected cloud model does not receive such requests. Single quoted literal tasks use the same local route; established unquoted, deadline-aware and exact multi-task commands retain their existing handling. Explicitly ambiguous requests clarify rather than assume permission.
+
+«Создай проект Керамика и разбей его на задачи» and «Создай задачи по изготовлению керамики» request a bounded plan. With the local model selected the existing local planner is used. With Gemini, ChatGPT or OpenRouter selected, the user reviews the exact nonpersonal goal, and the selected provider makes at most one proposal request. The provider must have its existing registered session, permission and free/included-usage safeguards. No alternative provider is substituted. Gemini/ChatGPT reuse their strict structured response transports; OpenRouter uses one constrained tool call. All accept the same bounded JSON packet, parsed and validated locally. A model's response is a proposal, never proof of a mutation. Exact typed operations must be reviewed step by step and verified with local receipts. No hidden memory, tool result, service observation or history is included in the proposal request; no arbitrary external action or retry is added.
+
+Preview scope binds profile, dialogue, model, provider, registration, authorization session and expiry. Changes invalidate preview or checkpoint. External destination phrases, uncertain creation requests and malformed proposals are rejected or clarified. Local reads use existing routes without new confirmations.
+
+Tradeoffs: narrow imperative recognition is deliberately not universal natural-language execution. Multi-step plans can fail closed when a provider cannot produce the strict bounded packet. Live provider/model conformance, physical Mac interaction and production account behavior require independent user acceptance. This change does not add background autonomy, external writes, payment, or provider permission.

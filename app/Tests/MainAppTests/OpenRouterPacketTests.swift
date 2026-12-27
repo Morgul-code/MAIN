@@ -116,7 +116,7 @@ private actor PacketOfflineServer: ServerConnection {
         defer { try? FileManager.default.removeItem(at: root) }
         let space = try Workspace(directory: root, keys: ProfileKeys(), server: PacketOfflineServer())
         main.workspace = space; main.chat.reset(to: provider)
-        main.chat.draft = "Автопилот: облачный пакет: Разбей изготовление керамики на задачи"
+        main.chat.draft = "Создай задачи по изготовлению керамики"
         main.submit()
         let stale = try #require(main.agentOrderedRemotePreview)
         var changed = Draft("Синтетическая новая задача", kind: .task); changed.sensitivity = .device

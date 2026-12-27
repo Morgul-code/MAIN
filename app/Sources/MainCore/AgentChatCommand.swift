@@ -54,8 +54,42 @@ package struct AgentChatCommand: Equatable, Sendable {
         text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"(?i)^(?:ну\s+|давай\s+|а\s+)*(?:продолжай|продолжим|что\s+(?:дальше|следующее)|что\s+мне\s+делать\s+дальше|с\s+чего\s+начать|из\s+чего\s+начать|какой\s+следующий\s+шаг|дальше)[.!?]*$"#, options: .regularExpression) != nil
     }
 
+    package enum NaturalCreation: Equatable, Sendable {
+        case literalProject(String), literalTask(String), modelPlan(String), clarify
+    }
+
+    /// Narrow imperative ingress. Exact ordinary task creation continues
+    /// through the existing SimpleTask/Mission route. Mere discussion,
+    /// questions, quoted instructions and hypothetical examples are not writes.
+    package static func naturalCreation(_ source: String) -> NaturalCreation? {
+        var goal = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        goal = goal.replacingOccurrences(of: #"(?i)^(?:(?:мэйн|майн|main|пожалуйста)[, ]+|можешь[ ]+)+"#, with: "", options: .regularExpression)
+        let quotedTask = try? NSRegularExpression(pattern: #"(?i)^(?:создай|добавь|запиши)\s+(?:мне\s+)?(?:новую\s+)?задачу[: ,]+(?:«([^«»\n]{2,180})»|"([^"\n]{2,180})")(?:\s+(?:в MAIN|в Мэйне|в Майне|локально))?$"#)
+        let literalTask = quotedTask?.firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal))
+        let project = goal.range(of: #"(?i)^(?:создай|добавь|заведи|организуй)\s+(?:(?:мне|новый)\s+){0,2}проект\b"#, options: .regularExpression) != nil
+        let directPlural = goal.range(of: #"(?i)^(?:создай|добавь|запиши)\s+(?:мне\s+)?(?:(?:несколько|список|набор)\s+)?задач(?:и)?\b"#, options: .regularExpression) != nil
+        let planAndWrite = goal.range(of: #"(?i)^(?:составь|разбей|спланируй|придумай|предложи)\b[^\n]{2,350}\b(?:и|затем|потом)\s+(?:создай|добавь|запиши)\s+(?:мне\s+)?задач(?:и)?\b"#, options: .regularExpression) != nil && goal.range(of: #"(?i)\bпроект\w*\b"#, options: .regularExpression) != nil
+        guard project || directPlural || planAndWrite || literalTask != nil else { return nil }
+        guard goal.count <= 1200, !AgentMissionModelContract.suspect(goal),
+              goal.range(of: #"(?i)\b(?:github|gitlab|todoist|gmail|drive|календар[ьяею]|почт[ауеы]|внешн\w*|удали|отправь|опубликуй|запусти|синхронизируй)\b"#,
+                         options: .regularExpression) == nil,
+              goal.range(of: #"(?i)\b(?:не\s+(?:создавай|добавляй|записывай)|если|представь|допустим)\b"#, options: .regularExpression) == nil else { return .clarify }
+        if let literalTask, let span = [1, 2].compactMap({ Range(literalTask.range(at: $0), in: goal) }).first {
+            return .literalTask(String(goal[span]))
+        }
+        goal = goal.replacingOccurrences(of: #"(?i)[ ,]+(?:в MAIN|в Мэйне|в Майне|локально)[.!]?$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if goal.hasSuffix("?") { return .clarify }
+        if directPlural || planAndWrite {
+            let topicless = goal.range(of: #"(?i)^(?:создай|добавь|запиши)\s+(?:мне\s+)?(?:(?:несколько|список|набор)\s+)?задач(?:и)?[.!]?$"#, options: .regularExpression) != nil
+            return goal.count > 16 && !topicless ? .modelPlan(goal) : .clarify
+        }
+        let planning = goal.range(of: #"(?i)\b(?:и|затем|потом)\s+(?:(?:разбей|распланируй|распиши|составь|придумай|предложи)\b[^\n]{0,160}\b(?:задач\w*|шаг\w*|план)|(?:создай|добавь|запиши)\s+(?:мне\s+)?(?:(?:в него|к нему|для него)\s+)?(?:несколько\s+|список\s+|набор\s+)?задач(?:и)?\b)"#, options: .regularExpression) != nil
+        return planning ? .modelPlan(goal) : .literalProject(goal)
+    }
+
     package static func matches(_ text: String) -> Bool {
-        text.range(of: explicit, options: .regularExpression) != nil ||
+        naturalCreation(text) != nil || text.range(of: explicit, options: .regularExpression) != nil ||
         text.range(of: natural, options: .regularExpression) != nil ||
         text.range(of: completeProjectStep, options: .regularExpression) != nil || AgentRemoteChatCommand.matchesPriority(text) || AgentRemoteChatCommand.matchesDeadline(text)
     }
