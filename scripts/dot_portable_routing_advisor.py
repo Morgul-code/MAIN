@@ -11,9 +11,9 @@ with tempfile.TemporaryDirectory(prefix="main-routing-advisor-") as name:
     work = Path(name)
     (work / "core").mkdir()
     (work / "tests").mkdir()
-    for file in ("ModelRouting", "ModelBudgetLedger", "ModelBudgetAuthority", "ModelRoutingAdvisor"):
+    for file in ("ModelRouting", "ModelBudgetLedger", "ModelBudgetAuthority", "ModelRoutingAdvisor", "ModelBudgetPresentation"):
         shutil.copyfile(ROOT / f"app/Sources/MainCore/{file}.swift", work / f"core/{file}.swift")
-    for file in ("ModelBudgetRoutingTests", "ModelModuleBudgetTests", "ModelRoutingAdvisorTests"):
+    for file in ("ModelBudgetRoutingTests", "ModelModuleBudgetTests", "ModelRoutingAdvisorTests", "ModelBudgetPresentationTests"):
         shutil.copyfile(ROOT / f"app/Tests/MainCoreTests/{file}.swift", work / f"tests/{file}.swift")
     (work / "Package.swift").write_text("""// swift-tools-version: 6.2
 import PackageDescription
