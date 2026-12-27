@@ -20,6 +20,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     package private(set) var paused = false
     package private(set) var confirmed = false
     package private(set) var selectedModel: PlanModel?
+    package private(set) var reasoningEffort: ModelReasoningEffort = .providerDefault
     package private(set) var showWelcome = false
     package private(set) var usage: Int?
     package let telemetry = ModelUsageTelemetry(provider: .chatGPTPlan)
@@ -34,6 +35,25 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         return SHA256.hash(data: Data(binding.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     package var reviewedModelIdentity: String { selectedModel?.slug ?? "" }
+    package var configurationRevision: UUID? { agentProposalSession }
+    package var modelDescriptor: ModelProviderDescriptor? {
+        guard let model = selectedModel else { return nil }
+        return .init(id: .init(provider: "chatgpt-plan", model: model.slug), title: model.display_name,
+                     mode: .cloud, ready: capabilities.ready, capabilities: [.text, .streaming, .structuredOutput],
+                     toolInteraction: .reviewedProposal,
+                     reasoningEfforts: ChatGPTPlanReasoning.supported(model.slug), reasoningEffort: reasoningEffort)
+    }
+
+    /// The selection belongs to this account/catalog/model only. No
+    /// request, permission change, token refresh or persistence.
+    package func setReasoningEffort(_ effort: ModelReasoningEffort) throws {
+        guard !busy else { throw Failure.busy }
+        guard let descriptor = modelDescriptor, descriptor.ready,
+              descriptor.reasoningEfforts.contains(effort) else { throw Failure.unsupported }
+        guard reasoningEffort != effort else { return }
+        reasoningEffort = effort
+        agentProposalSession = UUID()
+    }
     package var capabilities: Capabilities {
         let problem: Failure?
         if !loggedIn { problem = .expired }
@@ -70,6 +90,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         agentProposalSession = UUID()
         models = []
         selectedModel = nil
+        reasoningEffort = .providerDefault
         confirmed = false
         paused = false
         usage = nil
@@ -87,7 +108,10 @@ package struct PlanModel: Decodable, Equatable, Sendable {
 
     package func choose(_ model: PlanModel) {
         if !busy, models.contains(model) {
-            if selectedModel != model { agentProposalSession = UUID() }
+            if selectedModel != model {
+                agentProposalSession = UUID()
+                reasoningEffort = .providerDefault
+            }
             selectedModel = model
         }
     }
@@ -269,6 +293,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
         agentProposalSession = UUID()
         models = []
         selectedModel = nil
+        reasoningEffort = .providerDefault
         struct Catalog: Decodable { let models: [PlanModel] }
         let raw: Data
         do {
@@ -288,7 +313,7 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     }
 
     package func stream(_ messages: [Turn], emit: @escaping Emit) async throws {
-        try await generate(messages, instructions: Persona.instructions, emit: emit)
+        try await generate(messages, instructions: Persona.instructions, effort: reasoningEffort, emit: emit)
     }
 
     func extract(_ source: String, emit: @escaping Emit) async throws {
@@ -346,12 +371,15 @@ package struct PlanModel: Decodable, Equatable, Sendable {
     private func generate(_ messages: [Turn], instructions: String,
                           responseSchema: [String: any Sendable]? = nil,
                           module: ModelUsageModule = .chat,
+                          effort: ModelReasoningEffort = .providerDefault,
                           valid: @escaping @MainActor () -> Bool = { true },
                           authorizeDispatch: @escaping @MainActor () -> Bool = { true },
                           emit: @escaping Emit) async throws {
         guard !busy else { throw Failure.busy }
         if let problem = capabilities.problem { throw problem }
-        guard let model = selectedModel else { throw Failure.unsupported }
+        guard let model = selectedModel, ChatGPTPlanReasoning.supported(model.slug).contains(effort),
+              effort == .providerDefault || (responseSchema == nil && module == .chat && effort == reasoningEffort)
+        else { throw Failure.unsupported }
         busy = true
         usage = nil
         var ticket: UUID?, sample = ModelUsageSample(), status: ModelUsageCompletion = .failed
@@ -366,6 +394,10 @@ package struct PlanModel: Decodable, Equatable, Sendable {
                 "model": model.slug, "store": false, "stream": true, "instructions": instructions,
                 "input": messages.map { ["role": $0.role.rawValue, "content": $0.content] }
             ]
+            if effort != .providerDefault {
+                fields["reasoning"] = ["effort": effort.rawValue]
+                fields["max_output_tokens"] = ChatGPTPlanReasoning.maxOutput
+            }
             if let responseSchema {
                 fields["text"] = ["format": ["type":"json_schema", "name":"main_proposal",
                                              "strict":true, "schema":responseSchema]]

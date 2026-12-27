@@ -34,6 +34,29 @@ import MainDomain
         }
     }
 
+    private final class PublicSearchFixture: PublicWebSearchTransport {
+        var requests = 0
+        func fetch(_ request: URLRequest) async throws -> PublicWebSearchReply {
+            requests += 1
+            guard request.url?.absoluteString == "https://api.tavily.com/search",
+                  request.value(forHTTPHeaderField: "X-Tavily-Access-Mode") == "keyless",
+                  request.value(forHTTPHeaderField: "Authorization") == nil else { throw Failure.denied }
+            return .init(status: 200, body: Data(#"{"query":"NASA Webb overview","results":[{"title":"Synthetic · James Webb","url":"https://science.nasa.gov/mission/webb/","content":"Synthetic public result for visual audit only; source content was not fetched."}],"usage":{"credits":1}}"#.utf8))
+        }
+    }
+
+    private final class ExaSearchFixture: PublicWebSearchTransport {
+        var requests = 0
+        func fetch(_ request: URLRequest) async throws -> PublicWebSearchReply {
+            requests += 1
+            guard request.url?.absoluteString == "https://api.exa.ai/search",
+                  request.value(forHTTPHeaderField: "x-api-key") == "fixture-exa-search-key-not-live",
+                  request.value(forHTTPHeaderField: "Authorization") == nil,
+                  request.value(forHTTPHeaderField: "X-Tavily-Access-Mode") == nil else { throw Failure.denied }
+            return .init(status: 200, body: Data(#"{"results":[{"title":"Synthetic · James Webb","url":"https://science.nasa.gov/mission/webb/","highlights":["Synthetic cached Exa result for visual audit only; source content was not fetched."]}],"costDollars":{"total":0.004}}"#.utf8))
+        }
+    }
+
     // The audit never creates a microphone capture session.
     private final class SilentInput: DictationInput {
         func recognize(device: String, started: @escaping @MainActor () -> Void) async throws -> String {
@@ -87,6 +110,110 @@ import MainDomain
             try await shot("normal")
             window.setContentSize(NSSize(width: 660, height: 540))
             try await shot("narrow")
+            if CommandLine.arguments.contains("--direct-task") {
+                guard space.connected else { throw Failure.storage }
+                var local = Draft("Синтетическая задача на Mac", kind: .task)
+                local.sensitivity = .device; local.category = .projects
+                local.due = Date().addingTimeInterval(-3600)
+                var ordinary = Draft("Синтетическая задача локальной базы", kind: .task)
+                ordinary.category = .projects
+                ordinary.due = Date().addingTimeInterval(-7200)
+                let first = try space.propose(Mutation(.createTask, data: local))
+                guard try await space.confirm(first) == .device else { throw Failure.input }
+                let second = try space.propose(Mutation(.createTask, data: ordinary))
+                guard try await space.confirm(second) == .saved,
+                      let deviceRow = space.record(first.operation.target),
+                      let databaseRow = space.record(second.operation.target) else { throw Failure.input }
+                client.openLibrary(.tasks)
+                try await Task.sleep(for: .milliseconds(500))
+                client.panel.search = "Синтетическая задача"
+                client.panel.category = .projects
+                client.panel.taskScope = .today
+                window.setContentSize(NSSize(width: 660, height: 540))
+                try await shot("direct-task-before")
+                guard await client.requestVisibleTaskCompletion(deviceRow, in: space),
+                      client.libraryOpen, client.panel.current == nil, !client.panel.editing,
+                      client.panel.taskScope == .today, client.panel.category == .projects,
+                      client.panel.search == "Синтетическая задача", space.approval == nil,
+                      !client.confirming, window.attachedSheet == nil,
+                      space.record(deviceRow.id)?.current?.done == true,
+                      space.record(databaseRow.id)?.current?.done == false else { throw Failure.input }
+                try await shot("direct-task-after")
+                guard await client.requestVisibleTaskCompletion(databaseRow, in: space),
+                      client.libraryOpen, client.panel.current == nil, client.panel.taskScope == .today,
+                      client.panel.search == "Синтетическая задача", client.panel.category == .projects,
+                      space.record(databaseRow.id)?.current?.done == true,
+                      space.receipt?.delivery == .saved, space.queue.isEmpty, space.approval == nil,
+                      !client.confirming, window.attachedSheet == nil else { throw Failure.input }
+                client.panel.taskScope = .completed
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                try await shot("direct-task-completed")
+                guard let done = space.record(deviceRow.id),
+                      await client.requestVisibleTaskCompletion(done, in: space),
+                      client.libraryOpen, client.panel.current == nil,
+                      client.panel.taskScope == .completed, space.record(deviceRow.id)?.current?.done == false,
+                      space.record(databaseRow.id)?.current?.done == true,
+                      client.panel.search == "Синтетическая задача", space.approval == nil,
+                      !client.confirming, window.attachedSheet == nil else { throw Failure.input }
+                try await shot("direct-task-reopened")
+                print("PASS direct task native UI: local device + ordinary local IPC, same list/filter, completed/reopened, no review sheet")
+            }
+            if CommandLine.arguments.contains("--public-web-search") {
+                client.openLibrary(.integrations)
+                try await shot("web-search-service")
+                let fixture = PublicSearchFixture()
+                let controller = PublicWebSearchController(main: client, space: space, transport: fixture)
+                let search = PublicWebSearchView(controller: controller)
+                window.contentView = NSHostingView(rootView: search.preferredColorScheme(.dark).tint(Theme.accent))
+                window.setContentSize(NSSize(width: 660, height: 540))
+                controller.query = "NASA Webb overview"
+                try await shot("web-search-ready")
+                controller.prepare()
+                guard fixture.requests == 0, controller.preview != nil, client.chat.draft.isEmpty else { throw Failure.input }
+                try await shot("web-search-confirm")
+                await controller.perform(ownerConfirmedExactQuery: true)
+                guard fixture.requests == 1, controller.result?.sources.count == 1,
+                      controller.selected.isEmpty, client.chat.draft.isEmpty, client.chat.exchanges.isEmpty else { throw Failure.input }
+                controller.selectAll()
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                try await shot("web-search-result")
+                guard try controller.stageInComposer(), client.chat.draft.contains("Synthetic public result"),
+                      client.chat.exchanges.isEmpty, fixture.requests == 1 else { throw Failure.input }
+                window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent)
+                    .disclosureGroupStyle(FullWidthDisclosureStyle()))
+                try await shot("web-search-draft")
+                print("PASS public web search UI: one synthetic reviewed request, sources selected, draft only, no model call")
+            }
+            if CommandLine.arguments.contains("--public-web-search-exa") {
+                client.openLibrary(.integrations)
+                try await shot("exa-search-service")
+                let fixture = ExaSearchFixture()
+                let controller = PublicWebSearchController(main: client, space: space, transport: fixture)
+                controller.mode = .exaStarterKey
+                let search = PublicWebSearchView(controller: controller)
+                window.contentView = NSHostingView(rootView: search.preferredColorScheme(.dark).tint(Theme.accent))
+                window.setContentSize(NSSize(width: 660, height: 540))
+                controller.query = "NASA Webb overview"
+                try await shot("exa-search-opt-in")
+                controller.confirmedFree = true
+                let key = try PublicWebSearchCredential(key: "fixture-exa-search-key-not-live", mode: .exaStarterKey, confirmedFreeNoPayment: true)
+                controller.prepare(authorizedCredential: key)
+                guard fixture.requests == 0, controller.preview != nil, client.chat.draft.isEmpty else { throw Failure.input }
+                window.setContentSize(NSSize(width: 1040, height: 720))
+                try await shot("exa-search-confirm")
+                await controller.perform(ownerConfirmedExactQuery: true)
+                guard fixture.requests == 1, controller.result?.sources.count == 1,
+                      controller.result?.service == .exa, controller.result?.reportedMicroDollars == 4000,
+                      controller.selected.isEmpty, client.chat.draft.isEmpty, client.chat.exchanges.isEmpty else { throw Failure.input }
+                controller.selectAll()
+                try await shot("exa-search-result")
+                guard try controller.stageInComposer(), client.chat.draft.contains("Synthetic cached Exa result"),
+                      client.chat.exchanges.isEmpty, fixture.requests == 1 else { throw Failure.input }
+                window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent)
+                    .disclosureGroupStyle(FullWidthDisclosureStyle()))
+                try await shot("exa-search-draft")
+                print("PASS Exa Lite UI: one synthetic reviewed request, cached source and cost estimate, draft only, no model call")
+            }
             if CommandLine.arguments.contains("--themes") {
                 window.setContentSize(NSSize(width: 1040, height: 720))
                 let preferences = ThemePreferences.shared

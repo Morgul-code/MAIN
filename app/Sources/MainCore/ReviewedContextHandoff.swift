@@ -15,6 +15,14 @@ package struct ReviewedContextScope: Equatable, Sendable {
     package let model: String
     let audience: String?
     let session: UUID
+    let configurationRevision: UUID?
+
+    init(profile: UUID, conversation: UUID, provider: ObjectIdentifier, mode: Mode, model: String,
+         audience: String?, session: UUID, configurationRevision: UUID? = nil) {
+        self.profile = profile; self.conversation = conversation; self.provider = provider
+        self.mode = mode; self.model = model; self.audience = audience; self.session = session
+        self.configurationRevision = configurationRevision
+    }
 }
 
 package struct ReviewedContextCandidate: Equatable, Identifiable, Sendable {

@@ -28,8 +28,7 @@ import Foundation
         if let router = openRouter {
             let ready = router.hasKey && router.connected && !router.catalogNeedsRefresh && !router.busy
             for model in router.models {
-                var capabilities: Set<ModelCapability> = [.text, .streaming, .code]
-                if model.supportsTools { capabilities.insert(.tools) }
+                let capabilities = model.adapterCapabilities
                 // Ranking is an interface preference only: retain a selected
                 // free route, then free router, then stable ID. It is not a
                 // benchmark or claim that any provider can reliably code.

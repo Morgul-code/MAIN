@@ -80,6 +80,12 @@ enum EngineeringFileChecks {
     /// checking escapes/control bytes; compare decoded UTF-8 key bytes,
     /// not Swift's canonical-equivalence String equality. Limit nesting
     /// and value count; no numeric conversion or whole-object allocation.
+    static func validStrictResponseJSON(_ data: Data) -> Bool {
+        guard data.count < 256 * 1024 else { return false }
+        var scanner = StrictJSON(bytes: Array(data))
+        return (try? scanner.document()) != nil
+    }
+
     private struct StrictJSON {
         enum Issue: Error { case invalid, duplicate, limit }
         let bytes: [UInt8]
