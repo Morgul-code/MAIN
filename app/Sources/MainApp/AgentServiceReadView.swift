@@ -137,7 +137,9 @@ struct AgentServiceReadView: View {
                 Text("Только локальная модель, до шести строк по указанной выше области. Без автоматических записей и без передачи в Gemini/GPT.")
                     .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Нет фоновых чтений или записи в сервис. Данные не отправляются облачным моделям.")
+            Text(source == .calendar && persistsGrants
+                 ? "Без фонового чтения и записи. Для плана дня GPT или Gemini могут получить свободные интервалы только с отдельного разрешения в чате."
+                 : "Нет фоновых чтений или записи в сервис. Данные не отправляются облачным моделям.")
                 .font(.caption).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Прочитать " + source.rawValue) { beginRead() }

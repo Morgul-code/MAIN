@@ -211,7 +211,9 @@ struct LocalTaskNavigation {
         return lines.joined(separator: "\n")
     }
 
-    func submit() {
+    func submit() { submit(allowDayRoute: true) }
+
+    private func submit(allowDayRoute: Bool) {
         guard canSubmit else { return }
         // A reviewed handoff is one plain message, never an action, agent
         // command, fresh memory search, automatic route, or extraction.
@@ -328,6 +330,11 @@ struct LocalTaskNavigation {
             if request.cloud { cloudflareImageOpen = true } else { localImageOpen = true }
             return
         }
+        if allowDayRoute, mode == .cloud || mode == .gemini, !question.hasPrefix("/"),
+           let command = AgentChatCommand.parse(question, armed: true), command.goal == question,
+           !command.executeRequested, command.requestedServices.isSubset(of: ["calendar"]),
+           command.wantsDayContext || Conversation.isAgendaQuery(question, todayOnly: true),
+           cloudDay.start(self, question: question, reserved: true, ordinary: {}) { return }
         if chat.attachments.isEmpty, usesAgentChat(question) {
             guard let command = AgentChatCommand.parse(question, armed: agentChatEnabled || followsAgentChat(question)) else {
                 chat.localReply("Поручение MAIN", "Уточни цель без паролей и лишних данных. Запрос модели не отправлен."); return
@@ -633,7 +640,17 @@ struct LocalTaskNavigation {
         } else { intent = conversation.interpret(question, records: records, confidential: confidential) }
         switch intent {
         case .chat:
-            if let action = ActionRequest.classify(question) {
+            let action = ActionRequest.classify(question)
+            // A task verb inside a continuation may describe the draft.
+            // These requests already allow interpretation of the current
+            // message alone. Local memory and other reserved commands do not.
+            let taskInterpretation = action.map { $0.kind != .remember && $0.kind != .clarify } ?? false
+            if allowDayRoute, mode == .cloud || mode == .gemini,
+               taskInterpretation || !Conversation.blocksRemote(question),
+               CloudDayPlanner.accepts(question),
+               cloudDay.start(self, question: question, reserved: false,
+                              ordinary: { [weak self] in self?.submit(allowDayRoute: false) }) { return }
+            if let action {
                 interpretAction(action)
                 return
             }

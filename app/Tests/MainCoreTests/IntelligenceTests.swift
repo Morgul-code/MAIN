@@ -303,6 +303,8 @@ extension IntelligenceTests {
         let space = try Workspace(directory: folder, keys: ProfileKeys(), server: M9Offline())
         let web = FakeSearch()
         let prompt = ScriptModel([#"{"category":"web_search"}"#, #"{"query":"Ocean archives"}"#,
+                                  #"{"action":"select_one","value":"404","note":"invalid index"}"#,
+                                  #"{"action":"select_one","value":"1","note":"https://untrusted.invalid"}"#,
                                   #"{"action":"select_one","value":"1","note":"данные из выдержки"}"#,
                                   #"{"action":"accept","value":"","note":"проверено"}"#])
         let agent = Intelligence(space: space, local: .init(endpoint: LocalProvider.origin, http: prompt),
@@ -312,6 +314,7 @@ extension IntelligenceTests {
         let answer = try #require(try await agent.respond("Синтетическое задание"))
         #expect(web.requests == (approve ? 1 : 0))
         #expect(answer.verified == approve)
+        #expect(!answer.text.contains("untrusted.invalid"))
         #expect(answer.text.contains("https://example.org/ocean") == approve)
         #expect(prompt.payloads.contains { $0.contains("7251") } == approve)
         #expect(try space.intelligenceState().jobs.isEmpty)
@@ -339,9 +342,11 @@ extension IntelligenceTests {
         try space.setAgentPreferences(autoCreate: false, localContext: true)
         var task = Draft("Проверить этюд", kind: .task)
         task.sensitivity = .device
-        task.booking = Booking(20, start: Schedule.day(Date()).addingTimeInterval(12*3600))
-        let approval = try space.propose(Mutation(.createTask, data: task))
-        _ = try await space.confirm(approval)
+        // The fixture is a confirmed noon event, even when CI runs in the evening.
+        let morning = Schedule.day(Date()).addingTimeInterval(8*3600)
+        task.booking = Booking(20, start: morning.addingTimeInterval(4*3600), type: .fixed)
+        let approval = try space.propose(Mutation(.createTask, data: task), now: morning)
+        _ = try await space.confirm(approval, now: morning)
         let before = space.records
         let prompt = ScriptModel([#"{"category":"planning"}"#,
                                   #"{"action":"select_one","value":"all","note":""}"#,

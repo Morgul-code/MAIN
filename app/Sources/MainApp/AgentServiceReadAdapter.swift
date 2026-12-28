@@ -121,10 +121,14 @@ import MainDomain
     }
 
     private func calendar(_ binding: String, days: Int = 8) throws -> AgentServiceReadResult {
-        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+        guard let window = CalendarReadWindow(now: .now, days: days) else { throw AgentServiceReadIssue.disconnected }
+        return .calendar(.preview(try calendarRows(binding, window: window), in: window), fetched: .now)
+    }
+
+    func calendarRows(_ binding: String, window: CalendarReadWindow) throws -> [CalendarReadRow] {
+        guard allowed, EKEventStore.authorizationStatus(for: .event) == .fullAccess,
               let selected = space.calendarSelection, !selected.isEmpty,
-              Set(selected).count == selected.count,
-              let window = CalendarReadWindow(now: .now, days: days) else { throw AgentServiceReadIssue.disconnected }
+              Set(selected).count == selected.count else { throw AgentServiceReadIssue.disconnected }
         guard AgentServiceBinding.calendar(selected, profile: main.profileNamespace.scope) == binding else { throw AgentServiceReadIssue.changed }
         let store = EKEventStore()
         let chosen = store.calendars(for: .event).filter { selected.contains($0.calendarIdentifier) }
@@ -139,6 +143,6 @@ import MainDomain
         try Task.checkCancellation()
         guard allowed, EKEventStore.authorizationStatus(for: .event) == .fullAccess,
               space.calendarSelection == selected else { throw AgentServiceReadIssue.changed }
-        return .calendar(.preview(rows, in: window), fetched: .now)
+        return rows
     }
 }

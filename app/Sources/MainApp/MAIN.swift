@@ -128,6 +128,7 @@ import MainDomain
     var cloudflarePreviewOpen = false
     var driveMetadataOpen = false
     var agentServiceWriteRequest: AgentServiceWriteRequest?
+    let cloudDay = CloudDayHost()
     let agentLoop = AgentLoop()
     let agentChatReview = AgentChatReviewGate()
     let agentExistingReview = AgentExistingReviewGate()

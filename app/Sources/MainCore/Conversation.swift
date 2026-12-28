@@ -58,6 +58,12 @@ package struct Conversation {
     }
 
     // Both inference paths must reserve local commands, even when the target is missing.
+    package static func isAgendaQuery(_ input: String, todayOnly: Bool = false) -> Bool {
+        let text = input.normalized.trimmingCharacters(in: CharacterSet(charactersIn: ".,!? "))
+        guard !todayOnly || (!text.contains("завтра") && !text.contains("недел")) else { return false }
+        return text.range(of: #"^(?:что (?:я )?(?:реально )?успею |как распределить (?:дела на )?|помоги спланировать |какой |покажи |составь |распиши |спланируй |мой |что |чем |как |какие |что у меня |что мне )*(?:план(?:ы)?(?: на)? (?:день|неделю|завтра|сегодня)|сегодня делать|делать сегодня|на сегодня|на завтра|на неделю|на неделе|сегодня|завтра|расписание|день|неделю|заняться сегодня)$"#, options: .regularExpression) != nil
+    }
+
     package static func blocksRemote(_ input: String) -> Bool {
         if controlReply(input, confidential: false) != nil { return true }
         let q = input.normalized
@@ -376,7 +382,7 @@ package struct Conversation {
             if let row = summary.movable { follow = .move(row.id, row.revision, "", "по итогам дня") }
             return .reply(summary.text)
         }
-        if match(#"^(?:что (?:я )?(?:реально )?успею |как распределить (?:дела на )?|помоги спланировать |какой |покажи |составь |распиши |спланируй |мой |что |чем |как |какие |что у меня |что мне )*(?:план(?:ы)?(?: на)? (?:день|неделю|завтра|сегодня)|сегодня делать|делать сегодня|на сегодня|на завтра|на неделю|на неделе|сегодня|завтра|расписание|день|неделю|заняться сегодня)$"#) != nil {
+        if Self.isAgendaQuery(q) {
             let date = q.contains("завтра") ? Schedule.day(now, plus: 1) : now
             let agenda = Planner.plan(records, date: date, days: q.contains("недел") ? 7 : 1, now: now)
             if !agenda.missingDurations.isEmpty { follow = .planDurations(agenda.missingDurations, nil) }
