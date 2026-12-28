@@ -1,0 +1,35 @@
+name: MAIN M9 chat web search native check
+on:
+  push:
+    branches: [dot/m9-chat-web-search-ci]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: edcb95727a836486ea3a9fb4f95353f6371cac66
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "edcb95727a836486ea3a9fb4f95353f6371cac66"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+      - name: Privacy checking
+        run: python3 -B scripts/check_privacy.py
+      - name: Native chat search path
+        run: scripts/test.sh --no-parallel --filter CloudWebSearchTests
+      - name: Native full regression
+        run: scripts/test.sh --no-parallel --skip-build
+      - name: Release build and signature
+        run: |
+          scripts/build.sh
+          codesign --verify --deep --strict MAIN.app
+      - name: Restart
+        run: scripts/check_restart.sh
