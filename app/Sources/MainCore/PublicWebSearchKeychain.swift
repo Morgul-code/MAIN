@@ -22,12 +22,12 @@ import Security
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service,
          kSecAttrAccount: mode == .exaStarterKey ? "starter-key" : "researcher-key", kSecAttrSynchronizable: false]
     }
-    package func load() throws -> String? {
+    package func load(mode readMode: KeychainReadMode = .interactive) throws -> String? {
         guard mode.requiresKey else { throw PublicWebSearchIssue.credential }
         var request = query
         request[kSecReturnData] = true; request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        let status = SecItemCopyMatching(readMode.applying(to: request) as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = item as? Data, bytes.count <= 256,
               let key = String(data: bytes, encoding: .utf8), PublicWebSearchCredential.valid(key, mode: mode)

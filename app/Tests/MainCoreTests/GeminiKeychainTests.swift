@@ -31,7 +31,7 @@ import Testing
         #expect(try vault.loadCredential()?.freeTierConfirmed == false)
         try vault.setFreeTierConfirmed(true, for: key)
         let reopened = GeminiKeychain(service: service)
-        #expect(try reopened.loadCredential()?.freeTierConfirmed == true)
+        #expect(try reopened.loadCredential(mode: .silent)?.freeTierConfirmed == true)
         // Older versions still receive the original plain UTF-8 Keychain item.
         var request = query; request[kSecReturnData] = true; request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?

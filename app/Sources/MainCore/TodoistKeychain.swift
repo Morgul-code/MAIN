@@ -23,19 +23,19 @@ import Security
         }
     }
 
-    private func data(_ lookup: [CFString: Any]) throws -> Data? {
+    private func data(_ lookup: [CFString: Any], mode: KeychainReadMode = .interactive) throws -> Data? {
         var request = lookup
         request[kSecReturnData] = true
         request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        let status = SecItemCopyMatching(mode.applying(to: request) as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = item as? Data, bytes.count <= 4096 else { throw Failure.storage }
         return bytes
     }
 
-    private func credential() throws -> Stored? {
-        guard let bytes = try data(query) else { return nil }
+    private func credential(mode: KeychainReadMode = .interactive) throws -> Stored? {
+        guard let bytes = try data(query, mode: mode) else { return nil }
         if let stored = try? JSONDecoder().decode(Stored.self, from: bytes) {
             guard stored.version == 1, TodoistReader.validToken(stored.token) else { throw Failure.storage }
             return stored
@@ -45,9 +45,27 @@ import Security
         return Stored(token)
     }
 
-    package func load() throws -> String? { try credential()?.token }
+    package func load() throws -> String? { try load(mode: .interactive) }
+    package func load(mode: KeychainReadMode) throws -> String? { try credential(mode: mode)?.token }
+
+    package struct Status: Equatable, Sendable {
+        package let saved: Bool
+        package let allowsCreate: Bool
+        package let pending: Bool
+    }
+
+    /// The status UI needs only one credential read, not two. A failure
+    /// checking the pending gate is not interpreted as an absent gate.
+    package func status(mode: KeychainReadMode = .silent) throws -> Status {
+        let entry = try credential(mode: mode)
+        let pending = try data(pendingQuery, mode: mode) != nil
+        return .init(saved: entry != nil, allowsCreate: entry?.allowsCreate == true, pending: pending)
+    }
     package func taskCreationAllowed() throws -> Bool { try credential()?.allowsCreate == true }
-    package func hasPendingTaskCreation() throws -> Bool { try data(pendingQuery) != nil }
+    package func hasPendingTaskCreation() throws -> Bool { try hasPendingTaskCreation(mode: .interactive) }
+    package func hasPendingTaskCreation(mode: KeychainReadMode) throws -> Bool {
+        try data(pendingQuery, mode: mode) != nil
+    }
 
     private func store(_ entry: Stored) throws {
         let bytes = try JSONEncoder().encode(entry)

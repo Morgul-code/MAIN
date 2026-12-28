@@ -13,19 +13,13 @@ elif [[ "${1:-}" == "--ux-m5" ]]; then
     identifier="local.main.uxm5"
 fi
 bundle="$app/Contents"
-# A persistent local Code Signing / Apple Development identity gives macOS a
-# stable designated requirement across builds. Explicit opt-in; never create,
-# trust, export, or alter a certificate or Keychain ACL automatically.
-identity="${MAIN_SIGN_IDENTITY:-}"
-if [[ -z "$identity" && -f private/main-signing-identity ]]; then
-    IFS= read -r identity < private/main-signing-identity || true
-fi
-identity="${identity:--}"
-if [[ "$identity" != "-" ]]; then
-    if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || ! security find-identity -v -p codesigning | awk -v id="$identity" 'toupper($2)==toupper(id){found=1} END{exit !found}'; then
-        echo "MAIN_SIGN_IDENTITY is not an available valid code-signing identity." >&2
-        exit 1
-    fi
+# Reuse the pinned owner identity, or an existing uniquely named MAIN
+# Local Signing certificate. Keep the designated requirement stable.
+identity="$(bash scripts/select-main-signer.sh)"
+if [[ "$identity" == "-" ]]; then
+    echo "MAIN signing: ad hoc (saved Keychain grants may need reauthorization)." >&2
+else
+    echo "MAIN signing: persistent local identity."
 fi
 mkdir -p "$bundle/MacOS" "$bundle/Resources" "$bundle/Helpers"
 iconutil -c icns .build/MAIN.iconset -o "$bundle/Resources/MAIN.icns"

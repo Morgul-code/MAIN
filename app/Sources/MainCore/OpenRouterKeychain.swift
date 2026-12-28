@@ -28,12 +28,12 @@ import Security
          kSecAttrAccount: "development-key", kSecAttrSynchronizable: false]
     }
 
-    package func load() throws -> String? {
+    package func load(mode readMode: KeychainReadMode = .interactive) throws -> String? {
         var request = query
         request[kSecReturnData] = true
         request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        let status = SecItemCopyMatching(readMode.applying(to: request) as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = item as? Data,
               bytes.count <= 512, let key = String(data: bytes, encoding: .utf8),

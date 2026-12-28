@@ -27,13 +27,13 @@ import CryptoKit
         return Data(SHA256.hash(data: Data(input.utf8)))
     }
 
-    package func loadCredential() throws -> SavedCredential? {
+    package func loadCredential(mode: KeychainReadMode = .interactive) throws -> SavedCredential? {
         var request = query
         request[kSecReturnAttributes] = true
         request[kSecReturnData] = true
         request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        let status = SecItemCopyMatching(mode.applying(to: request) as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let attributes = item as? [CFString: Any],
               let data = attributes[kSecValueData] as? Data,
@@ -42,7 +42,7 @@ import CryptoKit
         return .init(key: key, freeTierConfirmed: proof == confirmation(key))
     }
 
-    package func load() throws -> String? { try loadCredential()?.key }
+    package func load(mode: KeychainReadMode = .interactive) throws -> String? { try loadCredential(mode: mode)?.key }
 
     package func save(_ key: String) throws {
         guard GeminiProbe.isValidKey(key) else { throw GeminiProbe.Issue.invalidKey }

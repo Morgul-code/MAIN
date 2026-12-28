@@ -11,12 +11,12 @@ import Security
          kSecAttrAccount: "oauth-desktop-refresh", kSecAttrSynchronizable: false]
     }
 
-    package func load() throws -> GmailCredential? {
+    package func load(mode readMode: KeychainReadMode = .interactive) throws -> GmailCredential? {
         var request = query
         request[kSecReturnData] = true
         request[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        let status = SecItemCopyMatching(readMode.applying(to: request) as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = item as? Data, bytes.count <= 20_000,
               let value = try? JSONDecoder().decode(GmailCredential.self, from: bytes), value.isValid else {

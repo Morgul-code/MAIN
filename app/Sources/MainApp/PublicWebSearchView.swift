@@ -116,7 +116,7 @@ import Observation
         let key = credential
         if credentialFromVault {
             do {
-                guard let saved = try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).load(),
+                guard let saved = try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).load(mode: .silent),
                       key?.matchesSavedKey(saved) == true else { throw PublicWebSearchIssue.credential }
             } catch { cancelPreview(); describe(error); return }
         }

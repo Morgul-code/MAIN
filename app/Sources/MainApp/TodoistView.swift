@@ -17,7 +17,7 @@ struct TodoistView: View {
     @State private var selected = Set<String>()
     @State private var notice: String?
     @State private var task: Task<Void, Never>?
-    @State private var confirming = false
+    @State private var savedAccessNeeded = false
     @State private var savedKeyAvailable = false
     @State private var writeAllowed = false
     @State private var pendingWrite = false
@@ -108,6 +108,12 @@ struct TodoistView: View {
                 Toggle("Использовать сохранённый ключ", isOn: $useSavedKey).disabled(loading)
                 Toggle("Сохранить в Связке ключей", isOn: $saveKey).disabled(useSavedKey || loading)
             }.font(.callout)
+            if savedAccessNeeded {
+                Button("Разрешить доступ к сохранённому ключу") {
+                    refreshWriteStatus(mode: .interactive)
+                    useSavedKey = savedKeyAvailable
+                }.buttonStyle(PlanActionStyle()).disabled(loading || main.locked || main.inLab || main.confidential)
+            }
             HStack {
                 Button("Обновить список") { load() }.buttonStyle(.borderedProminent)
                     .disabled(loading || main.locked || (!useSavedKey && key.isEmpty) || main.inLab || main.confidential)
@@ -160,7 +166,7 @@ struct TodoistView: View {
                         Text("Недоступны для копирования: \(snapshot.tasks.count - eligible.count)")
                     }.font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Выбранные (\(selected.count))") { confirming = true }
+                    Button("Добавить выбранные (\(selected.count))") { copy(snapshot?.tasks.filter { selected.contains($0.id) } ?? []) }
                         .buttonStyle(.bordered).disabled(selected.isEmpty || copyingBlocked)
                     Button("Добавить все в MAIN (\(eligible.count))") { copy(eligible) }
                         .buttonStyle(.borderedProminent).disabled(eligible.isEmpty || copyingBlocked)
@@ -181,12 +187,6 @@ struct TodoistView: View {
         }
         .onChange(of: authorityKey) { invalidateReadCache() }
         .onDisappear { invalidateReadCache(); key = "" }
-        .confirmationDialog("Создать локальные копии \(selected.count) задач?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Копировать только на Mac") {
-                copy(snapshot?.tasks.filter { selected.contains($0.id) } ?? [])
-            }
-            Button("Отмена", role: .cancel) {}
-        }
     }
 
     private var copyingBlocked: Bool {
@@ -240,16 +240,20 @@ struct TodoistView: View {
         .padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func refreshWriteStatus() {
+    private func refreshWriteStatus(mode: KeychainReadMode = .silent) {
+        guard main.workspace === space, !main.inLab, !main.confidential else { return }
         do {
-            savedKeyAvailable = try vault.load() != nil
-            writeAllowed = try vault.taskCreationAllowed()
-            pendingWrite = try vault.hasPendingTaskCreation()
+            let status = try vault.status(mode: mode)
+            savedKeyAvailable = status.saved
+            writeAllowed = status.allowsCreate
+            pendingWrite = status.pending
+            savedAccessNeeded = false
         } catch {
             savedKeyAvailable = false
             writeAllowed = false
             pendingWrite = false
-            notice = "Не удалось проверить сохранённый ключ Todoist."
+            savedAccessNeeded = true
+            notice = "Состояние сохранённого ключа не проверено. Разрешите доступ вручную."
         }
     }
 

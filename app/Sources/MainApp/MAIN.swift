@@ -564,8 +564,8 @@ import MainDomain
 
     /// Local-only credential management. No provider request is made by
     /// saving, restoring, or confirming the tariff.
-    @discardableResult func loadSavedGeminiCredential(remember: Bool = true) throws -> Bool {
-        guard !locked, !inLab, !confidential, let saved = try geminiVault.loadCredential() else { return false }
+    @discardableResult func loadSavedGeminiCredential(remember: Bool = true, readMode: KeychainReadMode = .interactive) throws -> Bool {
+        guard !locked, !inLab, !confidential, let saved = try geminiVault.loadCredential(mode: readMode) else { return false }
         notice = nil
         try gemini.configure(key: saved.key)
         geminiSavedKeyLoaded = true
@@ -630,7 +630,7 @@ import MainDomain
     private func restoreGeminiIfAllowed() {
         guard mode == .gemini, !inLab, !confidential, !gemini.hasKey,
               workspace?.geminiLoadSavedKey == true else { return }
-        do { try loadSavedGeminiCredential(remember: false) }
+        do { try loadSavedGeminiCredential(remember: false, readMode: .silent) }
         catch { notice = GeminiProbe.Issue.keychain.message }
     }
 
@@ -639,7 +639,7 @@ import MainDomain
     private func restoreOpenRouterIfSaved() {
         guard mode == .openrouter, !inLab, !confidential, !openRouter.hasKey else { return }
         do {
-            if let key = try openRouterVault.load() {
+            if let key = try openRouterVault.load(mode: .silent) {
                 try openRouter.configure(key: key)
                 do {
                     try workspace?.attachOpenRouterSavedPreference(key: key, to: openRouter, confidential: false)

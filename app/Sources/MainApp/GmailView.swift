@@ -316,7 +316,7 @@ struct GmailView: View {
     private func restore(quiet: Bool = false) {
         guard allowed, !busy else { return }
         do {
-            guard let current = try vault.load() else {
+            guard let current = try vault.load(mode: quiet ? .silent : .interactive) else {
                 if !quiet { message = "Нет сохранённого подключения Gmail." }
                 return
             }
@@ -324,7 +324,7 @@ struct GmailView: View {
             session.credential = current; session.saved = true; session.needsReauth = false
             setupOpen = false; clientID = ""; clientSecret = ""
             refresh()
-        } catch { message = GmailIssue.safe(error) }
+        } catch { message = quiet ? "Для сохранённого Gmail требуется доступ к Связке ключей. Нажмите «Использовать сохранённое»." : GmailIssue.safe(error) }
     }
 
     private func update(_ current: GmailCredential) throws {

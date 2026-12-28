@@ -16,11 +16,11 @@ import Security
          kSecAttrAccount: kind.rawValue, kSecAttrSynchronizable: false]
     }
 
-    private func marker(_ kind: AgentServiceWriteKind) throws -> Data? {
+    private func marker(_ kind: AgentServiceWriteKind, mode: KeychainReadMode = .interactive) throws -> Data? {
         var lookup = query(kind)
         lookup[kSecReturnData] = true; lookup[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(lookup as CFDictionary, &item)
+        let status = SecItemCopyMatching(mode.applying(to: lookup) as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = item as? Data,
               bytes.count == 36, let text = String(data: bytes, encoding: .utf8), UUID(uuidString: text) != nil
@@ -28,7 +28,7 @@ import Security
         return bytes
     }
 
-    package func hasPending(_ kind: AgentServiceWriteKind) throws -> Bool { try marker(kind) != nil }
+    package func hasPending(_ kind: AgentServiceWriteKind) throws -> Bool { try marker(kind, mode: .silent) != nil }
 
     func begin(_ kind: AgentServiceWriteKind) throws -> UUID {
         guard kind != .todoistCreate else { throw AgentServiceWriteIssue.invalid } // existing create vault owns that marker
