@@ -1,7 +1,7 @@
-name: MAIN independent macOS audit
+name: MAIN M9 UX candidate native audit
 on:
   push:
-    branches: [dot/m33-independent, dot/m3-m4-integration, dot/m6-agent]
+    branches: [dot/m9-ux-polish-v2-ci]
 permissions:
   contents: read
 jobs:
@@ -16,43 +16,36 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Toolchain
-        id: toolchain
+      - name: Exact candidate
         run: |
-          sw_vers
-          uname -m
+          git checkout --detach 1c3ced6bdbe12bf449b17f37a52ac6707c293935
+          test "$(git rev-parse HEAD)" = "1c3ced6bdbe12bf449b17f37a52ac6707c293935"
           xcodebuild -version
-          [[ "$(xcodebuild -version | head -n 1)" == "Xcode 27.2" ]]
-          xcode-select -p
-          swift --version
-      - name: Privacy checks
-        id: privacy
+          test "$(xcodebuild -version | head -n1)" = "Xcode 27.2"
+      - name: Privacy checking
         run: python3 -B scripts/check_privacy.py
-      - name: Unit and regression tests (no models or accounts)
-        id: candidate_tests
+      - name: Native regression
+        id: tests
         run: scripts/test.sh --no-parallel
-      # Independent diagnostic only: a failed test still fails the workflow.
-      - name: Release bundle and local signature
-        id: candidate_build
-        if: ${{ !cancelled() && (steps.candidate_tests.outcome == 'success' || steps.candidate_tests.outcome == 'failure') }}
+      - name: Release build and signature
+        id: build
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         run: scripts/build.sh
-      - name: Synthetic app restart check
-        if: ${{ !cancelled() && steps.candidate_build.outcome == 'success' }}
+      - name: Restart
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/check_restart.sh
-      - name: Synthetic M4.2 attachment and archive smoke
-        if: ${{ github.ref_name == 'dot/m3-m4-integration' && !cancelled() && steps.candidate_build.outcome == 'success' }}
-        timeout-minutes: 3
-        run: MAIN.app/Contents/MacOS/MAIN --check-m42
-      - name: Real isolated embedding and held-out retrieval
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.candidate_tests.outcome == 'success' && steps.candidate_build.outcome == 'success' }}
-        run: python3 -B scripts/dot_native_hybrid.py
-      - name: Baseline tests at original commit (same toolchain)
-        continue-on-error: true
-        if: ${{ github.ref_name == 'dot/m33-independent' && !cancelled() && steps.toolchain.outcome == 'success' && steps.privacy.outcome == 'success' }}
-        run: |
-          baseline="$RUNNER_TEMP/main-baseline"
-          git worktree add --detach "$baseline" 82d584cdce036e940c62e90e90c45b7a3e97d43e
-          # Identical runner-compatible test launcher; no source or test changes.
-          cp scripts/test.sh "$baseline/scripts/test.sh"
-          cd "$baseline"
-          scripts/test.sh --no-parallel
+      - name: Safe-modal event dispatch
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 4
+        run: MAIN.app/Contents/MacOS/MAIN --ux-audit --safe-modal-dismiss
+      - name: Native visual audit at wide and narrow sizes
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        run: MAIN.app/Contents/MacOS/MAIN --ux-audit --engineering-tabs --redesign --modules --extended
+      - name: Upload synthetic screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m9-ux-native
+          path: artifacts/m5/*.png
+          if-no-files-found: error
