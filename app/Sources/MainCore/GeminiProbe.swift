@@ -484,6 +484,8 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         guard GeminiProbe.isValidKey(key) else { throw Failure.input }
         credential = key; hasKey = true; confirmed = false; sessionID = UUID(); agentProposalSession = UUID(); usage = nil; approved = nil
     }
+    package func matchesCredential(_ key: String) -> Bool { hasKey && credential == key }
+
     package func clear() {
         credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); agentProposalSession = UUID(); usage = nil; approved = nil
     }

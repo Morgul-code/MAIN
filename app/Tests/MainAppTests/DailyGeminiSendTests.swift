@@ -27,6 +27,47 @@ private actor DailyGeminiOfflineServer: ServerConnection {
 }
 
 @MainActor struct DailyGeminiSendTests {
+    @Test func savedGeminiTariffRestoresAcrossProviderSwitchAndClientReopenWithoutDispatch() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("main-gemini-consent-" + UUID().uuidString)
+        let namespace = ProfileNamespace(directory: root.appendingPathComponent("profile"))
+        let vault = GeminiKeychain(namespace: namespace)
+        defer { try? vault.erase(); try? FileManager.default.removeItem(at: root) }
+        let keys = ProfileKeys(), server = DailyGeminiOfflineServer()
+        let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
+        let main = Client(gemini: provider, profileNamespace: namespace)
+        main.workspace = try Workspace(directory: root.appendingPathComponent("client"), keys: keys, server: server)
+        let key = "fixture-" + UUID().uuidString
+        try main.configureGeminiCredential(key, save: true)
+        #expect(main.geminiSavedKeyLoaded && !provider.confirmed)
+        main.setGeminiFree(true)
+        #expect(provider.confirmed && main.workspace?.geminiLoadSavedKey == true)
+        main.apply(.gemini)
+        main.setGeminiModel(.flash)
+        #expect(provider.confirmed && provider.model == .flash)
+        main.apply(.demo)
+        main.apply(.gemini)
+        #expect(provider.confirmed && transport.requests.isEmpty)
+
+        let otherTransport = DailyGeminiTransport()
+        let otherProvider = GeminiChatProvider(probe: GeminiProbe(http: otherTransport))
+        let reopened = Client(gemini: otherProvider, profileNamespace: namespace)
+        reopened.workspace = try Workspace(directory: root.appendingPathComponent("client"), keys: keys, server: server)
+        reopened.apply(.gemini)
+        #expect(reopened.geminiSavedKeyLoaded && otherProvider.confirmed && otherTransport.requests.isEmpty)
+        reopened.setGeminiFree(false)
+        #expect(!otherProvider.confirmed)
+        #expect(try vault.loadCredential()?.freeTierConfirmed == false)
+        try reopened.configureGeminiCredential("fixture-" + UUID().uuidString, save: false)
+        #expect(!reopened.geminiSavedKeyLoaded && !otherProvider.confirmed)
+        reopened.setGeminiFree(true)
+        #expect(otherProvider.confirmed)
+        #expect(try vault.loadCredential()?.freeTierConfirmed == false)
+        try reopened.clearGeminiCredential()
+        #expect(!otherProvider.hasKey && !reopened.geminiSavedKeyLoaded)
+        #expect(try vault.load() == nil)
+        #expect(otherTransport.requests.isEmpty)
+    }
+
     @Test func explicitCloudEditRunsOnlyAfterLocalReviewAndNeverReturnsPrivateRecords() async throws {
         let transport = DailyGeminiTransport(), provider = GeminiChatProvider(probe: GeminiProbe(http: transport))
         let main = Client(gemini: provider)

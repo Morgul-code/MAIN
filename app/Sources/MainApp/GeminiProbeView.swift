@@ -41,11 +41,11 @@ import MainCore
             SecureField("Ключ Gemini API", text: $key)
                 .disabled(running).textFieldStyle(.roundedBorder)
             HStack {
-                Button("Сохранить на этом Mac") { manage { try vault.save(key); notice = "Ключ сохранён локально." } }
+                Button("Сохранить на этом Mac") { manage { try vault.save(key); main.geminiVaultChanged(); notice = "Ключ сохранён локально." } }
                     .disabled(!available || running || !GeminiProbe.isValidKey(key))
                 Button("Загрузить сохранённый") { manage { key = try vault.load() ?? ""; notice = key.isEmpty ? "Нет сохранённого ключа." : "Ключ загружен." } }
                     .disabled(!available || running)
-                Button("Удалить ключ на Mac", role: .destructive) { manage { try vault.erase(); key = ""; confirmed = false; notice = "Локальная копия удалена. Для отзыва ключа используйте AI Studio." } }
+                Button("Удалить ключ на Mac", role: .destructive) { manage { try vault.erase(); main.geminiVaultChanged(); key = ""; confirmed = false; notice = "Локальная копия удалена. Для отзыва ключа используйте AI Studio." } }
                     .disabled(running)
             }.font(.caption)
             Link("Ключи и тариф в Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/api-keys")!)
