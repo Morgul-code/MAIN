@@ -23,16 +23,25 @@ struct SheetOutsideClickTests {
 
     @Test func clickPairConsumesBothHalvesAndResetIsOneShot() {
         var pair = SheetOutsideClick.ClickPair()
-        #expect(!pair.up())
-        #expect(!pair.down(outside: false))
-        #expect(!pair.up())
-        #expect(pair.down(outside: true))
+        let result1 = pair.up()
+        #expect(!result1)
+        let result2 = pair.down(outside: false)
+        #expect(!result2)
+        let result3 = pair.up()
+        #expect(!result3)
+        let result4 = pair.down(outside: true)
+        #expect(result4)
         #expect(pair.armed)
-        #expect(pair.up())
+        let result5 = pair.up()
+        #expect(result5)
         #expect(!pair.armed)
-        #expect(!pair.up())
-        #expect(pair.down(outside: true))
-        #expect(!pair.down(outside: false)) // Lost/stale mouse-up cannot dismiss a new click.
-        #expect(!pair.up())
+        let result6 = pair.up()
+        #expect(!result6)
+        let result7 = pair.down(outside: true)
+        #expect(result7)
+        let result8 = pair.down(outside: false)
+        #expect(!result8) // Lost/stale mouse-up cannot dismiss a new click.
+        let result9 = pair.up()
+        #expect(!result9)
     }
 }
