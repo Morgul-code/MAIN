@@ -271,6 +271,23 @@ enum Persona {
         return provider.isolatedSessionID
     }
     package private(set) var restoredTitle: String?
+    /// A locally derived title for an as-yet unsaved chat. The durable archive
+    /// preserves manual/previous titles; drafts and failed/withheld/protected
+    /// turns cannot establish the title.
+    package var automaticTitle: String? {
+        if let restoredTitle { return restoredTitle }
+        let owner = registration, currentSession = session
+        let mode = provider.capabilities.mode
+        guard let first = exchanges.first(where: { row in
+            row.state == .complete && !row.withheld && row.contextCount == 0 &&
+            !row.prompt.isEmpty && !row.answer.isEmpty &&
+            row.registration == owner && row.session == currentSession &&
+            (!row.localOperation || (row.receipt?.verb == .createTask && row.receipt?.delivery != .queued)) &&
+            row.sources.isEmpty && row.searchCoverage == nil &&
+            (mode != .openrouter || row.localOperation || (row.modelLabel == provider.capabilities.model && row.attachments.isEmpty))
+        }) else { return nil }
+        return ChatTitle.summarize(first.prompt)
+    }
     package var streaming: Bool { exchanges.last?.state == .streaming }
     package var canSend: Bool {
         !streaming && attachmentIssue == nil && provider.capabilities.ready && (1...4000).contains(trimmed.count)
@@ -416,7 +433,7 @@ enum Persona {
         guard hasDraft || !safe.isEmpty else {
             return .init(blocked: false, omitted: omitted, evicted: 0, retained: false)
         }
-        let title = restoredTitle ?? safe.first.map { String($0.prompt.prefix(80)) } ?? "Черновик · без отправленных сообщений"
+        let title = restoredTitle ?? safe.first(where: { $0.state == .complete }).map { ChatTitle.summarize($0.prompt) } ?? ChatTitle.draftPlaceholder
         let entry = TemporaryDialogue(id: conversationID, expires: now.addingTimeInterval(TemporaryDialogue.lifetime),
             displayTitle: title, scope: scope, draft: draft, attachments: attachments, exchanges: safe, bytes: used + title.utf8.count)
         var evicted = 0
@@ -497,7 +514,10 @@ enum Persona {
         }
         let entry = parkedChats.remove(at: index)
         resetConversation()
-        conversationID = entry.id; restoredTitle = entry.displayTitle
+        conversationID = entry.id
+        // A parked unsent draft must still be eligible for a real title when
+        // its first message completes after resuming.
+        restoredTitle = entry.displayTitle == ChatTitle.draftPlaceholder ? nil : entry.displayTitle
         restoredTemporary = true
         exchanges = entry.exchanges; draft = entry.draft; attachments = entry.attachments
         scheduleTemporaryExpiry()

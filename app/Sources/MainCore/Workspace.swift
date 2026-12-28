@@ -2859,7 +2859,7 @@ private struct Replica: Codable {
             throw DomainError.forbidden
         }
         var entry = try SavedDialogue(dialogue: chat, confidential: confidential, now: now, id: chat.conversationID,
-                                      title: existing?.title)
+                                      title: existing?.displayTitle)
         if chat.restoredTemporary, let existing { entry = entry.preservingArchivedLocalOnly(from: existing) }
         if let existing, entry.sameText(as: existing) {
             if duplicateIsError { throw DomainError.duplicate }

@@ -146,6 +146,8 @@ package struct SavedDialogue: Codable, Identifiable, Equatable, Sendable {
             guard Dialogue.validOpenRouterArchiveModelID(model) else { throw DomainError.forbidden }
             routerModelID = model
         } else { routerModelID = nil }
-        self.title = title
+        // Freeze the first title at archive creation. Later messages, model
+        // selection and the 40-row retention window must not retitle a chat.
+        self.title = title ?? dialogue.automaticTitle ?? ChatTitle.fallback
     }
 }
