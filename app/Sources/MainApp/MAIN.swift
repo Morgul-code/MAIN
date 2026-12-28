@@ -131,6 +131,7 @@ import MainDomain
     var driveMetadataOpen = false
     var agentServiceWriteRequest: AgentServiceWriteRequest?
     let cloudDay = CloudDayHost()
+    let cloudWebSearch = CloudWebSearchHost()
     let agentLoop = AgentLoop()
     let agentChatReview = AgentChatReviewGate()
     let agentExistingReview = AgentExistingReviewGate()

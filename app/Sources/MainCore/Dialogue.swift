@@ -619,6 +619,19 @@ enum Persona {
         if let item = exchanges.last { onReply?(item) }
     }
 
+    /// The public web answer is model-authored, not a local action receipt.
+    /// It belongs only to the same ordinary provider/session history.
+    @discardableResult package func publicWebReply(_ prompt: String, _ answer: String) -> Bool {
+        guard !streaming, attachments.isEmpty, reviewedContextDraft == nil,
+              provider.capabilities.mode.isCloud, trimmed == prompt,
+              !answer.isEmpty, !ReceiptGuard.unsupported(answer) else { return false }
+        exchanges.append(Exchange(prompt: prompt, answer: answer, state: .complete,
+                                  modelLabel: provider.capabilities.model, registration: registration, session: session))
+        draft = ""
+        if let item = exchanges.last { onReply?(item) }
+        return true
+    }
+
     package func markAutomaticallyRemembered(_ id: UUID) {
         guard let index = exchanges.firstIndex(where: { $0.id == id }),
               exchanges[index].state == .complete, !exchanges[index].localOperation else { return }

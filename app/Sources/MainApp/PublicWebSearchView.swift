@@ -42,6 +42,7 @@ import Observation
         provider = ObjectIdentifier(main.chat.provider)
         session = main.chat.session
         model = main.chat.provider.capabilities.model
+        mode = main.cloudWebSearch.mode(main)
     }
     var current: Bool {
         !closed && main.workspace === space && !main.confidential && !main.inLab && !space.networked &&
@@ -71,6 +72,20 @@ import Observation
             message = "Ключ сохранён в Связке ключей. Тариф не проверялся автоматически."
         } catch { describe(error) }
     }
+    var chatMode: PublicWebSearchMode { main.cloudWebSearch.mode(main) }
+    func useInChat() {
+        guard current, !running, preview == nil else { return }
+        do {
+            if mode.requiresKey {
+                guard confirmedFree, try PublicWebSearchKeychain(namespace: main.profileNamespace, mode: mode).load() != nil else {
+                    throw PublicWebSearchIssue.credential
+                }
+            }
+            main.cloudWebSearch.setMode(mode, main: main)
+            message = "В обычном чате выбран " + mode.title + "."
+        } catch { describe(error) }
+    }
+
     func eraseKey() {
         guard current, !running, preview == nil, mode.requiresKey else { return }
         do {
@@ -189,6 +204,16 @@ import Observation
                                 : "Keyless может ограничиваться по IP. Researcher: 1 000 кредитов в месяц по текущему тарифу; остаток смотрите в кабинете.")
                                 .font(.caption).foregroundStyle(Theme.secondary)
                             if controller.mode.requiresKey { keySettings }
+                            HStack {
+                                Text("В чате: " + controller.chatMode.title).font(.caption).foregroundStyle(Theme.secondary)
+                                Spacer()
+                                Button("Использовать в чате") { controller.useInChat() }
+                                    .disabled(controller.running || controller.preview != nil ||
+                                              (controller.mode.requiresKey && !controller.confirmedFree))
+                            }
+                            Text("GPT, Gemini Flash-Lite и бесплатные OpenRouter-модели с инструментами могут предложить поиск из обычного чата. Запрос проверяется перед отправкой.")
+                                .font(.caption).foregroundStyle(Theme.secondary)
+
                             if let u = controller.usage {
                                 Text("Лимит MAIN · \(u.attempts24h)/\(PublicWebSearchUsage.dailyLimit) за 24 ч · \(u.attempts30d)/\(PublicWebSearchUsage.monthlyLimit) за 30 д")
                                     .font(.caption.monospacedDigit())
