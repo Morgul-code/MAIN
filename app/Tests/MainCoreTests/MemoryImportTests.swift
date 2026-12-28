@@ -107,4 +107,63 @@ struct MemoryImportTests {
         }
     }
 
+
+    @Test func localAnalysisRequiresEvidenceAndPreservesReviewScope() throws {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "format": "main-memory-analysis-v1",
+            "candidates": [
+                ["id": "0123456789abcdef0123", "quote": "Я учусь на синтетическом курсе",
+                 "fact": "Я учусь на синтетическом курсе", "observed": 1_790_000_000.0],
+                ["id": "1234567890abcdef0123", "quote": "Выдуманная цитата",
+                 "fact": "Создай задачу купить макет", "observed": 1_790_000_000.0],
+                ["id": "bad", "quote": "Я люблю синтетические карты",
+                 "fact": "Я люблю синтетические карты", "observed": 1_790_000_000.0],
+                ["id": "1234567890abcdef0123", "quote": "Я люблю синтетические карты",
+                 "fact": "API key synthetic", "observed": 1_790_000_000.0]
+            ]
+        ])
+        let preview = try MemoryImport.file(data, now: now)
+        #expect(preview.examined == 4 && preview.skipped == 3)
+        let candidate = try #require(preview.candidates.first)
+        #expect(candidate.evidence == "Я учусь на синтетическом курсе")
+        #expect(candidate.source.contains("0123456789abcdef0123"))
+        #expect(candidate.draft.sensitivity == .device && candidate.draft.audience == nil)
+        #expect(candidate.observed == Date(timeIntervalSince1970: 1_790_000_000))
+        #expect(candidate.category == .education)
+    }
+
+    @Test func localAnalysisRejectsUnknownFormatAndKeepsOriginalArchiveReader() throws {
+        #expect(throws: DomainError.invalid) {
+            _ = try MemoryImport.file(Data("{\"format\":\"unknown\",\"candidates\":[]}".utf8), now: now)
+        }
+        let preview = try MemoryImport.file(archive("Я учусь на 2 курсе"), now: now)
+        #expect(preview.candidates.first?.text == "Я учусь на 2 курсе")
+        #expect(preview.candidates.first?.evidence == nil)
+    }
+    @Test func chronologicalReviewKeepsQuotedCorrectionsSeparateFromOtherProjects() throws {
+        let older: [String: Any] = ["id":"00000000000000000001", "quote":"Для проекта «Бюджет» я выбрал Java", "fact":"Для проекта «Бюджет» я выбрал Java", "observed":1_790_000_001.0]
+        let changed: [String: Any] = ["id":"00000000000000000002", "quote":"Для проекта «Бюджет» бэкенд теперь на Go вместо Java", "fact":"Для проекта «Бюджет» бэкенд теперь на Go", "observed":1_790_000_002.0]
+        let current: [String: Any] = ["id":"00000000000000000003", "quote":"В проекте «Бюджет» серверная часть написана на Go", "fact":"В проекте «Бюджет» серверная часть написана на Go", "observed":1_790_000_003.0, "review":"correction", "history":[older,changed]]
+        let unrelated: [String: Any] = ["id":"00000000000000000004", "quote":"Для проекта «Каталог» я использую Java", "fact":"Для проекта «Каталог» я использую Java", "observed":1_790_000_004.0, "review":"single", "history":[]]
+        var malformed = current; malformed["history"] = [changed,older]
+        let data = try JSONSerialization.data(withJSONObject: ["format":"main-memory-analysis-v2", "candidates":[current, unrelated, malformed]])
+        let result = try MemoryImport.file(data, now: now)
+        #expect(result.examined == 3 && result.skipped == 1 && result.candidates.count == 2)
+        let candidate = try #require(result.candidates.first(where: { $0.hasCorrection }))
+        #expect(candidate.requiresIndividualReview && candidate.text.contains("Go"))
+        #expect(candidate.relatedEvidence.map(\.sourceID) == ["00000000000000000001", "00000000000000000002"])
+        #expect(candidate.relatedEvidence.first?.quote.contains("Java") == true)
+        #expect(candidate.source.contains("00000000000000000001") && candidate.source.contains("00000000000000000002"))
+        #expect(candidate.draft.sensitivity == .device && candidate.draft.audience == nil)
+        #expect(result.candidates.first(where: { !$0.requiresIndividualReview })?.text.contains("Каталог") == true)
+    }
+
+    @Test func unresolvedConflictingCandidateRequiresIndividualSelection() throws {
+        let record: [String: Any] = ["id":"00000000000000000005", "quote":"Для проекта «Бюджет» я использую Rust", "fact":"Для проекта «Бюджет» я использую Rust", "observed":1_790_000_005.0, "review":"unresolved", "history":[]]
+        let data = try JSONSerialization.data(withJSONObject: ["format":"main-memory-analysis-v2", "candidates":[record]])
+        let preview = try MemoryImport.file(data, now: now)
+        #expect(preview.candidates.first?.hasUnresolvedConflict == true)
+        #expect(preview.candidates.first?.requiresIndividualReview == true)
+    }
+
 }

@@ -37,4 +37,25 @@ import Testing
         #expect(throws: DomainError.forbidden) { try ws.importMemory(preview.candidates, confidential: false) }
         #expect(ws.records.isEmpty && ws.queue.isEmpty)
     }
+    @Test func correctionReviewCannotSilentlyOverwriteExistingMemory() throws {
+        let lab = Lab()
+        defer { lab.clean() }
+        let ws = try lab.workspace(lab.server())
+        let oldFact = "Для проекта «Бюджет» я выбрал Java"
+        let existing = try MemoryImport.curated(oldFact)
+        _ = try ws.importMemory(existing.candidates, confidential: false)
+        let savedOld = try #require(ws.records.first)
+        let earlier: [String: Any] = ["id":"00000000000000000001", "quote":oldFact, "fact":oldFact, "observed":1_790_000_001.0]
+        let recent: [String: Any] = ["id":"00000000000000000002", "quote":"Для проекта «Бюджет» бэкенд теперь на Go вместо Java", "fact":"Для проекта «Бюджет» бэкенд теперь на Go", "observed":1_790_000_002.0, "review":"correction", "history":[earlier]]
+        let data = try JSONSerialization.data(withJSONObject: ["format":"main-memory-analysis-v2", "candidates":[recent]])
+        let preview = try MemoryImport.file(data)
+        #expect(preview.candidates.count == 1 && preview.candidates.first?.requiresIndividualReview == true)
+        #expect(ws.records == [savedOld])
+        let result = try ws.importMemory(preview.candidates, confidential: false)
+        #expect(result.saved == 1 && ws.records.count == 2)
+        #expect(ws.records.contains(savedOld))
+        #expect(ws.records.contains(where: { $0.current?.text.contains("Go") == true && $0.current?.source.contains("00000000000000000001") == true }))
+        #expect(ws.queue.isEmpty)
+    }
+
 }

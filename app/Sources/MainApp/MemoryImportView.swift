@@ -40,7 +40,7 @@ struct MemoryImportView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Импорт памяти ChatGPT").font(.title2.bold())
-                    Text("Только на этом Mac. Ни архив, ни найденные факты не отправляются модели.")
+                    Text("Только на этом Mac. Локальный анализатор использует Qwen; в облако ничего не отправляется.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -53,7 +53,7 @@ struct MemoryImportView: View {
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
             }
-            Text("Или вставьте отредактированный список личных фактов: одна запись на строку.")
+            Text("Можно открыть исходный архив или JSON кандидатов локального анализатора. Либо вставить проверенный список фактов: по одному на строку.")
                 .font(.callout)
             TextEditor(text: $pasted)
                 .font(.body).frame(height: 80)
@@ -70,7 +70,7 @@ struct MemoryImportView: View {
             if let preview {
                 Text("Проверено: \(preview.examined) · пропущено: \(preview.skipped) · повторы: \(preview.duplicates) · сверх лимита: \(preview.beyondLimit)")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Старые сведения могут быть неактуальны. Отметьте только то, что хотите сохранить; ничего не перезаписывается.")
+                Text("Старые сведения и выжимки модели могут быть неточны. Сверьте цитату и отметьте только нужные факты; ничего не перезаписывается.")
                     .font(.callout)
                 HStack {
                     TextField("Поиск по найденным фактам", text: $filter).textFieldStyle(.roundedBorder)
@@ -80,8 +80,8 @@ struct MemoryImportView: View {
                     }.frame(maxWidth: 200)
                 }
                 HStack {
-                    Button("Выбрать видимые (\(visible.count))") { selected.formUnion(visible.map(\.id)) }
-                        .disabled(visible.isEmpty || !allowed)
+                    Button("Выбрать видимые без исправлений (\(visible.filter { !$0.requiresIndividualReview }.count))") { selected.formUnion(visible.filter { !$0.requiresIndividualReview }.map(\.id)) }
+                        .disabled(!visible.contains(where: { !$0.requiresIndividualReview }) || !allowed)
                     Button("Снять видимые") { selected.subtract(visible.map(\.id)) }
                         .disabled(visible.isEmpty)
                     Spacer()
@@ -121,6 +121,35 @@ struct MemoryImportView: View {
                                             Text(verbatim: entry.text).fixedSize(horizontal: false, vertical: true)
                                             Text(entry.category.rawValue + " · " + entry.observed.formatted(date: .abbreviated, time: .omitted))
                                                 .font(.caption).foregroundStyle(.secondary)
+                                            if let evidence = entry.evidence {
+                                                Text("Исходная цитата · сверьте смысл и актуальность")
+                                                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                                Text(verbatim: evidence).font(.caption).foregroundStyle(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            if entry.hasUnresolvedConflict {
+                                                Text("Неясно, какой вариант актуален. Сравни найденные записи; выбирай только подтверждённые.")
+                                                    .font(.caption.weight(.medium)).foregroundStyle(Theme.warning)
+                                            }
+                                            if !entry.relatedEvidence.isEmpty {
+                                                DisclosureGroup(entry.hasCorrection ? "История изменений · требуется ручная проверка" : "Другие исходные свидетельства (\(entry.relatedEvidence.count))") {
+                                                    VStack(alignment: .leading, spacing: 8) {
+                                                        ForEach(Array(entry.relatedEvidence.enumerated()), id: \.offset) { _, prior in
+                                                            VStack(alignment: .leading, spacing: 3) {
+                                                                Text(prior.observed.formatted(date: .abbreviated, time: .omitted))
+                                                                    .font(.caption.weight(.medium)).foregroundStyle(Theme.secondary)
+                                                                Text(verbatim: prior.fact).font(.caption.weight(.semibold))
+                                                                Text(verbatim: prior.quote).font(.caption).foregroundStyle(Theme.secondary)
+                                                                Text(verbatim: prior.sourceID).font(.caption2).foregroundStyle(Theme.secondary)
+                                                            }.fixedSize(horizontal: false, vertical: true)
+                                                        }
+                                                    }.padding(.top, 5)
+                                                }.font(.caption.weight(.medium)).foregroundStyle(entry.hasCorrection ? Theme.warning : Theme.secondary)
+                                                if entry.hasCorrection {
+                                                    Text("Более свежий вариант предложен по цитатам, но не считается фактом до твоего выбора. Старая память не заменяется автоматически.")
+                                                        .font(.caption2).foregroundStyle(Theme.secondary)
+                                                }
+                                            }
                                             if let title = entry.conversation {
                                                 Text(verbatim: title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                             }
@@ -186,7 +215,7 @@ struct MemoryImportView: View {
                                           total <= 2 * MemoryImport.byteLimit - piece.count else { throw DomainError.limit }
                                     data.append(piece); total += piece.count
                                 }
-                                previews.append(try MemoryImport.conversations(data))
+                                previews.append(try MemoryImport.file(data))
                             }
                             return try MemoryImport.combine(previews)
                         }
