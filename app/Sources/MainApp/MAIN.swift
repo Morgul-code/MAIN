@@ -712,7 +712,7 @@ import MainDomain
         if mode == .cloud { plan.allowIncludedUsage(false) }
         // Tariff confirmation concerns the loaded key, not the selected model.
         // The prepared payload is still invalidated when leaving Gemini.
-        if mode == .gemini && chosen != .gemini { gemini.cancelApproval() }
+        if mode == .gemini && chosen != .gemini { gemini.leaveChat() }
         workspace?.search.clear()
         if chosen != .local { Runtime.shared.stop() }
         switch chosen {

@@ -397,6 +397,11 @@ import MainDomain
         provider.choose(.flash)
         await #expect(throws:Failure.denied) { try await provider.stream(first) { _ in } }
         try provider.approve(provider.prepare(first))
+        let agentSession = provider.agentProposalSession
+        provider.leaveChat()
+        #expect(provider.confirmed && provider.agentProposalSession != agentSession)
+        await #expect(throws:Failure.denied) { try await provider.stream(first) { _ in } }
+        try provider.approve(provider.prepare(first))
         provider.cancelApproval()
         await #expect(throws:Failure.denied) { try await provider.stream(first) { _ in } }
         #expect(http.requests.isEmpty)

@@ -557,6 +557,9 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
     }
     func isApproved(_ prepared: Prepared) -> Bool { approved == prepared }
     package func cancelApproval() { approved = nil }
+    /// Leaving the active chat discards any prepared or agent-proposal
+    /// permission without changing the saved billing attestation.
+    package func leaveChat() { approved = nil; agentProposalSession = UUID() }
 
     /// One explicitly submitted action-interpretation request. No previous
     /// turns, records, account identifiers or execution results are included.
