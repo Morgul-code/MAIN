@@ -42,11 +42,26 @@ struct Mark: View {
 
 struct RoundButton: ButtonStyle {
     var highlighted = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 14, weight: .medium)).frame(width: 34, height: 34)
-            .foregroundStyle(highlighted ? Theme.background : Color.white)
-            .background(highlighted ? Theme.signal : Color.white.opacity(0.065), in: Circle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        let active = hovered && enabled
+        configuration.label.font(.system(size: 14, weight: .semibold)).frame(width: 34, height: 34)
+            .foregroundStyle(highlighted ? Theme.background : active ? Theme.signal : Color.white)
+            .background {
+                Circle().fill(highlighted ? Theme.signal : Theme.accent.opacity(active ? 0.15 : 0.055))
+            }
+            .overlay {
+                Circle().strokeBorder(highlighted ? Theme.signal : active ? Theme.accent.opacity(0.60) : Theme.stroke)
+            }
+            .shadow(color: highlighted && enabled ? Theme.accent.opacity(active ? 0.22 : 0.12) : .clear, radius: 5)
             .contentShape(Circle())
+            .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.42)
+            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.94 : 1)
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: active)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }

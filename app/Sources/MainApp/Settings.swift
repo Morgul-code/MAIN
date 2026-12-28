@@ -194,20 +194,8 @@ struct ProviderSettings: View {
             }.frame(width: 760, height: 620).background(Theme.background)
         }
         .sheet(isPresented: $engineeringOpen) {
-            VStack(alignment: .leading) {
-                HStack {
-                    Spacer()
-                    Button("Готово") { engineeringOpen = false }.keyboardShortcut(.cancelAction)
-                }.padding()
-                if let space = main.workspace, !main.confidential, !main.inLab, !space.networked {
-                    TabView {
-                        EngineeringReadInspectorView(space: space, confidential: main.confidential, reviewer: main.engineeringReviewer, selectedModel: { main.local.model })
-                            .tabItem { Label("Локальный обзор", systemImage: "folder") }
-                        EngineeringDashboardView(space: space, confidential: main.confidential)
-                            .tabItem { Label("Симуляция поручений", systemImage: "hammer") }
-                    }
-                }
-            }.frame(width: 780, height: 660).background(Theme.background)
+            EngineeringToolsSheet(main: main, close: { engineeringOpen = false })
+                .frame(minWidth: 350, idealWidth: 780, minHeight: 420, idealHeight: 660)
         }
         .sheet(isPresented: $routingOpen) {
             ModelRoutingAdvisorView(main: main, close: { routingOpen = false })
