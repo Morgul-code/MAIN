@@ -18,11 +18,13 @@ struct DashboardCard<Content: View>: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 11)
-                    .fill(emphasized ? tint.opacity(0.10) : Theme.panel.opacity(0.78))
+                RoundedRectangle(cornerRadius: 14).fill(
+                    LinearGradient(colors: [emphasized ? tint.opacity(0.12) : Theme.panel,
+                                            Theme.panel.opacity(0.78)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 11)
+                RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(emphasized ? tint.opacity(0.40) : Theme.stroke)
             }
     }
@@ -255,19 +257,25 @@ struct WorkspaceRowButtonStyle: ButtonStyle {
     var selected = false
     @State private var hovered = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let active = hovered && enabled
         configuration.label
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .background {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Theme.accent.opacity(selected ? 0.13 : configuration.isPressed ? 0.17 : hovered && enabled ? 0.07 : 0))
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(Theme.accent.opacity(configuration.isPressed && enabled ? 0.22 :
+                        selected ? (active ? 0.18 : 0.13) : active ? 0.10 : 0))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(selected ? Theme.accent.opacity(0.35) : Color.clear)
-            }.onHover { hovered = $0 }
-            .opacity(enabled ? 1 : 0.55)
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(selected || active ? Theme.accent.opacity(selected ? 0.42 : 0.25) : .clear)
+            }
+            .onHover { hovered = $0 }
+            .opacity(enabled ? 1 : 0.49)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: active)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }

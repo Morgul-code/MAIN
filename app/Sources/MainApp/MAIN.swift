@@ -79,6 +79,7 @@ import MainDomain
     let plan: PlanProvider
     let profileNamespace: ProfileNamespace
     var geminiVault: GeminiKeychain { GeminiKeychain(namespace: profileNamespace) }
+    private(set) var geminiSavedKeyLoaded = false
     var openRouterVault: OpenRouterKeychain { OpenRouterKeychain(namespace: profileNamespace) }
     var mode: Mode { chat.provider.capabilities.mode }
     var settings = false
@@ -100,6 +101,7 @@ import MainDomain
                 chat.discardReviewedContext()
                 resetProviderUsageTelemetry()
                 engineeringReviewSession = nil
+                if oldValue != nil { gemini.clear(); geminiSavedKeyLoaded = false }
             }
         }
     }
@@ -261,14 +263,14 @@ import MainDomain
     private var launched = false
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
-    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider(), local: LocalProvider = LocalProvider(), openRouter: OpenRouterProvider = OpenRouterProvider()) {
+    init(plan: PlanProvider? = nil, voice: VoiceSession = VoiceSession(), gemini: GeminiChatProvider = GeminiChatProvider(), local: LocalProvider = LocalProvider(), openRouter: OpenRouterProvider = OpenRouterProvider(), profileNamespace: ProfileNamespace? = nil) {
         self.local = local
         self.voice = voice
         self.gemini = gemini
         self.openRouter = openRouter
         let root = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("private/daily-v1")
-        let namespace = ProfileNamespace(directory: root)
-        profileNamespace = namespace
+        let namespace = profileNamespace ?? ProfileNamespace(directory: root)
+        self.profileNamespace = namespace
         self.plan = plan ?? PlanProvider(scopedService: namespace.accountService)
         chat = Dialogue(local)
         voice.onSend = { [weak self] in self?.sendRecognition() }
@@ -560,14 +562,76 @@ import MainDomain
         } catch { notice = GeminiProbe.Issue.keychain.message }
     }
 
+    /// Local-only credential management. No provider request is made by
+    /// saving, restoring, or confirming the tariff.
+    @discardableResult func loadSavedGeminiCredential(remember: Bool = true) throws -> Bool {
+        guard !locked, !inLab, !confidential, let saved = try geminiVault.loadCredential() else { return false }
+        notice = nil
+        try gemini.configure(key: saved.key)
+        geminiSavedKeyLoaded = true
+        gemini.allowFree(saved.freeTierConfirmed)
+        if remember { setGeminiLoadKey(true) }
+        return true
+    }
+
+    func configureGeminiCredential(_ key: String, save: Bool) throws {
+        guard !locked, !inLab, !confidential else { throw Failure.denied }
+        notice = nil
+        if save {
+            try geminiVault.save(key)
+            guard try loadSavedGeminiCredential() else { throw GeminiProbe.Issue.keychain }
+        } else {
+            try gemini.configure(key: key)
+            geminiSavedKeyLoaded = false
+        }
+    }
+
+    func setGeminiFree(_ enabled: Bool) {
+        guard !locked, !inLab, !confidential, gemini.hasKey else { return }
+        notice = nil
+        // Revoking is immediately effective in memory, even if the OS
+        // refuses the persistent write. Do not silently restore it on launch.
+        if !enabled { gemini.allowFree(false) }
+        if geminiSavedKeyLoaded {
+            do {
+                guard let saved = try geminiVault.loadCredential(), gemini.matchesCredential(saved.key) else {
+                    throw GeminiProbe.Issue.keychain
+                }
+                try geminiVault.setFreeTierConfirmed(enabled, for: saved.key)
+            } catch {
+                gemini.allowFree(false)
+                if !enabled { setGeminiLoadKey(false) }
+                notice = "Не удалось сохранить изменение Free tier в Связке ключей. Запросы отключены в текущем сеансе; проверь настройку после перезапуска."
+                return
+            }
+        }
+        gemini.allowFree(enabled)
+        if enabled && geminiSavedKeyLoaded { setGeminiLoadKey(true) }
+    }
+
+    func clearGeminiCredential() throws {
+        guard !locked, !inLab, !confidential else { throw Failure.denied }
+        setGeminiLoadKey(false)
+        gemini.clear(); geminiSavedKeyLoaded = false
+        try geminiVault.erase()
+    }
+
+    /// Diagnostics can explicitly replace or delete the shared saved key.
+    /// Never carry an old main-chat confirmation onto that replacement.
+    func geminiVaultChanged() {
+        guard geminiSavedKeyLoaded else { return }
+        guard let saved = try? geminiVault.loadCredential(), gemini.matchesCredential(saved.key) else {
+            gemini.clear(); geminiSavedKeyLoaded = false
+            return
+        }
+        gemini.allowFree(saved.freeTierConfirmed)
+    }
+
     private func restoreGeminiIfAllowed() {
         guard mode == .gemini, !inLab, !confidential, !gemini.hasKey,
               workspace?.geminiLoadSavedKey == true else { return }
-        do {
-            // Access the saved local credential only, no network/consent.
-            guard let key = try geminiVault.load() else { return }
-            try gemini.configure(key: key)
-        } catch { notice = GeminiProbe.Issue.keychain.message }
+        do { try loadSavedGeminiCredential(remember: false) }
+        catch { notice = GeminiProbe.Issue.keychain.message }
     }
 
     /// Saving a key was an explicit choice. Restore only the local credential;
@@ -646,7 +710,9 @@ import MainDomain
             do { try workspace?.setPreferred(chosen) } catch { memoryIssue = Self.describe(error) }
         }
         if mode == .cloud { plan.allowIncludedUsage(false) }
-        if mode == .gemini && chosen != .gemini { gemini.allowFree(false) }
+        // Tariff confirmation concerns the loaded key, not the selected model.
+        // The prepared payload is still invalidated when leaving Gemini.
+        if mode == .gemini && chosen != .gemini { gemini.leaveChat() }
         workspace?.search.clear()
         if chosen != .local { Runtime.shared.stop() }
         switch chosen {

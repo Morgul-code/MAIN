@@ -484,6 +484,8 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
         guard GeminiProbe.isValidKey(key) else { throw Failure.input }
         credential = key; hasKey = true; confirmed = false; sessionID = UUID(); agentProposalSession = UUID(); usage = nil; approved = nil
     }
+    package func matchesCredential(_ key: String) -> Bool { hasKey && credential == key }
+
     package func clear() {
         credential = ""; hasKey = false; confirmed = false; sessionID = UUID(); agentProposalSession = UUID(); usage = nil; approved = nil
     }
@@ -555,6 +557,9 @@ private final class GeminiProxyDelegate: NSObject, URLSessionTaskDelegate {
     }
     func isApproved(_ prepared: Prepared) -> Bool { approved == prepared }
     package func cancelApproval() { approved = nil }
+    /// Leaving the active chat discards any prepared or agent-proposal
+    /// permission without changing the saved billing attestation.
+    package func leaveChat() { approved = nil; agentProposalSession = UUID() }
 
     /// One explicitly submitted action-interpretation request. No previous
     /// turns, records, account identifiers or execution results are included.

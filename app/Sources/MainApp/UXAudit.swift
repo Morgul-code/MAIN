@@ -110,6 +110,27 @@ import MainDomain
             try await shot("normal")
             window.setContentSize(NSSize(width: 660, height: 540))
             try await shot("narrow")
+            if CommandLine.arguments.contains("--safe-modal-dismiss") {
+                try await SheetDismissalAudit.run(window: window, client: client, shot: shot)
+            }
+            if CommandLine.arguments.contains("--engineering-tabs") {
+                // Capture the same production sheet at both widths without
+                // opening a project folder, starting a job, or calling a model.
+                for section in EngineeringToolsSheet.Section.allCases {
+                    window.contentView = NSHostingView(rootView:
+                        EngineeringToolsSheet(main: client, initialSection: section, close: {})
+                            .preferredColorScheme(.dark).tint(Theme.accent)
+                    )
+                    for width in [780.0, 350.0] {
+                        window.setContentSize(NSSize(width: width, height: 660))
+                        try await shot("engineering-tabs-\(Int(width))-\(section.rawValue)")
+                    }
+                }
+                window.contentView = NSHostingView(rootView: Content(main: client).preferredColorScheme(.dark).tint(Theme.accent)
+                    .disclosureGroupStyle(FullWidthDisclosureStyle()))
+                window.setContentSize(NSSize(width: 660, height: 540))
+                print("Captured engineering tools tab layouts (visual review required)")
+            }
             if CommandLine.arguments.contains("--direct-task") {
                 guard space.connected else { throw Failure.storage }
                 var local = Draft("Синтетическая задача на Mac", kind: .task)

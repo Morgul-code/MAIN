@@ -176,8 +176,9 @@ struct Content: View {
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: main.archive.first(where: { $0.id == chat.conversationID })?.displayTitle ??
-                     chat.exchanges.first?.prompt ?? "Новый чат")
+                Text(verbatim: main.confidential ? "Приватный чат" :
+                     (main.archive.first(where: { $0.id == chat.conversationID })?.displayTitle ??
+                      chat.automaticTitle ?? "Новый чат"))
                     .font(.system(size: 17, weight: .semibold)).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 5) {

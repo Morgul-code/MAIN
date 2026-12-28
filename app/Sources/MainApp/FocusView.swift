@@ -137,19 +137,32 @@ struct FocusView: View {
 /// A compact, legible control style for the planner rather than system steppers.
 struct PlanActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     var primary = false
     var selected = false
     init(primary: Bool = false, selected: Bool = false) { self.primary = primary; self.selected = selected }
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.callout.weight(.medium))
-            .padding(.horizontal, 11).frame(minHeight: 34)
-            .foregroundStyle(primary ? Theme.background : selected ? Theme.accent : Color.primary)
-            .background(primary ? Theme.signal : selected ? Theme.accent.opacity(0.16) : hovered && enabled ? Theme.accent.opacity(0.08) : Theme.panel,
-                        in: RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(primary ? .clear : selected ? Theme.accent.opacity(0.45) : Theme.stroke) }
-            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.44)
-            .contentShape(RoundedRectangle(cornerRadius: 9))
+        let active = hovered && enabled
+        let emphasized = selected || active
+        configuration.label.font(.callout.weight(.semibold))
+            .padding(.horizontal, 12).frame(minHeight: 34)
+            .foregroundStyle(primary ? Theme.background : emphasized ? Theme.accent : Color.primary)
+            .background {
+                RoundedRectangle(cornerRadius: 10).fill(
+                    primary ? Theme.signal : selected ? Theme.accent.opacity(active ? 0.23 : 0.15) :
+                    active ? Theme.accent.opacity(0.10) : Theme.panel)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(
+                    primary ? Theme.signal : emphasized ? Theme.accent.opacity(active ? 0.65 : 0.45) : Theme.stroke)
+            }
+            .shadow(color: primary && enabled ? Theme.accent.opacity(active ? 0.24 : 0.10) : .clear, radius: active ? 7 : 3)
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.42)
+            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.97 : 1)
             .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: active)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }

@@ -11,7 +11,7 @@ struct VoiceControls: View {
             Button { voice.muted.toggle() } label: {
                 Image(systemName: voice.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RoundButton())
             .help(voice.muted ? "Включить озвучивание" : "Отключить озвучивание")
             .accessibilityLabel(voice.muted ? "Включить озвучивание" : "Отключить озвучивание")
             Button {
@@ -130,23 +130,38 @@ struct VoiceStatus: View {
 struct VoiceSettings: View {
     @Bindable var voice: VoiceSession
     @Environment(\.dismiss) private var dismiss
+    @State private var instructionsOpen = false
     private let devices = MacDictation.devices
     private let voices = MacSpeech.voices
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Голос и микрофон").font(.title2.bold())
-                Spacer()
-                Button("Готово") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            ModalHeading(title: "Голос и микрофон", subtitle: "Настройки сохраняются сразу · обработка речи на Mac",
+                         icon: "waveform", close: { dismiss() })
             ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-            Toggle("Разрешить диктовку и разговор", isOn: $voice.microphoneEnabled)
-            Toggle("Перебивать голосом (эксперимент)", isOn: $voice.voiceInterruptionEnabled)
-                .disabled(!voice.microphoneEnabled)
-            Text("Перебивание ждёт распознанных на Mac слов и проверяет, не совпадают ли они с озвучиваемым ответом. Только во время явно запущенного разговора. Наушники рекомендуются: акустическое эхо и точность ещё требуют проверки. После перебивания проверьте первые распознанные слова, дополните черновик и отправьте; разговор продолжится сам.")
-                .font(.caption).foregroundStyle(Theme.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    inputCard
+                    outputCard
+                    helpCard
+                }.padding(.trailing, 5)
+            }
+        }
+        .onDisappear { voice.stopSpeaking() }
+        .padding(22).frame(width: 580, height: 480).background(Theme.background)
+        .dismissOnOutsideSheetClick { dismiss() }
+    }
+
+    private var inputCard: some View {
+        DashboardCard {
+            Label("Распознавание речи", systemImage: "mic.fill")
+                .font(.headline).foregroundStyle(Theme.accent)
+            Toggle(isOn: $voice.microphoneEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Диктовка и разговор")
+                    Text("Микрофон работает только после явного запуска.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }.toggleStyle(.switch).tint(Theme.control)
             Picker("Микрофон", selection: $voice.device) {
                 Text("Системный").tag("")
                 ForEach(devices, id: \.uniqueID) { device in
@@ -156,33 +171,67 @@ struct VoiceSettings: View {
                     Text("Устройство отключено").tag(voice.device)
                 }
             }.disabled(!voice.microphoneEnabled)
-            Text("⇧⌘R — диктовка на Mac. Ещё раз — в черновик. Стрелка отправки завершает запись и отправляет текст. Выберите Piper и нажмите волну, чтобы начать разговор; текст отправляется выбранной модели после паузы. Esc выключает микрофон. Скажите «говори чуть быстрее» или «говори помедленнее» для настройки скорости.")
-                .font(.callout).foregroundStyle(Theme.secondary)
             Divider()
-            Picker("Движок", selection: $voice.engine) {
-                ForEach(VoiceSession.Engine.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).tint(Theme.control)
+            Toggle(isOn: $voice.voiceInterruptionEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Перебивать голосом")
+                    Text("Распознанные слова, а не любой звук · эксперимент")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }.toggleStyle(.switch).tint(Theme.control)
+             .disabled(!voice.microphoneEnabled)
+            if voice.voiceInterruptionEnabled && voice.microphoneEnabled {
+                Label("Для точного перебивания рекомендуются наушники.", systemImage: "headphones")
+                    .font(.caption).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var outputCard: some View {
+        DashboardCard {
+            HStack {
+                Label("Озвучивание", systemImage: "speaker.wave.2.fill")
+                    .font(.headline).foregroundStyle(Theme.accent)
+                Spacer(minLength: 0)
+                Toggle("Без звука", isOn: $voice.muted).toggleStyle(.switch).tint(Theme.control)
+            }
+            Text("Движок").font(.caption.weight(.medium)).foregroundStyle(Theme.secondary)
+            HStack(spacing: 8) {
+                ForEach(VoiceSession.Engine.allCases, id: \.self) { engine in
+                    Button(engine.rawValue) { if voice.engine != engine { voice.engine = engine } }
+                        .buttonStyle(PlanActionStyle(selected: voice.engine == engine))
+                        .accessibilityAddTraits(voice.engine == engine ? .isSelected : [])
+                }
+            }
             if voice.engine == .piper {
-                Picker("Голос Piper", selection: $voice.speaker) {
+                Text("Голос Piper").font(.caption.weight(.medium)).foregroundStyle(Theme.secondary)
+                HStack(spacing: 8) {
                     ForEach(PiperRenderer.Speaker.allCases, id: \.self) { speaker in
-                        Text(speaker.rawValue + (speaker.installed ? "" : " ↓")).tag(speaker)
+                        Button {
+                            if voice.speaker != speaker { voice.speaker = speaker }
+                        } label: {
+                            Label(speaker.rawValue, systemImage: speaker.installed ? "waveform" : "arrow.down.circle")
+                        }.buttonStyle(PlanActionStyle(selected: voice.speaker == speaker))
+                         .accessibilityAddTraits(voice.speaker == speaker ? .isSelected : [])
+                         .accessibilityHint(speaker.installed ? "Голос установлен" : "Голос не установлен")
                     }
-                }.pickerStyle(.segmented).tint(Theme.control)
+                }
                 if voice.speaker == .ruslan {
                     Text("Руслан · корпус CC BY-NC-SA 4.0 · только некоммерческое использование.")
-                        .foregroundStyle(Theme.warning).font(.callout)
+                        .foregroundStyle(Theme.warning).font(.caption)
                 }
                 if !voice.speaker.installed {
                     Text("Голос не установлен. Для установки запустите scripts/install_piper.sh" +
                          (voice.speaker == .ruslan ? " --ruslan-noncommercial" : "") +
                          ". Для обычных ответов доступен резервный голос macOS.")
-                        .font(.callout).textSelection(.enabled).foregroundStyle(Theme.warning)
+                        .font(.caption).textSelection(.enabled).foregroundStyle(Theme.warning)
                 }
             }
+            Divider()
             Picker("Автоозвучивание", selection: $voice.playback) {
                 ForEach(VoiceSession.Playback.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            Toggle("Без звука", isOn: $voice.muted)
             Picker(voice.engine == .piper ? "Резервный голос" : "Русский голос", selection: $voice.voice) {
                 Text("Авто · лучшее доступное качество").tag("")
                 ForEach(voices, id: \.identifier) { item in
@@ -192,23 +241,37 @@ struct VoiceSettings: View {
                     Text("Голос недоступен").tag(voice.voice)
                 }
             }
-            HStack {
+            HStack(spacing: 12) {
                 Slider(value: $voice.speed, in: 0.6...1.4, step: 0.1) { Text("Скорость") }
-                Text(voice.speed, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                Text(voice.speed, format: .percent.precision(.fractionLength(0)))
+                    .font(.callout.monospacedDigit()).foregroundStyle(Theme.accent).frame(minWidth: 42, alignment: .trailing)
             }
             HStack {
-                Button(voice.phase == .speaking ? "Остановить" : "Прослушать образец") {
+                Button {
                     if voice.phase == .speaking { voice.stopSpeaking() }
                     else { voice.speak(SpokenText.sample) }
-                }.disabled(voice.muted || (voice.engine == .piper && !voice.speaker.installed))
+                } label: {
+                    Label(voice.phase == .speaking ? "Остановить" : "Прослушать образец",
+                          systemImage: voice.phase == .speaking ? "stop.fill" : "play.fill")
+                }.buttonStyle(PlanActionStyle(primary: true))
+                    .disabled(voice.muted || (voice.engine == .piper && !voice.speaker.installed))
                 if voice.rendering { ProgressView().controlSize(.small) }
                 if let message = voice.notice { Text(message).font(.caption).foregroundStyle(Theme.warning) }
             }
-            }.padding(.trailing, 8)
-            }
         }
-        .onDisappear { voice.stopSpeaking() }
-        .padding(22).frame(width: 560, height: 465).background(Theme.background)
+    }
+
+    private var helpCard: some View {
+        DisclosureGroup("Как управлять голосом", isExpanded: $instructionsOpen) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("⇧⌘R — начать диктовку; ещё раз — в черновик. Стрелка отправки завершает запись и отправляет текст.", systemImage: "mic")
+                Label("Выберите Piper и нажмите волну, чтобы начать разговор. Текст отправляется выбранной модели после паузы; Esc выключает микрофон.", systemImage: "waveform")
+                Label("Перебивание ждёт распознанных на Mac слов и исключает совпадение с озвучиваемым ответом. Эхо и точность ещё требуют проверки. После перебивания проверьте черновик и отправьте его; разговор продолжится сам.", systemImage: "ear")
+                Label("Скажите «говори чуть быстрее» или «говори помедленнее» для настройки скорости.", systemImage: "speedometer")
+            }.font(.caption).foregroundStyle(Theme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 4)
+        }.disclosureGroupStyle(FullWidthDisclosureStyle(cardColor: Theme.panel))
     }
 
     private func quality(_ item: AVSpeechSynthesisVoice) -> String {

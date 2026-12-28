@@ -100,24 +100,24 @@ struct CommandPaletteView: View {
                         else if let chat = temporaryMatches.first { run { main.switchChat(to: chat.id) } }
                         else if let chat = matches.first { openArchive(chat) }
                     }
-                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
-                    .buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("Закрыть палитру")
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(RoundButton()).keyboardShortcut(.cancelAction).accessibilityLabel("Закрыть палитру")
             }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 5) {
                     if !entries.isEmpty {
                         Text("РАЗДЕЛЫ").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary).padding(.bottom, 4)
                         ForEach(entries) { item in
-                            Button { run(item.action) } label: { row(item.title, item.detail, item.icon) }.buttonStyle(.plain)
+                            Button { run(item.action) } label: { row(item.title, item.detail, item.icon) }.buttonStyle(WorkspaceRowButtonStyle())
                         }
                     }
                     if !temporaryMatches.isEmpty || !matches.isEmpty {
                         Text("НАЙДЕННЫЕ ЧАТЫ").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary).padding(.top, 12)
                         ForEach(temporaryMatches) { item in
-                            Button { run { main.switchChat(to: item.id) } } label: { row(item.displayTitle, "Временный чат · 15 минут", "clock") }.buttonStyle(.plain)
+                            Button { run { main.switchChat(to: item.id) } } label: { row(item.displayTitle, "Временный чат · 15 минут", "clock") }.buttonStyle(WorkspaceRowButtonStyle())
                         }
                         ForEach(matches) { item in
-                            Button { openArchive(item) } label: { row(item.displayTitle, "Локальный архив · предпросмотр", "text.bubble") }.buttonStyle(.plain)
+                            Button { openArchive(item) } label: { row(item.displayTitle, "Локальный архив · предпросмотр", "text.bubble") }.buttonStyle(WorkspaceRowButtonStyle())
                         }
                     }
                     if entries.isEmpty && matches.isEmpty && temporaryMatches.isEmpty {
@@ -128,6 +128,7 @@ struct CommandPaletteView: View {
             Text("⌘K · поиск по локальным разделам и сохранённым чатам · Esc закрыть").font(.caption).foregroundStyle(Theme.secondary)
         }.padding(20).frame(minWidth: 430, idealWidth: 560, minHeight: 420, idealHeight: 550)
             .background(Theme.background).onAppear { focused = true }
+            .dismissOnOutsideSheetClick { dismiss() }
     }
 
     private func row(_ title: String, _ detail: String, _ icon: String) -> some View {
