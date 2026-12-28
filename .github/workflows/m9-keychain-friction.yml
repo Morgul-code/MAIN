@@ -1,0 +1,32 @@
+name: MAIN Keychain friction acceptance
+on:
+  push:
+    branches: [dot/m9-keychain-friction-ci]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MAIN_SIGN_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 5763062c1aa22c85d2e8977573fb93fbeb50253d
+          persist-credentials: false
+      - name: Exact candidate, toolchain and privacy
+        run: |
+          test "$(git rev-parse HEAD)" = "5763062c1aa22c85d2e8977573fb93fbeb50253d"
+          xcodebuild -version
+          python3 -B scripts/check_privacy.py
+          bash scripts/test-main-signer.sh
+      - name: Focused native tests
+        run: scripts/test.sh --no-parallel --filter Keychain
+      - name: Full native regression
+        run: scripts/test.sh --no-parallel --skip-build
+      - name: Release build and restart
+        run: |
+          scripts/build.sh
+          scripts/check_restart.sh
