@@ -197,7 +197,8 @@ private struct AttachmentDetail: View {
                 if file.image != nil {
                     Slider(value: $zoom, in: 1...4).frame(width: 120).accessibilityLabel("Масштаб")
                 }
-                Button("Готово") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button { dismiss() } label: { Label("Готово", systemImage: "xmark") }
+                    .buttonStyle(PlanActionStyle()).keyboardShortcut(.cancelAction)
             }
             if let data = file.image, let image = NSImage(data: data) {
                 GeometryReader { geo in
@@ -212,5 +213,6 @@ private struct AttachmentDetail: View {
                 }
             }
         }.padding(20).frame(width: 600, height: 450).background(Theme.background)
+            .dismissOnOutsideSheetClick { dismiss() }
     }
 }
