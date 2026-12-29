@@ -35,12 +35,12 @@ import MainDomain
             let credential: GmailCredential
             if let current = session.credential { credential = current }
             else {
-                guard let saved = try GmailKeychain(namespace: main.profileNamespace).load() else { throw AgentServiceReadIssue.disconnected }
+                guard let saved = try GmailKeychain(namespace: main.profileNamespace).load(mode: agentChat ? .silent : .interactive) else { throw AgentServiceReadIssue.disconnected }
                 credential = saved
             }
             value = AgentServiceBinding.gmail(credential, profile: profile)
         case .todoist:
-            guard let token = try TodoistKeychain(namespace: main.profileNamespace).load() else { throw AgentServiceReadIssue.disconnected }
+            guard let token = try TodoistKeychain(namespace: main.profileNamespace).load(mode: agentChat ? .silent : .interactive) else { throw AgentServiceReadIssue.disconnected }
             value = AgentServiceBinding.todoist(token, profile: profile)
         case .calendar:
             guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
@@ -72,7 +72,7 @@ import MainDomain
         if session.credential == nil {
             // Access the saved credential only in a user-confirmed read,
             // never from status display or a background connection probe.
-            guard let saved = try vault.load() else { throw AgentServiceReadIssue.disconnected }
+            guard let saved = try vault.load(mode: agentChat ? .silent : .interactive) else { throw AgentServiceReadIssue.disconnected }
             guard AgentServiceBinding.gmail(saved, profile: main.profileNamespace.scope) == binding else { throw AgentServiceReadIssue.changed }
             session.clearInbox()
             session.credential = saved; session.saved = true
@@ -112,7 +112,7 @@ import MainDomain
 
     private func todoist(_ binding: String) async throws -> AgentServiceReadResult {
         let vault = TodoistKeychain(namespace: main.profileNamespace)
-        guard let token = try vault.load() else { throw AgentServiceReadIssue.disconnected }
+        guard let token = try vault.load(mode: agentChat ? .silent : .interactive) else { throw AgentServiceReadIssue.disconnected }
         guard AgentServiceBinding.todoist(token, profile: main.profileNamespace.scope) == binding else { throw AgentServiceReadIssue.changed }
         let snapshot = try await TodoistReader().todayAndOverdue(token: token)
         try Task.checkCancellation()

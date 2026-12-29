@@ -23,7 +23,6 @@ struct CalendarReadView: View {
     @State private var selectedDay: Date?
     @State private var connectionDetails = false
     @State private var selected = Set<UUID>()
-    @State private var confirmingImport = false
     @State private var creating = false
     @State private var createTitle = ""
     @State private var createCalendar = ""
@@ -98,10 +97,7 @@ struct CalendarReadView: View {
             if !enabled { reader.close(); selected.removeAll(); proposal = nil; creating = false }
             else { reader.activate() }
         }
-        .confirmationDialog("Сохранить \(selected.count) фиксированных событий в локальном плане?", isPresented: $confirmingImport, titleVisibility: .visible) {
-            Button("Сохранить только на Mac") { importSelected() }
-            Button("Отмена", role: .cancel) {}
-        } message: { Text("Копируются только выбранные заголовки и время. Конфликты и повторы будут пропущены. Исходные события останутся без изменений.") }
+
     }
 
     private var header: some View {
@@ -257,7 +253,7 @@ struct CalendarReadView: View {
                     .font(.caption2).foregroundStyle(Theme.secondary)
             }
             Spacer(minLength: 0)
-            Button("В план (\(selected.count))…") { confirmingImport = true }
+            Button("Сохранить в план (\(selected.count))") { importSelected() }
                 .buttonStyle(.borderedProminent).disabled(!allowed || selected.isEmpty || space.networked || space.busy || !reader.applied(space: space))
         }.padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
     }

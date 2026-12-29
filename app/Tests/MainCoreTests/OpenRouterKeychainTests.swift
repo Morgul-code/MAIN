@@ -26,7 +26,7 @@ import Testing
         #expect(try second.load() == nil)
         try second.save(two)
         try first.save(two)
-        #expect(try OpenRouterKeychain(namespace: ProfileNamespace(directory: a.directory)).load() == two)
+        #expect(try OpenRouterKeychain(namespace: ProfileNamespace(directory: a.directory)).load(mode: .silent) == two)
         try first.erase()
         #expect(try first.load() == nil)
         #expect(try second.load() == two)

@@ -81,7 +81,7 @@ package struct AgentTodoistWriteCandidates: Sendable {
     }
 
     package static func pending(_ kind: AgentServiceWriteKind, namespace: ProfileNamespace) throws -> Bool {
-        if kind == .todoistCreate { return try TodoistKeychain(namespace: namespace).hasPendingTaskCreation() }
+        if kind == .todoistCreate { return try TodoistKeychain(namespace: namespace).hasPendingTaskCreation(mode: .silent) }
         return try AgentWriteKeychain(namespace: namespace).hasPending(kind)
     }
 

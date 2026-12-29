@@ -18,6 +18,9 @@ import Testing
         ]
         #expect(SecItemAdd(query as CFDictionary, nil) == errSecSuccess)
         #expect(try first.load() == token)
+        #expect(try first.load(mode: .silent) == token)
+        let before = try first.status()
+        #expect(before.saved && !before.allowsCreate && !before.pending)
         #expect(try !first.taskCreationAllowed())
         #expect(throws: TodoistWriteIssue.optIn) { try first.beginTaskCreation() }
         try first.setTaskCreationAllowed(true)
@@ -25,6 +28,8 @@ import Testing
         let ticket = try first.beginTaskCreation()
         #expect(ticket.token == token)
         #expect(try second.hasPendingTaskCreation())
+        let after = try second.status()
+        #expect(after.saved && after.allowsCreate && after.pending)
         #expect(throws: TodoistWriteIssue.pending) { try second.beginTaskCreation() }
         try first.finishTaskCreation(ticket)
         #expect(try !second.hasPendingTaskCreation())

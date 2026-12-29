@@ -213,7 +213,7 @@ struct LocalTaskNavigation {
 
     func submit() { submit(allowDayRoute: true) }
 
-    private func submit(allowDayRoute: Bool) {
+    private func submit(allowDayRoute: Bool, allowWebRoute: Bool = true) {
         guard canSubmit else { return }
         // A reviewed handoff is one plain message, never an action, agent
         // command, fresh memory search, automatic route, or extraction.
@@ -310,6 +310,10 @@ struct LocalTaskNavigation {
             chat.localReply(question, result.lines.joined(separator: "\n") + "\nТолько Mac, без передачи модели.")
             return
         }
+        if allowWebRoute, chat.attachments.isEmpty,
+           cloudWebSearch.start(self, question: question, ordinary: { [weak self] in
+               self?.submit(allowDayRoute: true, allowWebRoute: false)
+           }) { return }
         if chat.attachments.isEmpty, let query = AppCapabilitiesQuery.match(question) {
             voice.willSubmit(question)
             localTaskNavigation = nil
@@ -649,7 +653,7 @@ struct LocalTaskNavigation {
                taskInterpretation || !Conversation.blocksRemote(question),
                CloudDayPlanner.accepts(question),
                cloudDay.start(self, question: question, reserved: false,
-                              ordinary: { [weak self] in self?.submit(allowDayRoute: false) }) { return }
+                              ordinary: { [weak self] in self?.submit(allowDayRoute: false, allowWebRoute: false) }) { return }
             if let action {
                 interpretAction(action)
                 return
