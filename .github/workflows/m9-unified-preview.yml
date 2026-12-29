@@ -1,0 +1,31 @@
+name: MAIN unified preview acceptance
+on:
+  push:
+    branches: [dot/m9-unified-preview-ci]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MAIN_SIGN_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9072bfe2788e7af745521d1d01a5f15c042e30cf
+          persist-credentials: false
+      - name: Exact candidate, toolchain and portable checks
+        run: |
+          test "$(git rev-parse HEAD)" = "9072bfe2788e7af745521d1d01a5f15c042e30cf"
+          xcodebuild -version
+          python3 -B scripts/check_privacy.py
+          python3 -B scripts/test_chatgpt_memory_analysis.py
+          bash scripts/test-main-signer.sh
+      - name: Full native regression
+        run: scripts/test.sh --no-parallel
+      - name: Release build and restart
+        run: |
+          scripts/build.sh
+          scripts/check_restart.sh
